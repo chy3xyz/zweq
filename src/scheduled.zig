@@ -13,7 +13,7 @@
 //! (接管延迟 ≤ TTL = max(间隔×2, stale_after_secs))。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("modules/task/persistence.zig");
 
 pub const ScheduledJob = struct {

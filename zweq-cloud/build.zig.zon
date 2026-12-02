@@ -2,20 +2,20 @@
     .name = .zweq_cloud,
     .version = "0.1.0",
     .fingerprint = 0x4d91fd906e38b635,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         // Git-tag pinned (stable releases).
         .zent = .{
-            .url = "git+https://github.com/chy3xyz/zent?ref=v0.97.0#bd41f9c1fa5bd993c4eb2ae18fbb5c7f609a7285",
-            .hash = "zent-0.97.0-oiur-9z1LwBgRBsuLqF-hxEmLkmQnAf0KyHr7wLmGeW_",
-        },
-        .zigmodu = .{
-            .url = "git+https://github.com/chy3xyz/zigmodu?ref=v0.40.0#f68be64db94027ccab18c192db14bdbcd3c75299",
-            .hash = "zigmodu-0.40.0-U40vs-gIvgBzLXRL6BYyH_viqWZ6V2tGOqtEW-3a-KPi",
+            .url = "git+https://github.com/chy3xyz/zent?ref=v0.97.6#a80b44cc29bd63027184dd612c1cbe4376709a3e",
+            .hash = "zent-0.97.6-oiur-_r8MwBE01274g2uZ8cpLT0sjrvKXgpFA8w4Fxz7",
         },
         .zwechat = .{
-            .url = "git+https://github.com/chy3xyz/zwechat?ref=v0.9.0#8f3ed8f32592106d0ef8a6d1543dfdfd71197956",
-            .hash = "zwechat-0.9.0-C1V2ZFx-OgCCAH4kKddCSptIrAv2ryWpfoDV3js-M3rs",
+            .url = "git+https://github.com/chy3xyz/zwechat?ref=v0.9.4#f6b497d0f21c974d3e6ac54e8b2f4b9961ab75a2",
+            .hash = "zwechat-0.9.4-C1V2ZE_TOgChv5Cs3cbqJeeOpNoqvAUbScl4fKfIAApz",
+        },
+        .zmodu = .{
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.11#1ea1df6553478bc014981027a3a333f3989e9f01",
+            .hash = "zmodu-0.43.11-gBUSK1XytwDRVFuCZrCyAwGGwpH9vdsJ6w7f02DBL_hA",
         },
     },
     .paths = .{

@@ -1,5 +1,5 @@
 //! ZigModu module `mail_template` — configurable email templates.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "mail_template",

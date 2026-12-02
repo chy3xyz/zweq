@@ -25,6 +25,7 @@ store 分配器同为 `std.testing.allocator`，两侧同源，不匹配不可�
 退出码 1 表示发现可疑释放点。
 """
 
+from __future__ import annotations  # 兼容 py3.9：仅注解位置使用 PEP 604 联合类型
 import os
 import re
 import sys

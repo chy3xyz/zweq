@@ -18,6 +18,7 @@
 退出码 1 表示存在不一致。
 """
 
+from __future__ import annotations  # 兼容 py3.9：仅注解位置使用 PEP 604 联合类型
 import os
 import re
 import sys

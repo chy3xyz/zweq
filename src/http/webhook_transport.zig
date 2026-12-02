@@ -2,7 +2,7 @@
 //! 生产走 zigmodu HttpClient（zhttp 底层）；测试注入 mock 记录 payload。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const WebhookTransport = struct {
     /// 可选记录器（测试注入：收到 (url, payload) 时回调）。

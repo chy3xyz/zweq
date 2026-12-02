@@ -12,10 +12,10 @@ pub fn build(b: *std.Build) void {
         @panic("invalid -Ddb= value; use all|sqlite|postgres|mysql (comma-list ok)");
     };
 
-    const zigmodu_dep = b.dependency("zigmodu", .{
+    const zmodu_dep = b.dependency("zmodu", .{
         .target = target,
         .optimize = optimize,
-        // 同步收窄 zigmodu 自身的驱动链接（它默认 all）。
+        // 同步收窄 zmodu 自身的驱动链接（它默认 all）。
         .db = db_opt,
     });
     const zent_dep = b.dependency("zent", .{
@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    exe_mod.addImport("zigmodu", zigmodu_dep.module("zigmodu"));
+    exe_mod.addImport("zmodu", zmodu_dep.module("zmodu"));
     exe_mod.addImport("zent", zent_dep.module("zent"));
     exe_mod.addImport("zwechat", zwechat_dep.module("zwechat"));
     zent_build.linkDrivers(b, exe_mod, target, .{ .sqlite = features.sqlite, .pg = features.postgres, .mysql = features.mysql });
@@ -65,7 +65,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    admin_mod.addImport("zigmodu", zigmodu_dep.module("zigmodu"));
+    admin_mod.addImport("zmodu", zmodu_dep.module("zmodu"));
     admin_mod.addImport("zent", zent_dep.module("zent"));
     admin_mod.addImport("zwechat", zwechat_dep.module("zwechat"));
     zent_build.linkDrivers(b, admin_mod, target, .{ .sqlite = features.sqlite, .pg = features.postgres, .mysql = features.mysql });
@@ -85,7 +85,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    tests_mod.addImport("zigmodu", zigmodu_dep.module("zigmodu"));
+    tests_mod.addImport("zmodu", zmodu_dep.module("zmodu"));
     tests_mod.addImport("zent", zent_dep.module("zent"));
     tests_mod.addImport("zwechat", zwechat_dep.module("zwechat"));
     zent_build.linkDrivers(b, tests_mod, target, .{ .sqlite = features.sqlite, .pg = features.postgres, .mysql = features.mysql });
@@ -107,7 +107,7 @@ pub fn build(b: *std.Build) void {
     lint_alloc.dependOn(&alloc_check.step);
 
     // 模块依赖声明门禁：module.zig 的 .dependencies 必须与真实 @import 图双向一致
-    // （补声明才能恢复 zigmodu 启动校验对 missing/cycle 的检测力）。
+    // （补声明才能恢复 zmodu 启动校验对 missing/cycle 的检测力）。
     const deps_check = b.addSystemCommand(&.{ "python3", "scripts/check_module_deps.py", "src" });
     const lint_deps = b.step("lint-deps", "Fail if a module.zig dependencies field does not match real cross-module imports");
     lint_deps.dependOn(&deps_check.step);

@@ -1,5 +1,5 @@
 //! ZigModu module `app_bff` — H5 mobile BFF (thin routing, no own tables).
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "app_bff",

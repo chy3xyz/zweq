@@ -1,5 +1,5 @@
 //! ZigModu module `member_card` — 会员卡。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "member_card",

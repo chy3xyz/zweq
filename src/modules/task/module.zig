@@ -1,5 +1,5 @@
 //! ZigModu module `task` — durable background task queue.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "task",

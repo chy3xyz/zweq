@@ -1,5 +1,5 @@
 //! ZigModu module `points` — 积分商城（营销域）。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "points",

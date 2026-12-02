@@ -5,7 +5,7 @@
 //! registered handler and finalizes them (done / failed / scheduled retry).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const scheduled = @import("../../scheduled.zig");
 
@@ -153,17 +153,17 @@ pub const Dispatcher = struct {
     /// job run is timed and logged so a hung job is visible instead of
     /// silently stalling the single worker loop.
     pub fn tick(self: *Dispatcher) void {
-        const tick_start = @import("zigmodu").time.monotonicNow();
-        const now = @import("zigmodu").time.wallClockSeconds(self.io);
+        const tick_start = @import("zmodu").time.monotonicNow();
+        const now = @import("zmodu").time.wallClockSeconds(self.io);
         _ = self.store.requeueStale(now, self.stale_after_seconds) catch |err| {
             std.log.err("[task] requeueStale 失败: {s}", .{@errorName(err)});
         };
         if (self.scheduled) |s| {
             // scheduled.zig 只读:其内部 job 耗时不可见,只能对整个 s.tick
             // 计时——某 cleanup job 挂起时会体现为这里的耗时飙升。
-            const sched_start = @import("zigmodu").time.monotonicNow();
+            const sched_start = @import("zmodu").time.monotonicNow();
             s.tick(now);
-            const sched_ms = @divTrunc(@import("zigmodu").time.monotonicNow() - sched_start, std.time.ns_per_ms);
+            const sched_ms = @divTrunc(@import("zmodu").time.monotonicNow() - sched_start, std.time.ns_per_ms);
             std.log.info("[task] scheduled tick 完成,耗时 {d}ms", .{sched_ms});
         }
         var ran: usize = 0;
@@ -179,13 +179,13 @@ pub const Dispatcher = struct {
             self.runTask(task);
             ran += 1;
         }
-        const tick_ms = @divTrunc(@import("zigmodu").time.monotonicNow() - tick_start, std.time.ns_per_ms);
+        const tick_ms = @divTrunc(@import("zmodu").time.monotonicNow() - tick_start, std.time.ns_per_ms);
         std.log.info("[task] tick 完成: {d} 个任务,总耗时 {d}ms", .{ ran, tick_ms });
     }
 
     fn nextOwner(self: *Dispatcher, buf: []u8) []const u8 {
         if (self.instance_tag == 0) {
-            const ns: u64 = @bitCast(@import("zigmodu").time.monotonicNow());
+            const ns: u64 = @bitCast(@import("zmodu").time.monotonicNow());
             self.instance_tag = ns ^ @as(u64, @truncate(@intFromPtr(self)));
         }
         self.claim_seq += 1;
@@ -212,12 +212,12 @@ pub const Dispatcher = struct {
             return;
         };
 
-        const run_start = @import("zigmodu").time.monotonicNow();
+        const run_start = @import("zmodu").time.monotonicNow();
         handler.run(handler.ctx, self.allocator, self.io, task.payload) catch |err| {
             // handler 失败(如 mail.send 的 SMTP 投递失败、payload 非法)走
             // 既有 markFailedOrRetry 重试链路:未达 max_attempts 重新排队,
             // 超限标记 failed,任务不再被静默记成功而丢信。
-            const elapsed_ms = @divTrunc(@import("zigmodu").time.monotonicNow() - run_start, std.time.ns_per_ms);
+            const elapsed_ms = @divTrunc(@import("zmodu").time.monotonicNow() - run_start, std.time.ns_per_ms);
             std.log.err("[task] {s}#{d} 执行失败: {s} (耗时 {d}ms)", .{ task.name, task.id, @errorName(err), elapsed_ms });
             const ok = self.store.markFailedOrRetry(task.id, task.claim_owner, task.attempts, task.max_attempts, @errorName(err), wallNow(self), self.retry_interval_seconds) catch |mark_err| {
                 std.log.err("[task] {s}#{d} 重试/失败标记写入失败: {s}", .{ task.name, task.id, @errorName(mark_err) });
@@ -228,7 +228,7 @@ pub const Dispatcher = struct {
             _ = self.failed.fetchAdd(1, .monotonic);
             return;
         };
-        const elapsed_ms = @divTrunc(@import("zigmodu").time.monotonicNow() - run_start, std.time.ns_per_ms);
+        const elapsed_ms = @divTrunc(@import("zmodu").time.monotonicNow() - run_start, std.time.ns_per_ms);
         const done = self.store.markDone(task.id, task.claim_owner, wallNow(self)) catch {
             const fb = self.store.markFailedOrRetry(task.id, task.claim_owner, task.attempts, task.max_attempts, "store error", wallNow(self), self.retry_interval_seconds) catch |mark_err| {
                 std.log.err("[task] {s}#{d} markDone 失败后的兜底标记同样失败: {s}", .{ task.name, task.id, @errorName(mark_err) });
@@ -250,6 +250,6 @@ pub const Dispatcher = struct {
     }
 
     fn wallNow(self: *Dispatcher) i64 {
-        return @import("zigmodu").time.wallClockSeconds(self.io);
+        return @import("zmodu").time.wallClockSeconds(self.io);
     }
 };

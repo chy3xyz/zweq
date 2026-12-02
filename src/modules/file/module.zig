@@ -1,5 +1,5 @@
 //! ZigModu module `file` — uploads & static file serving.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "file",

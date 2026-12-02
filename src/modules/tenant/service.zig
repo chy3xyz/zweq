@@ -1,7 +1,7 @@
 //! Tenant service — tenant CRUD plus default-tenant bootstrap.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const TenantRow = persist.TenantRow;

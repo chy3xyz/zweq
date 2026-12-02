@@ -10,7 +10,7 @@
 //! 本闸门按「预算已耗尽」改判 408——客户端此时早已放弃连接，回 500 无意义。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 /// 启动期由 main 单线程写入一次，之后只读（addMiddleware 早于 listen）。

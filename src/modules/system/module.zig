@@ -1,5 +1,5 @@
 //! ZigModu module `system` — runtime introspection (admin diagnostics).
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "system",

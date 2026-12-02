@@ -1,7 +1,7 @@
 //! Notification service — flash-style per-user messages.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const NotificationRow = persist.NotificationRow;

@@ -2,7 +2,7 @@
 //! No HTTP/SQL leakage. `installPackage` feeds the module registry + binding.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const zent = @import("zent");
 const persist = @import("persistence.zig");

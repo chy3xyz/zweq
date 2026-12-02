@@ -1,7 +1,7 @@
 //! Admin-facing seckill API — 秒杀活动 CRUD + 抢购记录 + 手动抢购。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");

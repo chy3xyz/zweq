@@ -10,7 +10,7 @@
 //! （zigmodu Server 私有自己的槽且不暴露读取口，故自行记录一份）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 const BUF_SIZE = 512;

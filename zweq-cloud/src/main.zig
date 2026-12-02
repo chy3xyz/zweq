@@ -4,7 +4,7 @@
 //! 站点端（zweq）通过授权码校验 + 市场包下载与此服务对接。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const config_mod = @import("config.zig");
 const db_mod = @import("db.zig");
 const schema = @import("schema.zig");

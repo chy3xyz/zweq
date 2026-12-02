@@ -1,7 +1,7 @@
 //! File service — local-disk storage with DB metadata.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const FileRow = persist.FileRow;

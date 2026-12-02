@@ -1,5 +1,5 @@
 //! ZigModu module `auth` — pure BFF routing layer, no own DB tables.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "auth",

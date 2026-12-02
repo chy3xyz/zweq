@@ -4,7 +4,7 @@
 //! through the shared Mailer (console sink in dev, SMTP in prod).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const mw_rate = @import("../../middleware/rate_limit.zig");

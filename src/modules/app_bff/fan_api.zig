@@ -48,7 +48,7 @@
 //!     resp: {balance: i64}（分；无钱包记录时返回 0）
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const fan_auth = @import("../../middleware/fan_auth.zig");
 const user_svc = @import("../user/service.zig");

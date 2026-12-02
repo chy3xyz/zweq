@@ -1,7 +1,7 @@
 //! api 层请求/响应 DTO 与行→DTO 映射器（拆分自原 api.zig 尾部簇）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const mw_rate = @import("../../middleware/rate_limit.zig");

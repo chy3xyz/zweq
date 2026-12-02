@@ -1,7 +1,7 @@
 //! Points service — 积分商城业务（商品 CRUD + 兑换 + 积分调整）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const member_persist = @import("../member/persistence.zig");
 

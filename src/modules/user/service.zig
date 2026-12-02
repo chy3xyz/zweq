@@ -2,7 +2,7 @@
 //! JWT issue, password-reset token lifecycle. No HTTP/SQL leakage.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const UserRow = persist.UserRow;

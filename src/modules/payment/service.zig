@@ -3,7 +3,7 @@
 //! `completeRecharge` on payment notify; dev builds use the mock channel.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const zent = @import("zent");
 const persist = @import("persistence.zig");

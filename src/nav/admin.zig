@@ -1,7 +1,7 @@
 //! Admin sidebar nav builder — filters compile-time catalog by RBAC + account bindings.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const catalog = @import("catalog.zig");
 const catalog_permissions = @import("../middleware/catalog_permissions.zig");

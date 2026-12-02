@@ -1,7 +1,7 @@
 //! AI HTTP API — provider admin, chat sessions, approvals, runs, metrics.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const url_guard = @import("../../http/url_guard.zig");

@@ -6,7 +6,7 @@
 //! messages, approvals, runs) lives in zent tables.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 const ai = zigmodu.ai;

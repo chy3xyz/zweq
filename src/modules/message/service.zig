@@ -7,7 +7,7 @@
 //! over event handling (zwechat's `server.serve` only parses text).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
 const account_mod = @import("../account/service.zig");

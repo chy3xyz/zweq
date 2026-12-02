@@ -1,6 +1,6 @@
 //! 商品目录域处理器：分类/商品的 C 端浏览与管理端 CRUD（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../../middleware/auth.zig");
 const mw_rate = @import("../../../middleware/rate_limit.zig");

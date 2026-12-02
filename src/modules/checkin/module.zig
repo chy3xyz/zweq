@@ -1,5 +1,5 @@
 //! ZigModu module `checkin` — 签到示例场景应用。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "checkin",

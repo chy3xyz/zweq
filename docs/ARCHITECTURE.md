@@ -14,7 +14,7 @@ task dispatcher and the WeChat Pay v3 gateway on one HTTP port.
 Browser (SolidJS SPA, served by the same binary)
         │  /api/v1 (JSON envelope: { code, msg, data })
         ▼
-Zig HTTP server (zigmodu)
+Zig HTTP server (zmodu)
         │  global middleware: security headers → access log → CORS → JWT (tenant) → metrics
         ▼
 Module APIs ──► Services ──► Persistence (zent client) ──► SQLite / PostgreSQL
@@ -49,7 +49,7 @@ Postgres) and runs automatic migrations at startup.
 directions — importing a sibling module without declaring it, or declaring one
 without any import backing it, fails `zig build lint-deps`
 (`scripts/check_module_deps.py`, mirrored in CI's lint job). This matters
-because zigmodu's startup validation (missing-dependency / cycle detection)
+because zmodu's startup validation (missing-dependency / cycle detection)
 only sees the declared graph: while 28 of 31 modules declared `&.{}` the
 validator was toothless and a real dependency cycle would have booted fine.
 
@@ -111,28 +111,28 @@ New cross-module reads/writes must go through the sibling service API (or a
 tx-client narrow method on it); new bare-store injections are not allowed.
 
 **Decision record: 执行平面维持自研 (task queue / scheduler stay
-self-hosted, not zigmodu's runtime mailbox).** Background execution uses the
+self-hosted, not zmodu's runtime mailbox).** Background execution uses the
 durable `Task`-table queue (`src/modules/task` + `src/scheduled.zig`), not
-zigmodu's in-process mailbox/actor delivery:
+zmodu's in-process mailbox/actor delivery:
 
 1. **Delivery semantics are opposite.** Our workload is a DB-persisted
    at-least-once queue with backoff retries and claim fencing
    (`claim_owner` / `claimed_until`, `requeueStale` only recovers expired
-   leases) — built for crash recovery and multi-replica safety. zigmodu's
+   leases) — built for crash recovery and multi-replica safety. zmodu's
    mailbox is in-memory at-most-once delivery; adopting it would trade
    durability for latency we don't need at this layer.
 2. **SQLite is single-connection.** zent's SQLite driver serializes on one
    connection, so all background DB work must stay on ONE thread — the task
    dispatcher's loop, which is where `ScheduledRunner` lives (this rationale
    was born as the header comment of `src/scheduled.zig` and is promoted to
-   this document). A zigmodu-runtime execution plane would scatter DB work
+   this document). A zmodu-runtime execution plane would scatter DB work
    across worker pools by design. CPU-only housekeeping may use
-   `zigmodu.cron.Scheduler`; anything touching the DB may not.
+   `zmodu.cron.Scheduler`; anything touching the DB may not.
 
 ## Multi-tenancy
 
 - **Tenant = site**, identified by a physical `app_id` column on every tenant-scoped
-  table (aligned with `zigmodu.setTenantColumn("app_id")`).
+  table (aligned with `zmodu.setTenantColumn("app_id")`).
 - The tenant id travels in the JWT `aud` claim — no per-request DB lookup.
 - Tenant-scoped queries always filter by `app_id`; cross-tenant queries (platform
   admins) filter with `?tenant_id=`.
@@ -194,7 +194,7 @@ housekeeping: expired token cleanup, notification pruning, audit retention.
 
 - Providers are OpenAI-compatible; keys encrypted at rest (AES-256-GCM, master key
   `ZWEQ_AI_KEY_SECRET`).
-- The agent (zigmodu.ai) runs skills (read-only platform tools) and write skills
+- The agent (zmodu.ai) runs skills (read-only platform tools) and write skills
   (e.g. `notify.send`) that require human approval.
 - Keyword-miss auto-reply (`wechat_ai_auto_reply=1`) delegates to `AiService.chat`
   with user_id=0; failures fall back to the default reply.
@@ -212,7 +212,7 @@ path constants in `constants/routePath.ts`. In production the Zig binary serves
 1. **Compile-time modules instead of runtime plugins** — Zig cannot load code at
    runtime; "installing" a module = enabling / binding it for an account (data-driven).
 2. **zent as the primary ORM** (schema-as-code for a large schema); complex hot-path
-   SQL may mix in zigmodu sqlx.
+   SQL may mix in zmodu sqlx.
 3. **`{ code, msg, data }` envelope**; JWT HS256 + Argon2id password hashing.
 4. **Path deps → git tag pins** (see `build.zig.zon`) so builds are reproducible
    across machines; local development can temporarily swap to `../../zig_ws/...`.

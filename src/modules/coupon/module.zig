@@ -1,5 +1,5 @@
 //! ZigModu module `coupon` — 优惠券。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "coupon",

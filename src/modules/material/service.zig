@@ -1,7 +1,7 @@
 //! Material service — 素材库（图文 news + 图片/语音/视频 file）。No HTTP/SQL leakage.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
 const wechat_log = @import("../../services/wechat_log.zig");

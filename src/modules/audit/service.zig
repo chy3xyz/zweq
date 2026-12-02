@@ -1,7 +1,7 @@
 //! Audit service — record and query the admin audit trail.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const AuditRow = persist.AuditRow;

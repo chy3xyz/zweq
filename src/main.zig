@@ -13,7 +13,7 @@
 //!   headers, health/ready probes, runtime diagnostics.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const config_mod = @import("config.zig");
 const db_mod = @import("db.zig");

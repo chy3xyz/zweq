@@ -18,8 +18,7 @@ __pycache__
 **/__pycache__
 web/dist
 web/.env
-mp/
-unix/
+unimp/
 _dev/
 _ref/
 docs/

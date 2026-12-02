@@ -1,6 +1,6 @@
 //! 交易域服务：购物车 / 地址 / 下单（预算变体）/ 订单状态机 / 退款 / 评论 / 收藏 / 统计 / 超时关单（拆分自原 ShopService 单体，方法正文逐字搬运）。
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("../persistence.zig");
 const schema = @import("../../../schema.zig");

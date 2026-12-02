@@ -1,5 +1,5 @@
 //! ZigModu module `account` — site accounts (公众号/小程序/APP) + WeChat config.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "account",

@@ -5,7 +5,7 @@ const catalog = @import("catalog.zig");
 const permission = @import("root.zig");
 
 pub fn seedDefaults(allocator: std.mem.Allocator, io: std.Io, store: *permission.persistence.RoleStore, tenant_id: i64) !void {
-    const now = @import("zigmodu").time.wallClockSeconds(io);
+    const now = @import("zmodu").time.wallClockSeconds(io);
     var svc = permission.service.RoleService.init(allocator, io, store);
 
     // ── Permissions (module:action) ───────────────────────────────

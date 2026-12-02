@@ -1,7 +1,7 @@
 //! Admin-facing distribution API — 分销员列表 + 佣金记录 + 加盟/分佣/提现。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");

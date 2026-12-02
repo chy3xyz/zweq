@@ -1,5 +1,5 @@
 //! ZigModu module `rule` — keyword auto-reply engine.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "rule",

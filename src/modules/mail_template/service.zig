@@ -1,7 +1,7 @@
 //! Email-template service — variable rendering + CRUD over the store.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const TemplateRow = persist.TemplateRow;

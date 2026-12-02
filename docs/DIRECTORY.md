@@ -24,7 +24,7 @@
 | `_dev/` | **Reference/local scaffolding** — WeEngine (微擎) PHP install archive + `weengine_src`, used for local install study. Not part of the project. |
 | `_ref/` | **Reference/local scaffolding** — `zenaipa` backend skeleton the project adapts from. Not part of the project. |
 | `zweq-cloud/` | Separate Zig cloud service (license codes / app marketplace) with its own `build.zig`, `src/`, `db_link.zig`, and vendored deps. |
-| `zig-pkg/` | **Build artifacts** — fetched Zig dependency packages (zigmodu / zent / zwechat / zhttp), pinned by `build.zig.zon`. |
+| `zig-pkg/` | **Build artifacts** — fetched Zig dependency packages (zmodu / zent / zwechat; zhttp removed with zwechat v0.5), pinned by `build.zig.zon`. |
 | `zig-out/` | **Build artifacts** — compiled binary output (`zweq`, `zweq-admin`). |
 | `.zig-cache/` | **Build artifacts** — Zig build cache. |
 

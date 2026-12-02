@@ -1,7 +1,7 @@
 //! Admin audit-log API — query the audit trail (write side is the service).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const service = @import("service.zig");

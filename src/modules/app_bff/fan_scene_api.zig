@@ -52,7 +52,7 @@
 //!     resp: null; 400: 未开通分销 / 佣金不足 / 提现金额无效
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const fan_auth = @import("../../middleware/fan_auth.zig");
 const user_svc = @import("../user/service.zig");

@@ -7,7 +7,7 @@
 //! 本地模式（无 `ZWEQ_CLOUD_REMOTE_URL`）`isLicensed()` 恒 true，不锁。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 /// Accepted form: **a pointer** to anything with `isLicensed() bool` —

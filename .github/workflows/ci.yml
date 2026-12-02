@@ -39,11 +39,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.0
+      - name: Setup Zig 0.17.1
         # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
         # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
         run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
           echo /opt/zig >> "$GITHUB_PATH"
 
@@ -81,11 +81,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.0
+      - name: Setup Zig 0.17.1
         # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
         # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
         run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
           echo /opt/zig >> "$GITHUB_PATH"
 
@@ -127,11 +127,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.0
+      - name: Setup Zig 0.17.1
         # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
         # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
         run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
           echo /opt/zig >> "$GITHUB_PATH"
 
@@ -144,11 +144,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.0
+      - name: Setup Zig 0.17.1
         # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
         # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
         run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
           echo /opt/zig >> "$GITHUB_PATH"
 

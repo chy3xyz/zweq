@@ -1,5 +1,5 @@
 //! ZigModu module `material` — 素材库（图文 + 图片/语音/视频）。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "material",

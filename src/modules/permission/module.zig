@@ -1,5 +1,5 @@
 //! ZigModu module `permission` — roles, permission grants, user-role binding.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "permission",

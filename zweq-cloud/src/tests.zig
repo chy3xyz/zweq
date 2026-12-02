@@ -1,7 +1,7 @@
 //! Unit tests for zweq-cloud.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const db_mod = @import("db.zig");
 const schema = @import("schema.zig");

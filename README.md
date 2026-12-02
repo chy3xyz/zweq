@@ -105,7 +105,7 @@ tenants ride in the JWT `aud` claim, and platform admins get cross-tenant toolin
 
 | Layer | Technology |
 | --- | --- |
-| Backend | [Zig](https://ziglang.org) 0.17 · [zigmodu](https://github.com/chy3xyz/zigmodu) (HTTP, security, task queue) · [zent](https://github.com/chy3xyz/zent) (ORM, schema-as-code, migrations) |
+| Backend | [Zig](https://ziglang.org) 0.17.1 · [zmodu](https://github.com/chy3xyz/zmodu) (HTTP, security, task queue) · [zent](https://github.com/chy3xyz/zent) (ORM, schema-as-code, migrations) |
 | WeChat SDK | [zwechat](https://github.com/chy3xyz/zwechat) (callback, AES, Pay v2/v3; mTLS since v0.5 via runtime `dlopen` of OpenSSL — zhttp removed) |
 | Frontend | [SolidJS](https://www.solidjs.com) · TypeScript · [Rsbuild](https://rsbuild.dev) · Tailwind CSS 4 · DaisyUI |
 | Database | SQLite (default) ↔ PostgreSQL (one env var) |
@@ -116,7 +116,7 @@ tenants ride in the JWT `aud` claim, and platform admins get cross-tenant toolin
 Browser (SolidJS SPA, served by the same binary)
         │  /api/v1 (JSON envelope: { code, msg, data })
         ▼
-Zig HTTP server (zigmodu)
+Zig HTTP server (zmodu)
         │  middleware: security headers → access log → CORS → JWT (tenant) → metrics
         ▼
 Module APIs ──► Services ──► Persistence (zent client) ──► SQLite / PostgreSQL

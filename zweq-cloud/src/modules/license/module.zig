@@ -1,5 +1,5 @@
 //! ZigModu module `license` — 云服务授权码。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "license",

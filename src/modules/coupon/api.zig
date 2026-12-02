@@ -1,7 +1,7 @@
 //! Admin-facing coupon API — 券模板 CRUD + 领券记录 + 核销 + 手动领券。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");

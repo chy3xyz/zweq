@@ -4,7 +4,7 @@
 //! `/metrics` allow-list. Mount early (before any IP-reading middleware).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 pub fn realIp() http.Middleware {

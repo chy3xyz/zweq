@@ -11,7 +11,7 @@
 //! ZWEQ_SQLITE_PATH, ZWEQ_PG_CONNINFO).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const config_mod = @import("config.zig");
 const db_mod = @import("db.zig");
 const schema = @import("schema.zig");

@@ -1,5 +1,5 @@
 //! ZigModu module `notify` — per-user notifications.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "notify",

@@ -1,7 +1,7 @@
 //! Admin-facing auto-reply rules API — manage keyword rules per account.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");

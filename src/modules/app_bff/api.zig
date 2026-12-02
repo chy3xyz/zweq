@@ -2,7 +2,7 @@
 //! calls domain services (account, module) only.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const account_svc = @import("../account/service.zig");

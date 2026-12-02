@@ -1,7 +1,7 @@
 //! License API — 管理端（Bearer token）发行/撤销/列表 + 站点端校验。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 const service = @import("service.zig");

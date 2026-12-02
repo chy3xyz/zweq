@@ -1,6 +1,6 @@
 //! 营销域处理器：余额套餐/拼团/邀请有礼（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../../middleware/auth.zig");
 const mw_rate = @import("../../../middleware/rate_limit.zig");

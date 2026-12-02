@@ -1,6 +1,6 @@
 //! 交易域处理器：购物车/地址/订单/退款/评论/收藏/统计与支付参数链路（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../../middleware/auth.zig");
 const mw_rate = @import("../../../middleware/rate_limit.zig");
@@ -386,7 +386,15 @@ pub fn Mixin(comptime ApiT: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const openid = ctx.query.get("openid") orelse "";
+            // C 端 JWT 优先，query openid 兜底；两者都没有时不能退化成“列出该账号全部订单”。
+            const buyer_owned = ApiT.cOpenid(ctx, self);
+            defer if (buyer_owned) |b| self.svc.allocator.free(b);
+            const openid_query = ctx.query.get("openid") orelse "";
+            const openid = buyer_owned orelse openid_query;
+            if (openid.len == 0) {
+                try ctx.sendErrorResponse(400, 400, "缺少 openid");
+                return;
+            }
             const status = ctx.queryInt(i64, "status", -1);
             if (account_id > 0 and self.order_timeout_secs > 0) {
                 // 超时扫单是本次读请求的旁路兜底：失败不能拖垮列表，下一次带 account_id 的
@@ -401,6 +409,7 @@ pub fn Mixin(comptime ApiT: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
+                std.log.err("[shop] orderList failed tenant_id={d} account_id={d} openid={s}: {s}", .{ tid, account_id, openid, @errorName(err) });
                 try ctx.sendErrorResponse(500, 500, "服务器错误");
                 return;
             };
@@ -449,6 +458,20 @@ pub fn Mixin(comptime ApiT: type) type {
                 return;
             };
             defer o.free(self.svc.allocator);
+            // 订单详情含地址/openid：C 端 JWT 优先，query openid 兜底，且必须匹配订单归属；
+            // 缺少 openid 时不再返回任意订单（此前是公开 IDOR）。
+            const buyer_owned = ApiT.cOpenid(ctx, self);
+            defer if (buyer_owned) |b| self.svc.allocator.free(b);
+            const openid_query = ctx.query.get("openid") orelse "";
+            const openid = buyer_owned orelse openid_query;
+            if (openid.len == 0) {
+                try ctx.sendErrorResponse(400, 400, "缺少 openid");
+                return;
+            }
+            if (!std.mem.eql(u8, o.openid, openid)) {
+                try ctx.sendErrorResponse(404, 404, "订单不存在");
+                return;
+            }
             const ops = self.svc.listOrderProducts(id) catch &.{};
             defer {
                 for (ops) |op| op.free(self.svc.allocator);

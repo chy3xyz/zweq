@@ -7,7 +7,7 @@
 //! 账号隔离，TTL = expires_in - 1500 提前刷新）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
 const wechat_log = @import("../../services/wechat_log.zig");

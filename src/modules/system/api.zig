@@ -1,7 +1,7 @@
 //! Admin diagnostics API — real runtime state, no hardcoded counters.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");

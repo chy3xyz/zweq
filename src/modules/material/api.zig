@@ -1,7 +1,7 @@
 //! Admin-facing material API — 图文素材 + 图片/语音/视频素材。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");

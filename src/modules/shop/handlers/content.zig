@@ -1,6 +1,6 @@
 //! 内容与门店域处理器：门店自提/文章/webhook/AI 助手/C 端登录（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../../middleware/auth.zig");
 const mw_rate = @import("../../../middleware/rate_limit.zig");

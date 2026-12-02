@@ -1,6 +1,6 @@
 //! 内容与门店域服务：AI 导购助手 / webhook 分发 / 文章 / 门店自提与核销防暴力（拆分自原 ShopService 单体，方法正文逐字搬运）。
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("../persistence.zig");
 const schema = @import("../../../schema.zig");

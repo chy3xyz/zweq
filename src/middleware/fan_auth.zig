@@ -8,7 +8,7 @@
 //! 的退化验签一并移除），只读取框架注入的属性并校验 fan 角色。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 pub const FanAuthError = error{Unauthorized};

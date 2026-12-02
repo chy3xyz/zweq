@@ -4,7 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const zigmodu_dep = b.dependency("zigmodu", .{ .target = target, .optimize = optimize, .db = "sqlite,postgres" });
+    const zmodu_dep = b.dependency("zmodu", .{ .target = target, .optimize = optimize, .db = "sqlite,postgres" });
     const zent_dep = b.dependency("zent", .{
         .target = target,
         .optimize = optimize,
@@ -28,7 +28,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    exe_mod.addImport("zigmodu", zigmodu_dep.module("zigmodu"));
+    exe_mod.addImport("zmodu", zmodu_dep.module("zmodu"));
     exe_mod.addImport("zent", zent_dep.module("zent"));
     exe_mod.addImport("zwechat", zwechat_dep.module("zwechat"));
     zent_build.linkDrivers(b, exe_mod, target, .{ .sqlite = true, .pg = true, .mysql = false });
@@ -47,7 +47,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    tests_mod.addImport("zigmodu", zigmodu_dep.module("zigmodu"));
+    tests_mod.addImport("zmodu", zmodu_dep.module("zmodu"));
     tests_mod.addImport("zent", zent_dep.module("zent"));
     tests_mod.addImport("zwechat", zwechat_dep.module("zwechat"));
     zent_build.linkDrivers(b, tests_mod, target, .{ .sqlite = true, .pg = true, .mysql = false });

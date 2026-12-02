@@ -1,5 +1,5 @@
 //! ZigModu module `distribution` — 分销。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "distribution",

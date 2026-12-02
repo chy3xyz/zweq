@@ -1,5 +1,5 @@
 //! ZigModu module `menu` — 公众号自定义菜单。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "menu",

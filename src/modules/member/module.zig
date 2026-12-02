@@ -1,5 +1,5 @@
 //! ZigModu module `member` — WeChat fans (粉丝).
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "member",

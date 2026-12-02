@@ -8,7 +8,7 @@
 //! loader callback outside the lock.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const CacheService = struct {
     allocator: std.mem.Allocator,

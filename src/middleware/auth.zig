@@ -6,7 +6,7 @@
 //! and `tenant_id` (JWT `aud`).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const user_persist = @import("../modules/user/persistence.zig");
 

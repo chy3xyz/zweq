@@ -1,5 +1,5 @@
 //! ZigModu module `seckill` — 秒杀。
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "seckill",

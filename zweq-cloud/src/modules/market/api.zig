@@ -1,7 +1,7 @@
 //! Market API — 包发布/列表（管理端 Bearer）+ 列表/下载（站点端公开）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 const service = @import("service.zig");

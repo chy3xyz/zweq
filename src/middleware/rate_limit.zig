@@ -17,7 +17,7 @@
 //!   混在一个桶里（误伤）或完全挡不住单个用户刷量（失效）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 pub const Backend = union(enum) {

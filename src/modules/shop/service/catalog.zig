@@ -1,6 +1,6 @@
 //! 商品目录域服务：分类 / 商品 / SKU 的 CRUD 与列表（拆分自原 ShopService 单体，方法正文逐字搬运）。
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("../persistence.zig");
 const schema = @import("../../../schema.zig");

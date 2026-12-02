@@ -2,7 +2,7 @@
 //! AccessLogger (which redacts Authorization/Cookie headers).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 pub const AccessLog = struct {

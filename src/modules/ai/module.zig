@@ -1,5 +1,5 @@
 //! ZigModu module `ai` — agentic assistant over platform skills.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "ai",

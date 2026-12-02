@@ -1,6 +1,6 @@
 //! 营销域服务：储值套餐 / 邀请有礼 / 拼团开团参团（拆分自原 ShopService 单体，方法正文逐字搬运）。
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("../persistence.zig");
 const schema = @import("../../../schema.zig");

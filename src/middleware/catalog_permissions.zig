@@ -5,7 +5,7 @@
 //! Effective codes: user.admin → "admin"; role codes; bound module:action.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const permission = @import("../modules/permission/root.zig");
 
 var g_store: ?*permission.persistence.RoleStore = null;

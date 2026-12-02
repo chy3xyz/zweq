@@ -3,7 +3,7 @@
 //! Phase 1：商品域。管理端（admin JWT）维护分类/商品；C 端（粉丝）只读浏览。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
 const schema = @import("../../schema.zig");

@@ -5,16 +5,16 @@
 # 驱动面 = SQLite + PostgreSQL（build.zig 硬编码 sqlite+postgres，无 -Ddb 选项），
 # 不含 mysql；运行时可经 ZWEQ_CLOUD_DB_DRIVER 在 sqlite / postgres 间切换。
 #
-# Zig 版本说明：同主站 Dockerfile —— 0.17.0 正式版已发布，主站/云端/CI/本地统一钉
-# 0.17.0（ziglang.org/download），避免版本漂移导致编译差异。
+# Zig 版本说明：同主站 Dockerfile —— 0.17.1 正式版已发布，主站/云端/CI/本地统一钉
+# 0.17.1（ziglang.org/download），避免版本漂移导致编译差异。
 
-# ── 构建：Zig 0.17.0 正式版 ───────────────────────────────────────
+# ── 构建：Zig 0.17.1 正式版 ───────────────────────────────────────
 # alpine 与运行阶段同基底（musl ABI 一致）；dev 包提供 pq/sqlite3 的头文件
 # 与链接库（驱动按需链接：sqlite+postgres，不含 mysql）。
 FROM alpine:3.21 AS backend
 # TARGETARCH 由 BuildKit 注入（amd64/arm64），映射到 zig 官方 tarball 的命名
 ARG TARGETARCH
-ARG ZIG_VERSION=0.17.0
+ARG ZIG_VERSION=0.17.1
 RUN apk add --no-cache git postgresql-dev sqlite-dev tar xz \
  && case "${TARGETARCH}" in \
       amd64) ZIG_TUPLE=x86_64-linux ;; \

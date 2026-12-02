@@ -5,7 +5,7 @@
 //! 公众号消息「领券」经 Receiver 领取第一个可领的券。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
 const module_mod = @import("../module/service.zig");

@@ -7,7 +7,7 @@
 //! tenant/user ids (populated by the JWT middleware).
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 var rid_counter = std.atomic.Value(u64).init(0);

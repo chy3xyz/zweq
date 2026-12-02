@@ -5,7 +5,7 @@
 //! （`{"level1":0.10,"level2":0.05,"level3":0.03}`，小数比例）。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");

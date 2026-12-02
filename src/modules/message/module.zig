@@ -1,5 +1,5 @@
 //! ZigModu module `message` — WeChat server callback engine.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "message",

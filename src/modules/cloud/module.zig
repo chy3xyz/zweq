@@ -1,5 +1,5 @@
 //! ZigModu module `cloud` — site licenses + marketplace.
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "cloud",

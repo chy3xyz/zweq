@@ -4,7 +4,7 @@
 //! 等级/折扣；积分调整（消费累计、兑换消耗）自动触发升降级。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");

@@ -1,7 +1,7 @@
 //! Market service — 应用市场包发布/校验/产物托管。No HTTP/SQL leakage。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const storage = @import("../../storage.zig");
 

@@ -2,7 +2,7 @@
 //! 各域测试文件通过 `t.xxx` 引用这里导出的名称。
 
 pub const std = @import("std");
-pub const zigmodu = @import("zigmodu");
+pub const zigmodu = @import("zmodu");
 pub const zent = @import("zent");
 pub const zwechat = @import("zwechat");
 pub const db_mod = @import("../db.zig");

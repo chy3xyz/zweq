@@ -4,7 +4,7 @@
 //! dispatcher / rate-limit / DB-pool counters bound from main.
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const task_service = @import("../modules/task/service.zig");
 const db_mod = @import("../db.zig");

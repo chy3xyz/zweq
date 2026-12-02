@@ -1,7 +1,7 @@
 //! License service — 授权码发行/校验/撤销。No HTTP/SQL leakage。
 
 const std = @import("std");
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 pub const LicenseRow = persist.LicenseRow;

@@ -1,5 +1,5 @@
 //! ZigModu module `setting` — tenant-scoped site settings (key-value).
-const zigmodu = @import("zigmodu");
+const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
     .name = "setting",

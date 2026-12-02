@@ -90,8 +90,8 @@ zweq 是一个用 Zig 编写的**多商户微信运营平台**。后端、管理
 
 | 层 | 技术 |
 | --- | --- |
-| 后端 | [Zig](https://ziglang.org) 0.17 · [zigmodu](https://github.com/chy3xyz/zigmodu)（HTTP、安全、任务队列）· [zent](https://github.com/chy3xyz/zent)（ORM、Schema-as-code、迁移） |
-| 微信 SDK | [zwechat](https://github.com/chy3xyz/zwechat)（回调、AES、支付 v2/v3、基于 [zhttp](https://github.com/chy3xyz/zhttp) 的 mTLS） |
+| 后端 | [Zig](https://ziglang.org) 0.17.1 · [zmodu](https://github.com/chy3xyz/zmodu)（HTTP、安全、任务队列）· [zent](https://github.com/chy3xyz/zent)（ORM、Schema-as-code、迁移） |
+| 微信 SDK | [zwechat](https://github.com/chy3xyz/zwechat)（回调、AES、支付 v2/v3；v0.5 起 mTLS 通过运行时 `dlopen` OpenSSL，已移除 zhttp） |
 | 前端 | [SolidJS](https://www.solidjs.com) · TypeScript · [Rsbuild](https://rsbuild.dev) · Tailwind CSS 4 · DaisyUI |
 | 数据库 | SQLite（默认）↔ PostgreSQL（一个环境变量切换） |
 
@@ -101,7 +101,7 @@ zweq 是一个用 Zig 编写的**多商户微信运营平台**。后端、管理
 浏览器（SolidJS SPA，由同一个二进制托管）
         │  /api/v1（JSON 信封：{ code, msg, data }）
         ▼
-Zig HTTP 服务（zigmodu）
+Zig HTTP 服务（zmodu）
         │  中间件：安全头 → 访问日志 → CORS → JWT（租户）→ 指标
         ▼
 模块 API ──► 服务 ──► 持久化（zent client）──► SQLite / PostgreSQL
