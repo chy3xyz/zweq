@@ -47,7 +47,7 @@ pub fn main(init: std.process.Init) !void {
         task.persistence.infos,
         file.persistence.infos,
         notify.persistence.infos,
-    }).open(allocator, kind, dsn);
+    }).openWith(allocator, kind, dsn, db_mod.PoolEnv.fromEnv(init.environ_map));
     defer store_env.deinit();
 
     var store = user.persistence.UserStore.init(allocator, store_env.client);

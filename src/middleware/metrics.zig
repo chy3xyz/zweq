@@ -9,6 +9,7 @@ const http = zigmodu.http;
 const task_service = @import("../modules/task/service.zig");
 const db_mod = @import("../db.zig");
 const rate_limit = @import("rate_limit.zig");
+const db_error = @import("db_error.zig");
 
 /// 请求耗时直方图桶边界（秒，Prometheus 惯例）。le 标签用 comptime 字符串
 /// 常量导出，保证格式稳定（`0.1` 而非 `0.100000`）。
@@ -109,6 +110,10 @@ pub const Metrics = struct {
     /// 其 comptime 参数,故以函数指针注入,只依赖 db.zig 的驱动无关快照
     /// 类型;不持有所有权。
     pool_stats_fn: ?*const fn () ?db_mod.PoolStats = null,
+    /// zent 池指标桥渲染来源(可选,main 里绑定):把 `zent_pool_*` 文本
+    /// (借出等待直方图 / 借出·归还·等待·错误计数)写进给定 writer。同样以
+    /// 函数指针注入,本文件因此不必 import zent;不持有所有权。
+    pool_prometheus_fn: ?*const fn (w: *std.Io.Writer) anyerror!void = null,
 
     pub fn init(io: std.Io) Metrics {
         return .{
@@ -197,6 +202,22 @@ pub const Metrics = struct {
                 try buf.print(allocator, "# TYPE zweq_db_pool_exhausted_total counter\n", .{});
                 try buf.print(allocator, "zweq_db_pool_exhausted_total {d}\n", .{s.exhausted_total});
             }
+        }
+        // DB 错误分类计数(counter):容量 / 瞬时 / 客户端 / 缺陷四类,由
+        // db_error.zig 在两条路径上累加(handler 兜底 + 上抛闸门),本文件只读导出。
+        try buf.print(allocator, "# HELP zweq_db_errors_total Database errors by zent class (capacity|transient|client|bug).\n", .{});
+        try buf.print(allocator, "# TYPE zweq_db_errors_total counter\n", .{});
+        inline for (db_error.class_names, 0..) |class_name, i| {
+            try buf.print(allocator, "zweq_db_errors_total{{class=\"{s}\"}} {d}\n", .{ class_name, db_error.classTotal(i) });
+        }
+        // zent 池指标桥(zent 0.98+):补上上面 zweq_db_pool_* 快照拿不到的那
+        // 一半——借出等待直方图、借出/归还/等待/错误计数与最久借出时长。
+        // 上面的 zweq_db_pool_* 保留不动(既有看板继续可用)。
+        if (self.pool_prometheus_fn) |writePool| {
+            var aw: std.Io.Writer.Allocating = .init(allocator);
+            defer aw.deinit();
+            try writePool(&aw.writer);
+            try buf.appendSlice(allocator, aw.writer.buffered());
         }
         return buf.toOwnedSlice(allocator);
     }

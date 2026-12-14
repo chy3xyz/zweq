@@ -5,11 +5,218 @@
 
 const std = @import("std");
 const zent = @import("zent");
+const zigmodu = @import("zmodu");
+const db_mod = @import("./db.zig");
 
 pub const DriverKind = enum {
     sqlite,
     postgres,
 };
+
+/// 两个池类型提到文件级：测试与 `resolveTuning` 都要按泛型池取 `Options`。
+pub const SqlitePool = zent.sql_pool.ConnPool(zent.sql_sqlite.SQLiteDriver);
+pub const PgPool = zent.sql_pool.ConnPool(zent.sql_postgres.PostgresDriver);
+
+/// zent 0.98+ 的池指标桥：借出等待直方图 / 借出·归还·等待·错误计数，
+/// 渲染成 `zent_pool_*` Prometheus 文本（见 `writePoolPrometheus`）。
+pub const PoolBridge = zent.sql_pool_metrics.Bridge;
+
+/// zent 的错误分类（BEST_PRACTICES「From an error to a status code」）。
+/// 0.99.3 起是**六类**：capacity / transient / constraint / statement / client / bug。
+pub const ErrorClass = zent.sql_driver.Class;
+
+/// 驱动 / 池错误归类：`.capacity`（连接不可用 / 池满 / 池等待超时 / OOM /
+/// 查询超时 → 503 + 退避）、`.transient`（死锁 / 串行化冲突 / 锁超时 → 重试
+/// 同样的活）、`.constraint`（唯一键 / 非空 / 外键 → 409 / 400）、`.statement`
+/// （语法 / 缺列 / 绑定数不符 → **500**）、`.client`（NotFound → 404）、`.bug`
+/// （预编译 / 协议 / 驱动缺陷与**未知错误** → 500）。直接转 zent 的
+/// `driver.classify`，不自己枚举错误集（上游加成员时自动跟随）。
+pub fn classifyDbError(err: anyerror) ErrorClass {
+    return zent.sql_driver.classify(err);
+}
+
+/// 容量类错误：该回 503（负载均衡可摘流、客户端可退避重试），而不是 500。
+pub fn isCapacityError(err: anyerror) bool {
+    return classifyDbError(err) == .capacity;
+}
+
+/// **生效分类**。zent 0.99.3 起 `driver.classify` 已把 `.constraint`（约束冲突
+/// → 4xx）与 `.statement`（语句级失败 → 500）从 `.client` 拆出来（本仓在 0.99.2
+/// 期间自己在这一层做的提回就是它，见 zent#11），所以这里只是直通——保留函数名是
+/// 为了 db_error / 测试的调用面稳定。
+pub fn httpClass(err: anyerror) ErrorClass {
+    return zent.sql_driver.classify(err);
+}
+
+/// 服务层抹错时的**保类**映射。原先各 service 一律 `catch |db_err| return db_mod.toServiceError(db_err)`，
+/// 分类信息在进 handler 之前就没了——实测池饱和时 13/13 个请求落成 500 且计入
+/// `bug`，503 / 409 / 4xx 全部失效。现在按生效分类压成 4 个应用层错误名，
+/// 分类不丢，handler 侧的 `db_error.sendDbError` 照样能判。
+pub const ServiceError = error{ ServiceUnavailable, Conflict, InvalidRequest, Unexpected };
+
+pub fn toServiceError(err: anyerror) ServiceError {
+    const mapped: ServiceError = switch (httpClass(err)) {
+        .capacity => error.ServiceUnavailable,
+        .transient => error.Conflict,
+        // 约束冲突与查不到：调用方改得了（4xx 家族）。
+        .constraint, .client => error.InvalidRequest,
+        // 语句级失败与驱动缺陷 / 未知错误：500。
+        .statement, .bug => error.Unexpected,
+    };
+    // 原始错误名在这里记一条 debug：映射后 handler 日志只剩应用层名字。
+    std.log.debug("[db] {s} → {s}", .{ @errorName(err), @errorName(mapped) });
+    return mapped;
+}
+
+/// 慢查询阈值（毫秒），取 zent BEST_PRACTICES §5f 示例值。0 = 关闭。
+/// 命中时经 `Metrics.onSlowQuery` 打一条 warn（见 `onSlowQuery`）。
+pub const slow_query_threshold_ms: u32 = 200;
+
+// ── 池参数：env → ConnPool.Options ───────────────────────────────
+// zent BEST_PRACTICES §5f「Consumer env 约定」：zent 自己**不读**环境变量，
+// env → Options 是应用的职责；键名沿用上游约定（ZENT_POOL_*），免得
+// zent / zmodu / zim 各造一套方言。解析直接复用 zmodu 的 `loadZentPool`
+// （含 DB_MAX_OPEN / ZENT_POOL_HEALTH_CHECK 别名），本仓只决定「键没显式
+// 设置时用什么默认」。
+//
+// **池尺寸不是热可更的**（§5f）：init 时按 max_connections 预留槽位、按
+// min_connections 预热一次，之后改字段不是受支持的 resize——只读启动期 env，
+// 要调就重启进程。
+
+/// 显式设置的池 env 键（null = 没设，用本仓默认）。
+pub const PoolEnv = struct {
+    min_connections: ?usize = null,
+    max_connections: ?usize = null,
+    max_wait_ms: ?u32 = null,
+    max_idle_secs: ?u32 = null,
+    max_lifetime_secs: ?u32 = null,
+    health_check_on_borrow: ?bool = null,
+    query_timeout_ms: ?u32 = null,
+    /// `ZENT_POOL_PRESET` 原文；null = 没设。
+    preset: ?[]const u8 = null,
+
+    pub fn fromEnv(env: *const std.process.Environ.Map) PoolEnv {
+        const loaded = zigmodu.app_settings.loadZentPool(env);
+        return .{
+            .min_connections = if (env.get("ZENT_POOL_MIN") != null) loaded.min_connections else null,
+            // ZENT_POOL_MAX 优先，缺省回落 DB_MAX_OPEN（zmodu 口径）。
+            .max_connections = if (env.get("ZENT_POOL_MAX") != null or env.get("DB_MAX_OPEN") != null)
+                loaded.max_connections
+            else
+                null,
+            .max_wait_ms = if (env.get("ZENT_POOL_MAX_WAIT_MS") != null) loaded.max_wait_ms else null,
+            .max_idle_secs = if (env.get("ZENT_POOL_MAX_IDLE_SECS") != null) loaded.max_idle_secs else null,
+            .max_lifetime_secs = if (env.get("ZENT_POOL_MAX_LIFETIME_SECS") != null) loaded.max_lifetime_secs else null,
+            // 规范键 ZENT_POOL_HEALTH_CHECK_ON_BORROW，短别名仍可读。
+            .health_check_on_borrow = if (env.get("ZENT_POOL_HEALTH_CHECK_ON_BORROW") != null or
+                env.get("ZENT_POOL_HEALTH_CHECK") != null)
+                loaded.health_check_on_borrow
+            else
+                null,
+            .query_timeout_ms = if (env.get("ZENT_POOL_QUERY_TIMEOUT_MS") != null) loaded.query_timeout_ms else null,
+            .preset = env.get("ZENT_POOL_PRESET"),
+        };
+    }
+
+    /// 是否走 `productionRecommended()` 预设。
+    /// 没设 `ZENT_POOL_PRESET` → **是**：zweq 是常驻请求服务，§5f 明说这类
+    /// 应用几乎总要短排队而非 fail-fast；显式设成 production/prod → 是；
+    /// 显式设成其它值（default/dev）→ 否，退回 zent 的非阻塞默认（测试 / CLI 口径）。
+    pub fn production(self: PoolEnv) bool {
+        const p = self.preset orelse return true;
+        return std.mem.eql(u8, p, "production") or std.mem.eql(u8, p, "prod");
+    }
+};
+
+/// 池参数定稿（显式 env > 本仓刻意钉死的尺寸 > 预设/默认）。
+pub const PoolTuning = struct {
+    min_connections: usize,
+    max_connections: usize,
+    max_wait_ms: u32,
+    max_idle_secs: u32,
+    max_lifetime_secs: u32,
+    health_check_on_borrow: bool,
+    query_timeout_ms: ?u32,
+    slow_query_threshold_ms: u32,
+    production: bool,
+    /// `:memory:` 库（每条连接是独立的库）——自维护必须跳过，见 `maintainPool`。
+    in_memory: bool,
+};
+
+/// 解析出某个池最终用的参数。`Pool` 只用来取预设/默认的基准值
+/// （两种池的 `Options` 字段一致）。池尺寸的默认**不取预设的 4/16**：
+/// SQLite 写本就串行、多开连接只多占 fd；PG 侧 `instances × max_connections`
+/// 要留在服务端 `max_connections` 以内（§5f），8 是本仓压过的吞吐档。
+/// `:memory:` 是硬约束：每条连接是**独立**的库，env 也盖不掉。
+pub fn resolveTuning(comptime Pool: type, kind: DriverKind, dsn: []const u8, env: PoolEnv) PoolTuning {
+    const base: Pool.Options = if (env.production()) .productionRecommended() else .{};
+    const in_memory = kind == .sqlite and std.mem.eql(u8, dsn, ":memory:");
+    const def_min: usize = switch (kind) {
+        .sqlite => 1,
+        .postgres => 2,
+    };
+    var max_connections = env.max_connections orelse 8;
+    var min_connections = env.min_connections orelse def_min;
+    if (in_memory) {
+        min_connections = 1;
+        max_connections = 1;
+    }
+    // 池 init 断言 min ≥ 1 且 min ≤ max（zent sql/pool.zig）。
+    max_connections = @max(1, max_connections);
+    min_connections = std.math.clamp(min_connections, 1, max_connections);
+    return .{
+        .min_connections = min_connections,
+        .max_connections = max_connections,
+        .max_wait_ms = env.max_wait_ms orelse base.max_wait_ms,
+        .max_idle_secs = env.max_idle_secs orelse base.max_idle_secs,
+        .max_lifetime_secs = env.max_lifetime_secs orelse base.max_lifetime_secs,
+        .health_check_on_borrow = env.health_check_on_borrow orelse base.health_check_on_borrow,
+        .query_timeout_ms = env.query_timeout_ms,
+        .slow_query_threshold_ms = slow_query_threshold_ms,
+        .production = env.production(),
+        .in_memory = in_memory,
+    };
+}
+
+/// 基准（预设或默认）+ 定稿参数 + 连接工厂/指标回调 → `Options`。
+fn poolOptions(
+    comptime Pool: type,
+    tuning: PoolTuning,
+    ctx: ?*anyopaque,
+    connectCtx: anytype,
+    metrics: Pool.Metrics,
+) Pool.Options {
+    const base: Pool.Options = if (tuning.production) .productionRecommended() else .{};
+    return base.with(.{
+        .min_connections = tuning.min_connections,
+        .max_connections = tuning.max_connections,
+        .max_wait_ms = tuning.max_wait_ms,
+        .max_idle_secs = tuning.max_idle_secs,
+        .max_lifetime_secs = tuning.max_lifetime_secs,
+        .health_check_on_borrow = tuning.health_check_on_borrow,
+        .query_timeout_ms = tuning.query_timeout_ms,
+        .slow_query_threshold_ms = tuning.slow_query_threshold_ms,
+        .connect_ctx = ctx,
+        .connectCtx = connectCtx,
+        .metrics = metrics,
+    });
+}
+
+/// 指标回调 = zent 池指标桥 + 慢查询日志。桥自己不带 `onSlowQuery`，
+/// 在同一份 `Metrics` 上补一个（`context` 仍是桥，钩子不用它）。
+fn poolMetrics(comptime Pool: type, bridge: *PoolBridge) Pool.Metrics {
+    var m = bridge.metrics(Pool.Metrics);
+    m.onSlowQuery = onSlowQuery;
+    return m;
+}
+
+/// 慢查询钩子：在调用方线程、池锁外被调。只记 SQL 文本（参数不进日志），
+/// 长 SQL 截断到 256 字节防刷屏。
+fn onSlowQuery(_: ?*anyopaque, sql: []const u8, elapsed_ms: u64) void {
+    const limit = 256;
+    const shown = if (sql.len > limit) sql[0..limit] else sql;
+    std.log.warn("[db] 慢查询 {d}ms: {s}{s}", .{ elapsed_ms, shown, if (sql.len > limit) "…" else "" });
+}
 
 /// zent ConnPool `stats()` 的驱动无关快照（sqlite / postgres 池字段一致）。
 /// 单独定义而不直接暴露 ConnPool 的 Stats：StoreEnv 内部两个池类型是本
@@ -82,11 +289,16 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
         sqlite_ctx: ?*SqliteCtx = null,
         pg_pool: ?*PgPool = null,
         pg_ctx: ?*PgCtx = null,
+        /// 池指标桥。**堆分配**：池的 `Options.metrics` 回调持有它的地址，
+        /// 而 `open` 以值返回 Self（同上「driver 必须活过 open 的栈帧」），
+        /// 放在 Self 里会在返回时被搬走，回调随即指向失效内存。
+        bridge: ?*PoolBridge = null,
+        /// 本池最终生效的参数（`maintainPool` 的 idle 上限取自这里）。
+        tuning: PoolTuning = undefined,
         client: zent.codegen.client.Client(ClientInfos),
 
         const Self = @This();
 
-        const SqlitePool = zent.sql_pool.ConnPool(zent.sql_sqlite.SQLiteDriver);
         const SqliteCtx = struct { path: []const u8 };
         fn connectSqlite(ctx: ?*anyopaque, allocator: std.mem.Allocator) anyerror!zent.sql_sqlite.SQLiteDriver {
             const c: *SqliteCtx = @ptrCast(@alignCast(ctx.?));
@@ -97,7 +309,6 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
             return driver;
         }
 
-        const PgPool = zent.sql_pool.ConnPool(zent.sql_postgres.PostgresDriver);
         const PgCtx = struct { dsn: []const u8 };
         fn connectPg(ctx: ?*anyopaque, allocator: std.mem.Allocator) anyerror!zent.sql_postgres.PostgresDriver {
             const c: *PgCtx = @ptrCast(@alignCast(ctx.?));
@@ -112,8 +323,9 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
         }
 
         /// 连接池只读快照（供 /metrics 导出）：两种驱动都走 zent ConnPool
-        /// （sqlite 非 :memory: 时 max=8），因此 sqlite 也导出池指标；池尚
-        /// 未建立时返回 null。stats() 内部持池锁，抓取路径调用即可。
+        /// （sqlite 非 :memory: 时默认 max=8，ZENT_POOL_MAX 可覆盖），因此
+        /// sqlite 也导出池指标；池尚未建立时返回 null。stats() 内部持池锁，
+        /// 抓取路径调用即可。
         pub fn poolStats(self: *Self) ?PoolStats {
             switch (self.kind) {
                 .sqlite => {
@@ -127,12 +339,90 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
             }
         }
 
+        /// 渲染 zent 池指标桥的 Prometheus 文本（`zent_pool_*`：在用/空闲/
+        /// 等待者、最久借出时长、借出·归还·等待·错误计数与借出等待直方图）。
+        /// 池未建立时什么都不写。`pool` 标签用驱动名——一个进程只开一种池，
+        /// 抓取方据此区分后端。
+        pub fn writePoolPrometheus(self: *Self, w: *std.Io.Writer) !void {
+            const bridge = self.bridge orelse return;
+            switch (self.kind) {
+                .sqlite => {
+                    const p = self.sqlite_pool orelse return;
+                    try bridge.writePrometheus(w, "sqlite", p.stats());
+                },
+                .postgres => {
+                    const p = self.pg_pool orelse return;
+                    try bridge.writePrometheus(w, "postgres", p.stats());
+                },
+            }
+        }
+
+        /// 池自维护（§5f：池**没有**后台 reaper，ping / reap 要调用方自己起
+        /// 定时器；`min_connections` 只在 init 预热、之后不会自动补回）。主循环
+        /// 每分钟调一次：先 ping 空闲连接（半开 / 被服务端掐掉的提前丢掉，别等某个
+        /// 请求撞上），再按 `max_idle_secs` 回收久置的；被回收的连接下次借出时
+        /// 按需重开。
+        ///
+        /// `pingIdleConnections()` 在 zent **0.99.1 是死循环**（`while (true)` 里
+        /// pop → ping → 健康的再 append 回 `available`，永不终止；本仓单测挂死
+        /// 9 分钟，已报 chy3xyz/zent#9）。**0.99.2 修了**（先按 `available.len`
+        /// 定预算、只走一趟），所以从 0.99.2 起重新启用——回归会被维护单测直接
+        /// 抓到（那个用例会挂住不返回）。
+        ///
+        /// **0.99.3**（zent#10）：`reapIdleConnections` 现在以 `min_connections`
+        /// 为下限（不会再把热池收到 0），并新增 `ensureMinConnections()` 在 ping
+        /// 失败 / 寿命淘汰后把池补回下限——本函数按上游建议的 timer 形状
+        /// ping → reap → ensureMin 走。
+        ///
+        /// **`:memory:` 一律跳过**：ping 失败会丢连接重开，而 `:memory:` 重开的是
+        /// 一个新的空库（迁移全没了）；回收掉最后一条连接同理。
+        pub fn maintainPool(self: *Self) void {
+            if (self.tuning.in_memory) return;
+            const idle_secs: i64 = @intCast(self.tuning.max_idle_secs);
+            // 两个池是不同泛型实例，分支里各自调（不能并成一个 switch 表达式）。
+            // 顺序照 zent 0.99.3 的 timer 形状：ping → reap → ensureMin。
+            const result: struct { healthy: usize, reaped: usize, added: usize } = switch (self.kind) {
+                .sqlite => blk: {
+                    const p = self.sqlite_pool orelse return;
+                    break :blk .{
+                        .healthy = p.pingIdleConnections(),
+                        .reaped = p.reapIdleConnections(idle_secs),
+                        .added = p.ensureMinConnections() catch 0,
+                    };
+                },
+                .postgres => blk: {
+                    const p = self.pg_pool orelse return;
+                    break :blk .{
+                        .healthy = p.pingIdleConnections(),
+                        .reaped = p.reapIdleConnections(idle_secs),
+                        .added = p.ensureMinConnections() catch 0,
+                    };
+                },
+            };
+            if (result.reaped > 0 or result.added > 0) {
+                std.log.info("[db] 池自维护：ping 后剩 {d} 条健康空闲连接，回收 {d} 条久置连接，补预热 {d} 条（max_idle_secs={d}）", .{ result.healthy, result.reaped, result.added, idle_secs });
+            }
+        }
+
+        /// 默认池参数（生产预设 + 本仓尺寸，无 env 覆盖）。测试与 CLI 走这里。
         pub fn open(allocator: std.mem.Allocator, kind: DriverKind, dsn: []const u8) !Self {
+            return openWith(allocator, kind, dsn, .{});
+        }
+
+        /// `open` + 启动期 env 覆盖（`PoolEnv.fromEnv`）。池尺寸只在启动期
+        /// 读一次——§5f 明说它不是热可更的。
+        pub fn openWith(allocator: std.mem.Allocator, kind: DriverKind, dsn: []const u8, pool_env: PoolEnv) !Self {
             var self: Self = .{
                 .allocator = allocator,
                 .kind = kind,
                 .client = undefined,
             };
+            // 指标桥堆分配（地址需稳定，见 bridge 字段注释）；任何失败路径由
+            // 这里的 errdefer 回收，成功返回后归调用方的 deinit。
+            const bridge = try allocator.create(PoolBridge);
+            errdefer allocator.destroy(bridge);
+            bridge.* = .{};
+            self.bridge = bridge;
             switch (kind) {
                 .sqlite => {
                     // 连接池（mutex + borrow）：与 Postgres 一致，避免并发请求共享单连接崩溃。
@@ -141,21 +431,20 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
                     const ctx = try allocator.create(SqliteCtx);
                     errdefer allocator.destroy(ctx);
                     ctx.* = .{ .path = dsn };
-                    const max_conns: usize = if (std.mem.eql(u8, dsn, ":memory:")) 1 else 8;
-                    pool.* = try SqlitePool.init(allocator, .{
-                        .min_connections = 1,
-                        .max_connections = max_conns,
-                        .health_check_on_borrow = false,
-                        // 请求预算接线的前提：max_wait_ms>0 时 borrowCtx 才走
-                        // 「按 deadline 上限阻塞在 condvar（归还即唤醒）」路径；
-                        // 为 0 时退回 retry/backoff 老路、deadline 不参与等待。
-                        // 无 deadline 的调用行为也从轮询退避变为有界公平等待
-                        //（饱和时最多 3s 后 PoolWaitTimeout，原先 ~600ms 退避后
-                        // PoolExhausted——量级相当，见 zent sql/pool.zig borrowWithBudget）。
-                        .max_wait_ms = 3000,
-                        .connect_ctx = ctx,
-                        .connectCtx = connectSqlite,
-                    });
+                    const tuning = resolveTuning(SqlitePool, kind, dsn, pool_env);
+                    self.tuning = tuning;
+                    // 基准是生产预设（借出前 ping、饱和时短暂排队 max_wait_ms=2000、
+                    // idle/lifetime 上限），再叠加定稿参数（尺寸 / env 覆盖 / 慢查询
+                    // 阈值）。预设的 max_wait_ms>0 正是请求预算接线的前提：borrowCtx
+                    // 才走「按 deadline 上限阻塞在 condvar（归还即唤醒）」路径，为 0
+                    // 时退回 retry/backoff 老路、deadline 不参与等待。
+                    pool.* = try SqlitePool.init(allocator, poolOptions(
+                        SqlitePool,
+                        tuning,
+                        ctx,
+                        connectSqlite,
+                        poolMetrics(SqlitePool, bridge),
+                    ));
                     errdefer pool.deinit();
                     // 迁移在单连接上进行：zent v0.91+ 的迁移过程会先在事务里
                     // 占住一条连接，内部目录探针（getExistingColumns 等）仍经
@@ -180,15 +469,17 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
                     const ctx = try allocator.create(PgCtx);
                     errdefer allocator.destroy(ctx);
                     ctx.* = .{ .dsn = dsn };
-                    pool.* = try PgPool.init(allocator, .{
-                        .min_connections = 2,
-                        .max_connections = 8,
-                        .health_check_on_borrow = false,
-                        // 同 sqlite 池：见上方 max_wait_ms 注释。
-                        .max_wait_ms = 3000,
-                        .connect_ctx = ctx,
-                        .connectCtx = connectPg,
-                    });
+                    const tuning = resolveTuning(PgPool, kind, dsn, pool_env);
+                    self.tuning = tuning;
+                    // 同 sqlite 池：生产预设 + 定稿参数（默认 min=2 免得启动期就占满
+                    // 后端连接，max=8 留足 instances × max_connections 的余量）。
+                    pool.* = try PgPool.init(allocator, poolOptions(
+                        PgPool,
+                        tuning,
+                        ctx,
+                        connectPg,
+                        poolMetrics(PgPool, bridge),
+                    ));
                     errdefer pool.deinit();
                     // 迁移锁 + 迁移都在同一条借出的连接上执行：zent v0.91+
                     // 的迁移内部走单连接（见 sqlite 分支注释）；且咨询锁是
@@ -216,6 +507,10 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
             return self;
         }
 
+        /// 停机顺序要求（§5f）：deinit 期间不得有任何线程在 borrow / release
+        /// 里——**包括正阻塞等连接的线程**（池 deinit 会立刻销毁 mutex 与
+        /// 自己的 Io）。main 的顺序满足这一点：server.stop()+join（排空在途
+        /// 请求）→ dispatcher.deinit()（join 后台线程）→ 本 deinit。
         pub fn deinit(self: *Self) void {
             switch (self.kind) {
                 .sqlite => {
@@ -237,6 +532,9 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
                     }
                 },
             }
+            // 桥在池之后回收：池活着期间它的回调仍可能读桥（deinit 本身不触发
+            // 回调，但顺序上先池后桥才不会留下悬空 context）。
+            if (self.bridge) |b| self.allocator.destroy(b);
             self.* = undefined;
         }
     };
