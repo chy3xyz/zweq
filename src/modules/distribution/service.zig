@@ -9,6 +9,7 @@ const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const DistributorRow = persist.DistributorRow;
 pub const CommissionRow = persist.CommissionRow;
@@ -22,6 +23,9 @@ pub const DistributionError = error{
     InsufficientBalance,
     InvalidParent,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const DEFAULT_RATES = [3]f64{ 0.10, 0.05, 0.03 };
@@ -69,16 +73,16 @@ pub const DistributionService = struct {
     }
 
     pub fn listDistributors(self: *DistributionService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: []const u8, status: i64) DistributionError!DistributorListResult {
-        return self.store.listDistributors(page, page_size, tenant_id, account_id, keyword, status) catch error.Unexpected;
+        return self.store.listDistributors(page, page_size, tenant_id, account_id, keyword, status) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// `level` 为 -1 表示不过滤（佣金记录的层级字段，非上下架）。
     pub fn listCommissions(self: *DistributionService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: []const u8, level: i64) DistributionError!CommissionListResult {
-        return self.store.listCommissions(page, page_size, tenant_id, account_id, keyword, level) catch error.Unexpected;
+        return self.store.listCommissions(page, page_size, tenant_id, account_id, keyword, level) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getDistributor(self: *DistributionService, tenant_id: i64, account_id: i64, openid: []const u8) DistributionError!?DistributorRow {
-        return self.store.getByOpenid(tenant_id, account_id, openid) catch error.Unexpected;
+        return self.store.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 加盟：成为分销员；parent_openid 非空时校验其必须是有效分销员（且不能是自己）。
@@ -96,14 +100,14 @@ pub const DistributionService = struct {
     /// 窗口才真正关闭。
     pub fn becomeDistributor(self: *DistributionService, tenant_id: i64, account_id: i64, openid: []const u8, parent_openid: []const u8) DistributionError!void {
         if (std.mem.trim(u8, openid, " \t").len == 0) return error.InvalidInput;
-        if (self.store.getByOpenid(tenant_id, account_id, openid) catch return error.Unexpected) |existing| {
+        if (self.store.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err)) |existing| {
             existing.free(self.allocator);
             return error.AlreadyDistributor;
         }
         const parent = std.mem.trim(u8, parent_openid, " \t");
         if (parent.len > 0) {
             if (std.mem.eql(u8, parent, openid)) return error.InvalidParent;
-            const p_opt = self.store.getByOpenid(tenant_id, account_id, parent) catch return error.Unexpected;
+            const p_opt = self.store.getByOpenid(tenant_id, account_id, parent) catch |db_err| return db_mod.toServiceError(db_err);
             const p = p_opt orelse return error.InvalidParent;
             p.free(self.allocator);
         }
@@ -125,7 +129,7 @@ pub const DistributionService = struct {
 
         // 沿上级链逐级找分销员（buyer 自己不是分销员时从上级开始）。
         while (level < 3) {
-            const parent_opt = self.parentOf(tenant_id, account_id, current) catch return error.Unexpected;
+            const parent_opt = self.parentOf(tenant_id, account_id, current) catch |db_err| return db_mod.toServiceError(db_err);
             const parent = parent_opt orelse break;
             defer parent.free(self.allocator);
 
@@ -156,12 +160,12 @@ pub const DistributionService = struct {
     /// 提现：余额充足则扣减并生成佣金记录（status=0 pending）。
     pub fn withdraw(self: *DistributionService, tenant_id: i64, account_id: i64, openid: []const u8, amount: i64) DistributionError!void {
         if (amount <= 0) return error.InvalidInput;
-        const d_opt = self.store.getByOpenid(tenant_id, account_id, openid) catch return error.Unexpected;
+        const d_opt = self.store.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         const d = d_opt orelse return error.NotFound;
         defer d.free(self.allocator);
-        const balance_cents = std.fmt.parseInt(i64, d.commission_balance, 10) catch return error.Unexpected;
+        const balance_cents = std.fmt.parseInt(i64, d.commission_balance, 10) catch |db_err| return db_mod.toServiceError(db_err);
         if (balance_cents < amount) return error.InsufficientBalance;
-        if (!(self.store.deductCommission(self.allocator, d.id, amount) catch return error.Unexpected)) return error.InsufficientBalance;
+        if (!(self.store.deductCommission(self.allocator, d.id, amount) catch |db_err| return db_mod.toServiceError(db_err))) return error.InsufficientBalance;
         _ = self.store.createCommission(tenant_id, account_id, openid, "", 0, -amount, self.now()) catch |err| {
             // 提现扣款已生效但台账缺失，无事务可回滚，留痕供对账。
             std.log.err("distribution: 提现台账写入失败 openid={s} amount={d} err={s}", .{ openid, amount, @errorName(err) });
@@ -170,11 +174,11 @@ pub const DistributionService = struct {
 
     /// 某 openid 的上级分销员（openid 可能是分销员或普通购买者）。
     fn parentOf(self: *DistributionService, tenant_id: i64, account_id: i64, openid: []const u8) !?DistributorRow {
-        const d_opt = self.store.getByOpenid(tenant_id, account_id, openid) catch return error.Unexpected;
+        const d_opt = self.store.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         const d = d_opt orelse return null;
         defer d.free(self.allocator);
         if (d.parent_openid.len == 0) return null;
-        return self.store.getByOpenid(tenant_id, account_id, d.parent_openid) catch error.Unexpected;
+        return self.store.getByOpenid(tenant_id, account_id, d.parent_openid) catch |db_err| return db_mod.toServiceError(db_err);
     }
 };
 

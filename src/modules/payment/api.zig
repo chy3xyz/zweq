@@ -54,6 +54,7 @@ const audit_svc = @import("../audit/service.zig");
 const setting_store_mod = @import("../setting/persistence.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const OrderDto = struct {
     id: i64,
@@ -289,7 +290,7 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             if (!paid) {
@@ -317,8 +318,8 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
             };
             const fan_raw = ctx.queryParam("fan_id") orelse "0";
             const fan_id = std.fmt.parseInt(i64, fan_raw, 10) catch 0;
-            const row_opt = self.svc.walletBalance(tid, account_id, fan_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.walletBalance(tid, account_id, fan_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer if (row_opt) |r| r.free(self.svc.allocator);
@@ -348,7 +349,7 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -400,7 +401,7 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);

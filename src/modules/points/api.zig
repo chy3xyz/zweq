@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const ProductDto = struct {
     id: i64,
@@ -105,7 +106,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -147,8 +148,8 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的商品 ID");
                 return;
             };
-            const row_opt = self.svc.getProduct(tid, id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getProduct(tid, id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -198,8 +199,8 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的商品 ID");
                 return;
             };
-            self.svc.deleteProduct(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteProduct(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "points.product.delete", "points", id, "删除积分商品", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -270,7 +271,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer {

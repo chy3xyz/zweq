@@ -258,6 +258,23 @@ pub const ShopArticle = Schema("ShopArticle", .{
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
+/// 自提核销防暴力（跨实例）：按订单记连续失败次数与冷却截止时间。
+/// 取代原进程内 PickupGuard —— 多实例下每实例各计各的，防护按实例数被稀释；
+/// 落库后所有实例共享同一计数，进程重启也不再清零（语义仍是限速，不是封禁名单）。
+/// UNIQUE (order_id) —— 并发首次失败时靠唯一索引去重（先 UPDATE 自增，未命中再 INSERT）。
+pub const ShopPickupGuard = Schema("ShopPickupGuard", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.Int("order_id"),
+        field.Int("fails").Default(0),
+        field.Int("locked_until").Default(0),
+    },
+    .indexes = &.{
+        index.Fields(&.{"order_id"}).Unique(),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
+
 /// 订单事件 Webhook（支付/发货事件推送商家 URL）。
 pub const ShopWebhook = Schema("ShopWebhook", .{
     .fields = &.{

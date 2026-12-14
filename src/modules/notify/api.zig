@@ -6,6 +6,7 @@ const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const user_svc = @import("../user/service.zig");
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const NotificationDto = struct {
     id: i64,
@@ -62,8 +63,8 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const unread = ctx.queryInt(usize, "unread", 0) == 1;
 
-            var result = self.svc.list(uid, params.page, params.page_size, unread) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(uid, params.page, params.page_size, unread) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -78,8 +79,8 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
             };
-            const count = self.svc.unreadCount(uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const count = self.svc.unreadCount(uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.okValue(.{ .unread = count });
@@ -95,8 +96,8 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
                 try ctx.sendErrorResponse(400, 400, "无效的通知 ID");
                 return;
             };
-            _ = self.svc.markRead(id, uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            _ = self.svc.markRead(id, uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.ok("null");
@@ -108,8 +109,8 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
             };
-            self.svc.markAllRead(uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.markAllRead(uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.ok("null");
@@ -125,8 +126,8 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
                 try ctx.sendErrorResponse(400, 400, "无效的通知 ID");
                 return;
             };
-            _ = self.svc.delete(id, uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            _ = self.svc.delete(id, uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.ok("null");

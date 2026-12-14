@@ -537,7 +537,9 @@ pub const WechatService = struct {
         try s.objectField("filter");
         try s.beginObject();
         try s.objectField("is_to_all");
-        try s.write(@intFromBool(tag_id <= 0));
+        // 微信文档口径是 JSON 布尔；此前写 @intFromBool → 1/0，与接口规范不符
+        // （单测 wechat_outbound_test 钉住这条）。
+        try s.write(tag_id <= 0);
         try s.objectField("tag_id");
         try s.write(@max(tag_id, 0));
         try s.endObject();

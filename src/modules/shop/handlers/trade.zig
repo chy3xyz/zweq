@@ -13,6 +13,7 @@ const service = @import("../service.zig");
 
 // DTO / toXxxDto 映射器整体迁至 api_dto.zig，经 usingnamespace 并回同名作用域。
 const dto = @import("../api_dto.zig");
+const db_error = @import("../../../middleware/db_error.zig");
 const RefundApplyReq = dto.RefundApplyReq;
 const CommentReq = dto.CommentReq;
 const RefundAuditReq = dto.RefundAuditReq;
@@ -99,8 +100,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
                 return;
             };
-            const rows = self.svc.listCarts(tid, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listCarts(tid, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -193,8 +194,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
                 return;
             };
-            const rows = self.svc.listAddresses(tid, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listAddresses(tid, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -352,8 +353,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 };
                 if (id <= 0) continue;
                 if (ids.items.len >= 30) break;
-                ids.append(ctx.allocator, id) catch {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                ids.append(ctx.allocator, id) catch |db_err| {
+                    try db_error.sendDbError(ctx, db_err);
                     return;
                 };
             }
@@ -361,8 +362,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.okValue(&.{});
                 return;
             }
-            const summaries = self.svc.orderSummaries(ids.items) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const summaries = self.svc.orderSummaries(ids.items) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -410,7 +411,7 @@ pub fn Mixin(comptime ApiT: type) type {
                     return;
                 }
                 std.log.err("[shop] orderList failed tenant_id={d} account_id={d} openid={s}: {s}", .{ tid, account_id, openid, @errorName(err) });
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -436,8 +437,8 @@ pub fn Mixin(comptime ApiT: type) type {
                     std.log.warn("[shop] orderOverview 订单超时自动取消失败 tenant_id={d} account_id={d}: {s}", .{ tid, account_id, @errorName(err) });
                 };
             }
-            const overview = self.svc.fanOrderOverview(tid, account_id, openid, self.order_timeout_secs) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const overview = self.svc.fanOrderOverview(tid, account_id, openid, self.order_timeout_secs) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.okValue(overview);
@@ -449,8 +450,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
                 return;
             };
-            const o_opt = self.svc.getOrder(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const o_opt = self.svc.getOrder(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const o = o_opt orelse {
@@ -521,6 +522,30 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
                 return;
             };
+            // 归属校验（与 orderDetail / orderCancel 同口径）：C 端 JWT 优先，query
+            // openid 兜底。此前这里直接 confirmOrder(id)——路由是 .auth = .public，
+            // 任何人都能把他人已发货订单改成已完成。
+            const buyer_owned = ApiT.cOpenid(ctx, self);
+            defer if (buyer_owned) |b| self.svc.allocator.free(b);
+            const openid = buyer_owned orelse (ctx.query.get("openid") orelse "");
+            if (openid.len == 0) {
+                try ctx.sendErrorResponse(400, 400, "缺少 openid");
+                return;
+            }
+            const o_opt = self.svc.getOrder(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            const o = o_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "订单不存在");
+                return;
+            };
+            defer o.free(self.svc.allocator);
+            // 他人订单按「不存在」回，不泄露存在性。
+            if (!std.mem.eql(u8, o.openid, openid)) {
+                try ctx.sendErrorResponse(404, 404, "订单不存在");
+                return;
+            }
             self.svc.confirmOrder(id) catch |err| {
                 try ctx.sendErrorResponse(400, 400, @errorName(err));
                 return;
@@ -545,7 +570,7 @@ pub fn Mixin(comptime ApiT: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -616,8 +641,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 }
                 const account_id = ctx.queryInt(i64, "account_id", 0);
                 const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
-                var result = self.svc.listRefundsByOpenid(params.page, params.page_size, tid, account_id, openid) catch {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                var result = self.svc.listRefundsByOpenid(params.page, params.page_size, tid, account_id, openid) catch |db_err| {
+                    try db_error.sendDbError(ctx, db_err);
                     return;
                 };
                 defer result.free(self.svc.allocator);
@@ -629,8 +654,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
                 return;
             }
-            const row_opt = self.svc.getRefundByOrder(tid, order_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getRefundByOrder(tid, order_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -652,8 +677,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 product_id");
                 return;
             }
-            const rows = self.svc.listComments(product_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listComments(product_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -702,8 +727,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const status = ctx.queryInt(i64, "status", -1);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listRefunds(params.page, params.page_size, tid, account_id, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listRefunds(params.page, params.page_size, tid, account_id, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -757,8 +782,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
                 return;
             };
-            const rows = self.svc.listFavorites(tid, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listFavorites(tid, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -775,8 +800,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的收藏 ID");
                 return;
             };
-            self.svc.unfavorite(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.unfavorite(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.ok("null");
@@ -787,8 +812,8 @@ pub fn Mixin(comptime ApiT: type) type {
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const stats = self.svc.orderStats(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const stats = self.svc.orderStats(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.okValue(stats);
@@ -831,8 +856,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
                 return;
             };
-            const o_opt = self.svc.getOrder(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const o_opt = self.svc.getOrder(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const o = o_opt orelse {
@@ -910,8 +935,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
                 return;
             };
-            const o_opt = self.svc.getOrder(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const o_opt = self.svc.getOrder(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const o = o_opt orelse {

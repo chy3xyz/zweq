@@ -9,6 +9,7 @@ const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
 const admin_nav = @import("../../nav/admin.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const ModuleDto = struct {
     id: i64,
@@ -110,8 +111,8 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
             const tid = tenantScope(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.list(params.page, params.page_size, tid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size, tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -179,7 +180,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -198,8 +199,8 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");
                 return;
             };
-            const rows = self.svc.accountModules(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.accountModules(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -262,8 +263,8 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少模块名");
                 return;
             };
-            self.svc.unbind(tid, account_id, module) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.unbind(tid, account_id, module) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "module.unbind", "module", account_id, "解绑模块", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -283,8 +284,8 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少模块名");
                 return;
             };
-            const cfg = self.svc.getConfig(ctx.allocator, tid, account_id, module) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const cfg = self.svc.getConfig(ctx.allocator, tid, account_id, module) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer if (cfg) |c| ctx.allocator.free(c);

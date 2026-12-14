@@ -7,6 +7,7 @@ const mw = @import("../../middleware/auth.zig");
 const url_guard = @import("../../http/url_guard.zig");
 const service = @import("service.zig");
 const user_svc = @import("../user/service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const ProviderDto = struct {
     id: i64,
@@ -194,7 +195,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             var result = self.svc.store.listProviders(params.page, params.page_size) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             // 行与数组由 `AiStore.dupProvider`/`listProviders` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -228,7 +229,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                 if (keys.len > 0) {
                     const plain_json = std.json.Stringify.valueAlloc(ctx.allocator, keys, .{}) catch |err| {
                         std.log.err("internal error: {s}", .{@errorName(err)});
-                        try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                        try db_error.sendDbError(ctx, err);
                         return;
                     };
                     defer ctx.allocator.free(plain_json);
@@ -239,7 +240,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                         },
                         else => {
                             std.log.err("internal error: {s}", .{@errorName(err)});
-                            try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                            try db_error.sendDbError(ctx, err);
                             return;
                         },
                     };
@@ -258,7 +259,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                 now,
             ) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
 
@@ -274,7 +275,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             };
             const cur_opt = self.svc.store.getProvider(id) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             const cur = cur_opt orelse {
@@ -303,7 +304,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                 if (keys.len > 0) {
                     const plain_json = std.json.Stringify.valueAlloc(ctx.allocator, keys, .{}) catch |err| {
                         std.log.err("internal error: {s}", .{@errorName(err)});
-                        try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                        try db_error.sendDbError(ctx, err);
                         return;
                     };
                     defer ctx.allocator.free(plain_json);
@@ -314,7 +315,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                         },
                         else => {
                             std.log.err("internal error: {s}", .{@errorName(err)});
-                            try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                            try db_error.sendDbError(ctx, err);
                             return;
                         },
                     };
@@ -334,7 +335,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                 now,
             ) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
 
@@ -350,7 +351,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             };
             self.svc.store.deleteProvider(id) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             try ctx.ok("null");
@@ -399,7 +400,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             var result = self.svc.store.listSessions(uid, params.page, params.page_size) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             // 行与数组由 `AiStore.dupSession`/`listSessions` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -417,7 +418,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const title = if (req.title.len > 0) req.title else "新对话";
             const id = self.svc.store.createSession(uid, tenant_id, title, now) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             try ctx.okValue(.{ .id = id });
@@ -432,7 +433,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             };
             const sess_opt = self.svc.store.getSession(sid, uid) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             const sess = sess_opt orelse {
@@ -444,7 +445,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
 
             var result = self.svc.store.listMessages(sid) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             // 行与数组由 `AiStore.dupMessage`/`listMessages` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -462,7 +463,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             };
             const session_opt = self.svc.store.getSession(sid, uid) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             const session = session_opt orelse {
@@ -485,7 +486,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const now = zigmodu.time.wallClockSeconds(self.svc.io);
             _ = self.svc.store.addMessage(sid, "user", content, "", now) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
 
@@ -504,7 +505,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
                 },
                 else => {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -577,7 +578,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             };
             _ = self.svc.store.deleteSession(sid, uid) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             try ctx.ok("null");
@@ -592,7 +593,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const status = ctx.queryParam("status");
             var result = self.svc.store.listApprovals(status, params.page, params.page_size) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             // 行与数组由 `AiStore.dupApproval`/`listApprovals` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -611,7 +612,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             };
             const done = self.svc.approve(ctx.allocator, id, admin_id, approve) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             if (!done) {
@@ -636,7 +637,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const uid = ctx.queryInt(i64, "user_id", 0);
             var result = self.svc.store.listRuns(if (uid > 0) uid else null, params.page, params.page_size) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             // 行与数组由 `AiStore.dupRun`/`listRuns` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -653,7 +654,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
 
             var result = self.svc.runHealthWorkflow(ctx.allocator, admin_id, tenant_id) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.deinit();

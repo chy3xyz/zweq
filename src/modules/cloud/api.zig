@@ -8,6 +8,8 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
+const db_mod = @import("../../db.zig");
 
 const LicenseDto = struct {
     id: i64,
@@ -156,8 +158,8 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
             const tid = tenantScope(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listLicenses(params.page, params.page_size, tid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listLicenses(params.page, params.page_size, tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -174,8 +176,8 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的授权码 ID");
                 return;
             };
-            self.svc.revokeLicense(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.revokeLicense(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "cloud.license.revoke", "cloud", id, "撤销授权码", zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));
@@ -210,8 +212,8 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
             const tid = tenantScope(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listMarket(params.page, params.page_size, tid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listMarket(params.page, params.page_size, tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -328,8 +330,8 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
             }
             // 异步化（202）：同步 zwechat client 的远端拉取投递后台 worker，
             // 立即返回；同步结果经市场列表可见，无前端调用点依赖 count。
-            self.svc.syncMarketRemoteAsync(tid) catch {
-                try ctx.sendErrorResponse(500, 500, "同步任务提交失败");
+            self.svc.syncMarketRemoteAsync(tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "cloud.remote.sync", "cloud", 0, "提交云端市场同步任务", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -341,8 +343,8 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
-            const tables = self.svc.listDynamicTables(tid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const tables = self.svc.listDynamicTables(tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -358,7 +360,7 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
                     .table_name = t.table_name,
                     .title = t.title,
                     .columns_json = t.columns_json,
-                }) catch return error.UnexpectedError;
+                }) catch |svc_err| return db_mod.toServiceError(svc_err);
             }
             try ctx.okValue(dto_list.items);
         }
@@ -388,7 +390,7 @@ pub fn CloudApi(comptime Service: type, comptime UserService: type) type {
             defer rows_2d.deinit(ctx.allocator);
             var i: usize = 0;
             while (i < rows.row_count) : (i += 1) {
-                rows_2d.append(ctx.allocator, rows.cells[i * rows.column_count .. (i + 1) * rows.column_count]) catch return error.UnexpectedError;
+                rows_2d.append(ctx.allocator, rows.cells[i * rows.column_count .. (i + 1) * rows.column_count]) catch |svc_err| return db_mod.toServiceError(svc_err);
             }
             try ctx.okValue(.{
                 .columns = rows.columns,

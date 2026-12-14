@@ -115,19 +115,24 @@ test "shop: outlet CRUD + self-pickup verification code" {
 
 test "shop: pickup brute-force guard — 5 fails lock the order, success resets" {
     const allocator = std.testing.allocator;
-    // ── PickupGuard 单元行为（合成时钟，不依赖墙钟）──
-    var g: shop.service.PickupGuard = .{};
-    try std.testing.expectEqual(shop.service.PickupGuard.Decision.allowed, g.allow(7, 1000));
-    var i: u32 = 0;
-    while (i < shop.service.PickupGuard.max_fails) : (i += 1) g.fail(7, 1000);
+    // ── 防暴力语义（现在是落库实现，跨实例共享）：合成时钟，不依赖墙钟 ──
+    var env_g = try openMemory(allocator);
+    defer env_g.deinit();
+    var store_g = shop.persistence.ShopStore.init(allocator, env_g.client);
+    const guard = &store_g.trade;
+    const max_fails = shop.service.pickup_max_fails;
+    const lockout = shop.service.pickup_lockout_secs;
+    try std.testing.expect(!(try guard.pickupLocked(7, 1000)));
+    var i: i64 = 0;
+    while (i < max_fails) : (i += 1) try guard.pickupFail(1, 7, 1000, max_fails, lockout);
     // 冷却窗内锁定；窗口一过即放行，且计数已清零（再满 5 次才会再锁）。
-    try std.testing.expectEqual(shop.service.PickupGuard.Decision.locked, g.allow(7, 1000 + shop.service.PickupGuard.lockout_secs - 1));
-    try std.testing.expectEqual(shop.service.PickupGuard.Decision.allowed, g.allow(7, 1000 + shop.service.PickupGuard.lockout_secs));
+    try std.testing.expect(try guard.pickupLocked(7, 1000 + lockout - 1));
+    try std.testing.expect(!(try guard.pickupLocked(7, 1000 + lockout)));
     i = 0;
-    while (i < shop.service.PickupGuard.max_fails - 1) : (i += 1) g.fail(7, 2000);
-    try std.testing.expectEqual(shop.service.PickupGuard.Decision.allowed, g.allow(7, 2000));
-    g.reset(7);
-    try std.testing.expectEqual(shop.service.PickupGuard.Decision.allowed, g.allow(7, 2000));
+    while (i < max_fails - 1) : (i += 1) try guard.pickupFail(1, 7, 2000, max_fails, lockout);
+    try std.testing.expect(!(try guard.pickupLocked(7, 2000)));
+    try guard.pickupReset(7);
+    try std.testing.expect(!(try guard.pickupLocked(7, 2000)));
 
     // ── 服务级集成：连错 5 次后，正确码同样被拒（PickupLocked）──
     var env = try openMemory(allocator);
@@ -169,7 +174,7 @@ test "shop: pickup brute-force guard — 5 fails lock the order, success resets"
     try svc.markPaid(1, 9, order_id);
 
     var n: u32 = 0;
-    while (n < shop.service.PickupGuard.max_fails) : (n += 1) {
+    while (n < shop.service.pickup_max_fails) : (n += 1) {
         try std.testing.expectError(error.InvalidInput, svc.pickupOrder(1, order_id, "000000"));
     }
     // 阈值已达：连正确码也进冷却，且订单未被核销。

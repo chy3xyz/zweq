@@ -5,6 +5,7 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const AuditDto = struct {
     id: i64,
@@ -120,7 +121,7 @@ pub fn AuditApi(comptime AuditServiceT: type, comptime UserService: type) type {
             while (exported < export_row_limit) {
                 var result = self.svc.list(page, export_page_size, .{}) catch |err| {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 };
                 defer result.free(self.svc.store.allocator);
@@ -153,7 +154,7 @@ pub fn AuditApi(comptime AuditServiceT: type, comptime UserService: type) type {
             };
             var result = self.svc.list(params.page, params.page_size, filters) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);

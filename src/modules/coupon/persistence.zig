@@ -22,6 +22,9 @@ pub const CouponError = error{
     Expired,
     NotStarted,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const CouponRow = struct {
@@ -337,24 +340,24 @@ pub const CouponStore = struct {
         code: []const u8,
         now_secs: i64,
     ) CouponError!void {
-        var tx = zent.codegen.client.beginTxFromDriver(infos, self.client.driver, self.allocator) catch return error.Unexpected;
+        var tx = zent.codegen.client.beginTxFromDriver(infos, self.client.driver, self.allocator) catch |db_err| return db_mod.toServiceError(db_err);
         defer tx.deinit();
 
-        const c = (self.getCouponOn(tx.client, coupon_id) catch return error.Unexpected) orelse return error.NotFound;
+        const c = (self.getCouponOn(tx.client, coupon_id) catch |db_err| return db_mod.toServiceError(db_err)) orelse return error.NotFound;
         defer c.free(self.allocator);
         if (c.status != 1) return error.Expired;
         if (c.start_at > 0 and now_secs < c.start_at) return error.NotStarted;
         if (c.end_at > 0 and now_secs > c.end_at) return error.Expired;
 
         if (c.total > 0) {
-            const issued = countIssuedOn(tx.client, coupon_id) catch return error.Unexpected;
+            const issued = countIssuedOn(tx.client, coupon_id) catch |db_err| return db_mod.toServiceError(db_err);
             if (issued >= c.total) return error.OutOfStock;
         }
-        const held = countUserCouponsOn(tx.client, tenant_id, coupon_id, openid) catch return error.Unexpected;
+        const held = countUserCouponsOn(tx.client, tenant_id, coupon_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         if (held >= c.per_user) return error.LimitReached;
 
-        _ = createUserCouponOn(self.allocator, tx.client, tenant_id, account_id, openid, coupon_id, code, now_secs) catch return error.Unexpected;
-        tx.commit() catch return error.Unexpected;
+        _ = createUserCouponOn(self.allocator, tx.client, tenant_id, account_id, openid, coupon_id, code, now_secs) catch |db_err| return db_mod.toServiceError(db_err);
+        tx.commit() catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 事务感知读取，见 `getCouponOn`。

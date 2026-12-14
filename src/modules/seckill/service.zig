@@ -7,6 +7,7 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const SeckillActivityRow = persist.SeckillActivityRow;
 pub const SeckillListResult = persist.SeckillListResult;
@@ -35,6 +36,9 @@ pub const SeckillError = error{
     OutOfStock,
     LimitReached,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const SeckillService = struct {
@@ -54,28 +58,28 @@ pub const SeckillService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0 or stock <= 0) return error.InvalidInput;
         if (per_user <= 0) return error.InvalidInput;
         if (start_at > 0 and end_at > 0 and start_at >= end_at) return error.InvalidInput;
-        return self.store.createActivity(tenant_id, account_id, title, price, original_price, stock, per_user, start_at, end_at, status, self.now()) catch error.Unexpected;
+        return self.store.createActivity(tenant_id, account_id, title, price, original_price, stock, per_user, start_at, end_at, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// `status` 为 -1 表示不过滤；0 下架 / 1 上架（C 端固定传 1）。
     pub fn listActivities(self: *SeckillService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: []const u8, status: i64) SeckillError!SeckillListResult {
-        return self.store.listActivities(page, page_size, tenant_id, account_id, keyword, status) catch error.Unexpected;
+        return self.store.listActivities(page, page_size, tenant_id, account_id, keyword, status) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 上下架：1 上架 / 0 下架。
     pub fn setActivityStatus(self: *SeckillService, id: i64, status: i64) SeckillError!bool {
-        return self.store.setActivityStatus(id, status, self.now()) catch error.Unexpected;
+        return self.store.setActivityStatus(id, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 按 id 取单条（tenant 过滤）。测试/内部读取用；管理端走 `getActivityById`。
     pub fn getActivity(self: *SeckillService, tenant_id: i64, id: i64) SeckillError!?SeckillActivityRow {
-        return self.store.getActivity(tenant_id, id) catch error.Unexpected;
+        return self.store.getActivity(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 按 id 取单条（tenant 过滤）——管理端详情/更新/删除先经此校验存在性
     /// （跨租户不可见，效果同 NotFound）。
     pub fn getActivityById(self: *SeckillService, tenant_id: i64, id: i64) SeckillError!?SeckillActivityRow {
-        return self.store.getById(tenant_id, id) catch error.Unexpected;
+        return self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 整体更新秒杀活动（account 作用域不变：account_id 不参与更新）。
@@ -86,32 +90,32 @@ pub const SeckillService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0 or stock <= 0) return error.InvalidInput;
         if (per_user <= 0) return error.InvalidInput;
         if (start_at > 0 and end_at > 0 and start_at >= end_at) return error.InvalidInput;
-        const a_opt = self.store.getById(tenant_id, id) catch return error.Unexpected;
+        const a_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const a = a_opt orelse return error.NotFound;
         defer a.free(self.allocator);
         if (stock < a.sold) return error.InvalidInput;
-        _ = self.store.update(id, title, price, original_price, stock, per_user, start_at, end_at, status, self.now()) catch return error.Unexpected;
+        _ = self.store.update(id, title, price, original_price, stock, per_user, start_at, end_at, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 删除活动及其全部抢购记录。活动不存在或不属于本 tenant → NotFound；
     /// 先删抢购记录再删活动（避免孤儿记录）。
     pub fn deleteActivity(self: *SeckillService, tenant_id: i64, id: i64) SeckillError!void {
-        const a_opt = self.store.getById(tenant_id, id) catch return error.Unexpected;
+        const a_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const a = a_opt orelse return error.NotFound;
         defer a.free(self.allocator);
-        self.store.deleteOrdersByActivityId(id) catch return error.Unexpected;
-        self.store.deleteById(id) catch return error.Unexpected;
+        self.store.deleteOrdersByActivityId(id) catch |db_err| return db_mod.toServiceError(db_err);
+        self.store.deleteById(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listOrders(self: *SeckillService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, openid: []const u8, keyword: []const u8) SeckillError!persist.SeckillOrderListResult {
-        return self.store.listOrders(page, page_size, tenant_id, account_id, openid, keyword) catch error.Unexpected;
+        return self.store.listOrders(page, page_size, tenant_id, account_id, openid, keyword) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 富化抢购记录：逐行按 activity_id 补齐活动标题（页 ≤ 100，逐行一次小查询
     /// 可接受；活动已删除/跨租户时该行标题为空串）。返回带 `activity_title` 的
     /// 视图行列表（caller 逐行 `free` 后 `allocator.free` 切片）。
     pub fn enrichOrders(self: *SeckillService, allocator: std.mem.Allocator, tenant_id: i64, rows: []const persist.SeckillOrderRow) SeckillError![]SeckillOrderView {
-        const out = allocator.alloc(SeckillOrderView, rows.len) catch return error.Unexpected;
+        const out = allocator.alloc(SeckillOrderView, rows.len) catch |db_err| return db_mod.toServiceError(db_err);
         var n: usize = 0;
         errdefer {
             for (out[0..n]) |v| v.free(allocator);
@@ -126,15 +130,15 @@ pub const SeckillService = struct {
 
     /// 富化 helper：单个订单行 → 视图行（活动已不存在时 `activity_title` 为空串）。
     fn dupOrderView(self: *SeckillService, allocator: std.mem.Allocator, tenant_id: i64, r: persist.SeckillOrderRow) SeckillError!SeckillOrderView {
-        const openid = allocator.dupe(u8, r.openid) catch return error.Unexpected;
+        const openid = allocator.dupe(u8, r.openid) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer allocator.free(openid);
-        const a_opt = self.store.getById(tenant_id, r.activity_id) catch return error.Unexpected;
+        const a_opt = self.store.getById(tenant_id, r.activity_id) catch |db_err| return db_mod.toServiceError(db_err);
         var title: []const u8 = undefined;
         if (a_opt) |a| {
             defer a.free(self.allocator);
-            title = allocator.dupe(u8, a.title) catch return error.Unexpected;
+            title = allocator.dupe(u8, a.title) catch |db_err| return db_mod.toServiceError(db_err);
         } else {
-            title = allocator.dupe(u8, "") catch return error.Unexpected;
+            title = allocator.dupe(u8, "") catch |db_err| return db_mod.toServiceError(db_err);
         }
         errdefer allocator.free(title);
         return .{
@@ -153,7 +157,7 @@ pub const SeckillService = struct {
     pub fn rush(self: *SeckillService, tenant_id: i64, account_id: i64, openid: []const u8, activity_id: i64, quantity: i64) SeckillError!i64 {
         if (quantity <= 0) return error.InvalidInput;
         // tenant 过滤：跨租户活动不可见（效果同 NotFound），杜绝越权抢别租户活动。
-        const a_opt = self.store.getActivity(tenant_id, activity_id) catch return error.Unexpected;
+        const a_opt = self.store.getActivity(tenant_id, activity_id) catch |db_err| return db_mod.toServiceError(db_err);
         const a = a_opt orelse return error.NotFound;
         defer a.free(self.allocator);
         const now_secs = self.now();
@@ -163,14 +167,14 @@ pub const SeckillService = struct {
         if (a.end_at > 0 and now_secs > a.end_at) return error.Ended;
 
         // 限购优先（快速路径）：已超限直接拒绝，不触碰库存。
-        const already = self.store.countOrdered(tenant_id, activity_id, openid) catch return error.Unexpected;
+        const already = self.store.countOrdered(tenant_id, activity_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         if (already + quantity > a.per_user) return error.LimitReached;
 
         // 库存：sold + 本次 > stock → 售罄。
         if (a.sold + quantity > a.stock) return error.OutOfStock;
 
         // 原子扣库存（乐观锁），失败即超卖/并发竞争 → 库存不足。
-        if (!(self.store.tryConsumeStock(self.allocator, activity_id, quantity) catch return error.Unexpected)) return error.OutOfStock;
+        if (!(self.store.tryConsumeStock(self.allocator, activity_id, quantity) catch |db_err| return db_mod.toServiceError(db_err))) return error.OutOfStock;
 
         // 权威限购复核：扣库存成功后、落单前再 count 一次。快速路径与扣库存
         // 之间可能已并发落单，彻底消除该竞态需 (activity_id, openid) 唯一索引或

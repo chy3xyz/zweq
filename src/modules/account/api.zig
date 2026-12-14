@@ -9,6 +9,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const AccountDto = struct {
     id: i64,
@@ -106,8 +107,8 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
             const kind_raw = ctx.queryParam("kind");
             const keyword = ctx.queryStr("keyword", "");
             const status = ctx.queryStr("status", "");
-            var result = self.svc.list(params.page, params.page_size, tid, kind_raw, keyword, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size, tid, kind_raw, keyword, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -153,8 +154,8 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");
                 return;
             };
-            const row_opt = self.svc.get(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.get(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -183,8 +184,8 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
                 if (req.kind) |k| ctx.allocator.free(k);
                 if (req.status) |s| ctx.allocator.free(s);
             }
-            const cur_opt = self.svc.get(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const cur_opt = self.svc.get(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const cur = cur_opt orelse {
@@ -221,8 +222,8 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");
                 return;
             };
-            self.svc.delete(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.delete(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "account.delete", "account", id, "删除账号", zigmodu.http.RequestUtil.getRealIp(ctx), true, mw.authTenantIdOrDefault(ctx, self.default_tenant_id));
@@ -237,8 +238,8 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");
                 return;
             };
-            const row_opt = self.svc.getWechat(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getWechat(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -295,8 +296,8 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
                 .encoding_aes_key = key_buf,
                 .verified = verified,
             };
-            _ = self.svc.upsertWechat(tid, id, cfg) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            _ = self.svc.upsertWechat(tid, id, cfg) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "account.wechat", "account", id, "更新微信配置", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);

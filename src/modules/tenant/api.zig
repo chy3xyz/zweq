@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const TenantDto = struct {
     id: i64,
@@ -72,8 +73,8 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
             const keyword = ctx.queryStr("keyword", "");
             const status = ctx.queryStr("status", "");
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.list(params.page, params.page_size, keyword, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size, keyword, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -96,8 +97,8 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "租户名称不能为空");
                 return;
             }
-            const id = self.svc.create(req.name) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const id = self.svc.create(req.name) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             var d1: [128]u8 = undefined;
@@ -123,8 +124,8 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
                 if (req.name) |n| ctx.allocator.free(n);
                 if (req.status) |s| ctx.allocator.free(s);
             }
-            const cur_opt = self.svc.get(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const cur_opt = self.svc.get(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const cur = cur_opt orelse {
@@ -139,8 +140,8 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "状态仅支持 active/disabled");
                 return;
             }
-            _ = self.svc.update(id, name, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            _ = self.svc.update(id, name, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             var d2: [128]u8 = undefined;

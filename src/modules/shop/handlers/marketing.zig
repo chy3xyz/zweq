@@ -13,6 +13,7 @@ const service = @import("../service.zig");
 
 // DTO / toXxxDto 映射器整体迁至 api_dto.zig，经 usingnamespace 并回同名作用域。
 const dto = @import("../api_dto.zig");
+const db_error = @import("../../../middleware/db_error.zig");
 const RefundApplyReq = dto.RefundApplyReq;
 const CommentReq = dto.CommentReq;
 const RefundAuditReq = dto.RefundAuditReq;
@@ -81,8 +82,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const rows = self.svc.listBalancePlans(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listBalancePlans(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -142,8 +143,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的套餐 ID");
                 return;
             };
-            self.svc.deleteBalancePlan(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteBalancePlan(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.plan.delete", "shop_balance_plan", id, "删除套餐", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
@@ -154,8 +155,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const rows = self.svc.listGroupons(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listGroupons(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -234,8 +235,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const rows = self.svc.listInviteGifts(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listInviteGifts(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -301,8 +302,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的奖励 ID");
                 return;
             };
-            self.svc.deleteInviteGift(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteInviteGift(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.invite_gift.delete", "shop_invite_gift", id, "删除奖励", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));

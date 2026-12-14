@@ -4,6 +4,7 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const member_persist = @import("../member/persistence.zig");
+const db_mod = @import("../../db.zig");
 
 pub const PointsProductRow = persist.PointsProductRow;
 pub const ProductListResult = persist.ProductListResult;
@@ -21,6 +22,9 @@ pub const PointsError = error{
     /// 请求预算耗尽（zent PoolWaitTimeout/QueryTimeout，见 request_budget 闸门）。
     RequestTimeout,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const PointsService = struct {
@@ -43,11 +47,11 @@ pub const PointsService = struct {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (points <= 0) return error.InvalidPoints;
         if (stock < 0) return error.InvalidStock;
-        return self.store.createProduct(tenant_id, account_id, name, points, stock, status, image, detail, self.now()) catch error.Unexpected;
+        return self.store.createProduct(tenant_id, account_id, name, points, stock, status, image, detail, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getProduct(self: *PointsService, tenant_id: i64, id: i64) PointsError!?PointsProductRow {
-        return self.store.getProduct(tenant_id, id) catch error.Unexpected;
+        return self.store.getProduct(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// `status` 为 -1 表示不过滤；0 下架 / 1 上架（C 端固定传 1）。
@@ -68,11 +72,11 @@ pub const PointsService = struct {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (points <= 0) return error.InvalidPoints;
         if (stock < 0) return error.InvalidStock;
-        self.store.updateProduct(id, name, points, stock, status, image, detail, self.now()) catch return error.Unexpected;
+        self.store.updateProduct(id, name, points, stock, status, image, detail, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn deleteProduct(self: *PointsService, id: i64) PointsError!void {
-        self.store.deleteProduct(id) catch return error.Unexpected;
+        self.store.deleteProduct(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     // ── 积分 / 兑换 ──────────────────────────────────────────────
@@ -93,20 +97,20 @@ pub const PointsService = struct {
     /// 返回订单 id。
     pub fn redeem(self: *PointsService, tenant_id: i64, account_id: i64, openid: []const u8, product_id: i64) PointsError!i64 {
         // ── 读校验（均带租户过滤，不产生写，无需补偿）──
-        const prod_opt = self.store.getProduct(tenant_id, product_id) catch return error.Unexpected;
+        const prod_opt = self.store.getProduct(tenant_id, product_id) catch |db_err| return db_mod.toServiceError(db_err);
         const prod = prod_opt orelse return error.ProductNotFound;
         defer prod.free(self.allocator);
         // 下架商品不可兑换：C 端列表与兑换入口都必须挡住。
         if (prod.status != 1) return error.ProductNotFound;
         if (prod.stock <= 0) return error.OutOfStock;
 
-        const fan_opt = self.fan_store.getByOpenid(tenant_id, account_id, openid) catch return error.Unexpected;
+        const fan_opt = self.fan_store.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         const fan = fan_opt orelse return error.FanNotFound;
         defer fan.free(self.allocator);
         if (fan.points < prod.points) return error.InsufficientPoints;
 
         // ── 写 1：原子减库存（guard 挡超卖）──
-        const consumed = self.store.decrementStock(tenant_id, product_id, 1) catch return error.Unexpected;
+        const consumed = self.store.decrementStock(tenant_id, product_id, 1) catch |db_err| return db_mod.toServiceError(db_err);
         // 读校验与扣库存之间存在剩余窗口：并发兑换可在此期间抢光库存，
         // guard 命中即 affected=0，这里兜底报库存不足。
         if (!consumed) return error.OutOfStock;

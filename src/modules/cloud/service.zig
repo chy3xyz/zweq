@@ -8,6 +8,7 @@ const zent = @import("zent");
 const persist = @import("persistence.zig");
 const module_svc_mod = @import("../module/service.zig");
 const url_guard = @import("../../http/url_guard.zig");
+const db_mod = @import("../../db.zig");
 
 pub const LicenseRow = persist.LicenseRow;
 pub const LicenseListResult = persist.LicenseListResult;
@@ -27,6 +28,9 @@ pub const CloudError = error{
     /// 安装投递后台 worker 后等待结果超时（前端要求的同步语义下的独立超时）。
     RemoteTimeout,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const CloudService = struct {
@@ -155,17 +159,17 @@ pub const CloudService = struct {
     /// Issue a new license valid for `days`. Returns the row (caller frees).
     pub fn generateLicense(self: *CloudService, allocator: std.mem.Allocator, tenant_id: i64, days: i64) CloudError!LicenseRow {
         if (days <= 0) return error.InvalidDays;
-        const key = self.genLicenseKey(allocator) catch return error.Unexpected;
+        const key = self.genLicenseKey(allocator) catch |db_err| return db_mod.toServiceError(db_err);
         defer allocator.free(key);
         const expires_at = self.now() + days * 86400;
-        _ = self.store.createLicense(tenant_id, key, expires_at, self.now()) catch return error.Unexpected;
-        const row_opt = self.store.getLicenseByKey(tenant_id, key) catch return error.Unexpected;
+        _ = self.store.createLicense(tenant_id, key, expires_at, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const row_opt = self.store.getLicenseByKey(tenant_id, key) catch |db_err| return db_mod.toServiceError(db_err);
         return row_opt orelse error.NotFound;
     }
 
     /// Verify a license is active and unexpired.
     pub fn verifyLicense(self: *CloudService, tenant_id: i64, license_key: []const u8) CloudError!bool {
-        const row_opt = self.store.getLicenseByKey(tenant_id, license_key) catch return error.Unexpected;
+        const row_opt = self.store.getLicenseByKey(tenant_id, license_key) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.InvalidLicense;
         defer row.free(self.allocator);
         if (std.mem.eql(u8, row.status, "revoked")) return error.InvalidLicense;
@@ -180,22 +184,22 @@ pub const CloudService = struct {
     }
 
     pub fn listLicenses(self: *CloudService, page: usize, page_size: usize, tenant_id: i64) CloudError!LicenseListResult {
-        return self.store.listLicenses(page, page_size, tenant_id) catch error.Unexpected;
+        return self.store.listLicenses(page, page_size, tenant_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn revokeLicense(self: *CloudService, id: i64) CloudError!void {
-        self.store.setLicenseStatus(id, "revoked", self.now()) catch return error.Unexpected;
+        self.store.setLicenseStatus(id, "revoked", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listMarket(self: *CloudService, page: usize, page_size: usize, tenant_id: i64) CloudError!MarketListResult {
-        return self.store.listMarket(page, page_size, tenant_id) catch error.Unexpected;
+        return self.store.listMarket(page, page_size, tenant_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn publishPackage(self: *CloudService, tenant_id: i64, name: []const u8, title: []const u8, version: []const u8, description: []const u8, download_url: []const u8, checksum: []const u8) CloudError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         // SSRF 基线：download_url 非空时会被 installPackage 服务端拉取，写入前校验。
         if (download_url.len > 0 and !url_guard.isAcceptableOutboundUrl(download_url)) return error.InvalidUrl;
-        return self.store.upsertPackage(tenant_id, name, title, version, description, download_url, checksum, self.now()) catch error.Unexpected;
+        return self.store.upsertPackage(tenant_id, name, title, version, description, download_url, checksum, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 校验内容 sha256 是否与期望 hex 匹配（防止市场产物被篡改）。
@@ -229,7 +233,7 @@ pub const CloudService = struct {
     /// 2. **旧数据/配置包**：非法 JSON 时回退为按 pkg 元数据注册（无迁移）。
     pub fn installPackage(self: *CloudService, tenant_id: i64, name: []const u8, account_id: i64) CloudError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
-        const pkg_opt = self.store.getPackageByName(tenant_id, name) catch return error.Unexpected;
+        const pkg_opt = self.store.getPackageByName(tenant_id, name) catch |db_err| return db_mod.toServiceError(db_err);
         const pkg = pkg_opt orelse return error.NotFound;
         defer pkg.free(self.allocator);
 
@@ -273,14 +277,14 @@ pub const CloudService = struct {
         if (mf_owned) |*m| {
             if (self.dyn_table_store) |dts| {
                 for (m.tables) |*t| {
-                    _ = dts.register(tenant_id, m.name, t.name, t.title, t.columns_json, self.now()) catch return error.Unexpected;
+                    _ = dts.register(tenant_id, m.name, t.name, t.title, t.columns_json, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
                 }
             }
         }
 
-        const module_id = self.module_svc.register(tenant_id, mod_name, mod_title, mod_version) catch return error.Unexpected;
+        const module_id = self.module_svc.register(tenant_id, mod_name, mod_title, mod_version) catch |db_err| return db_mod.toServiceError(db_err);
         if (account_id > 0) {
-            _ = self.module_svc.bind(tenant_id, account_id, mod_name, "active") catch return error.Unexpected;
+            _ = self.module_svc.bind(tenant_id, account_id, mod_name, "active") catch |db_err| return db_mod.toServiceError(db_err);
         }
         return module_id;
     }
@@ -343,7 +347,7 @@ pub const CloudService = struct {
                             .string => |s| s,
                             else => continue,
                         };
-                        const dup = allocator.dupe(u8, sql) catch return error.Unexpected;
+                        const dup = allocator.dupe(u8, sql) catch |db_err| return db_mod.toServiceError(db_err);
                         migrations.append(allocator, dup) catch {
                             allocator.free(dup);
                             return error.Unexpected;
@@ -370,36 +374,36 @@ pub const CloudService = struct {
                         const cols_json = if (item.object.get("columns")) |cv|
                             std.json.Stringify.valueAlloc(allocator, cv, .{}) catch "[]"
                         else
-                            allocator.dupe(u8, "[]") catch return error.Unexpected;
-                        const name_c = allocator.dupe(u8, t_name) catch return error.Unexpected;
+                            allocator.dupe(u8, "[]") catch |db_err| return db_mod.toServiceError(db_err);
+                        const name_c = allocator.dupe(u8, t_name) catch |db_err| return db_mod.toServiceError(db_err);
                         errdefer allocator.free(name_c);
-                        const title_c = if (t_title.len > 0) allocator.dupe(u8, t_title) catch return error.Unexpected else "";
+                        const title_c = if (t_title.len > 0) allocator.dupe(u8, t_title) catch |db_err| return db_mod.toServiceError(db_err) else "";
                         errdefer if (title_c.len > 0) allocator.free(title_c);
-                        tables.append(allocator, .{ .name = name_c, .title = title_c, .columns_json = cols_json }) catch return error.Unexpected;
+                        tables.append(allocator, .{ .name = name_c, .title = title_c, .columns_json = cols_json }) catch |db_err| return db_mod.toServiceError(db_err);
                     }
                 },
                 else => {},
             }
         }
 
-        const name_dup = allocator.dupe(u8, name) catch return error.Unexpected;
+        const name_dup = allocator.dupe(u8, name) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer allocator.free(name_dup);
-        const title_dup = if (title.len > 0) allocator.dupe(u8, title) catch return error.Unexpected else "";
+        const title_dup = if (title.len > 0) allocator.dupe(u8, title) catch |db_err| return db_mod.toServiceError(db_err) else "";
         errdefer if (title_dup.len > 0) allocator.free(title_dup);
-        const version_dup = allocator.dupe(u8, version) catch return error.Unexpected;
+        const version_dup = allocator.dupe(u8, version) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer allocator.free(version_dup);
-        const desc_dup = if (description.len > 0) allocator.dupe(u8, description) catch return error.Unexpected else "";
+        const desc_dup = if (description.len > 0) allocator.dupe(u8, description) catch |db_err| return db_mod.toServiceError(db_err) else "";
         errdefer if (desc_dup.len > 0) allocator.free(desc_dup);
-        const entry_dup = if (entry.len > 0) allocator.dupe(u8, entry) catch return error.Unexpected else "";
+        const entry_dup = if (entry.len > 0) allocator.dupe(u8, entry) catch |db_err| return db_mod.toServiceError(db_err) else "";
         errdefer if (entry_dup.len > 0) allocator.free(entry_dup);
 
-        const mig_slice = if (migrations.items.len > 0) (migrations.toOwnedSlice(allocator) catch return error.Unexpected) else &.{};
+        const mig_slice = if (migrations.items.len > 0) (migrations.toOwnedSlice(allocator) catch |db_err| return db_mod.toServiceError(db_err)) else &.{};
         errdefer if (mig_slice.len > 0) {
             for (mig_slice) |m| allocator.free(m);
             allocator.free(mig_slice);
         };
 
-        const tables_slice = if (tables.items.len > 0) (tables.toOwnedSlice(allocator) catch return error.Unexpected) else &.{};
+        const tables_slice = if (tables.items.len > 0) (tables.toOwnedSlice(allocator) catch |db_err| return db_mod.toServiceError(db_err)) else &.{};
         errdefer if (tables_slice.len > 0) {
             for (tables_slice) |*t| t.free(allocator);
             allocator.free(tables_slice);
@@ -422,14 +426,14 @@ pub const CloudService = struct {
         const d = self.driver orelse return error.Unexpected;
         for (migrations) |sql| {
             if (!validateMigrationSql(sql)) return error.InvalidName;
-            _ = d.exec(sql, &.{}) catch return error.Unexpected;
+            _ = d.exec(sql, &.{}) catch |db_err| return db_mod.toServiceError(db_err);
         }
     }
 
     /// 列出已注册的动态表元数据（caller free）。
     pub fn listDynamicTables(self: *CloudService, tenant_id: i64) CloudError![]persist.DynamicTableStore.DynamicTableRow {
         const dts = self.dyn_table_store orelse return error.Unexpected;
-        return dts.list(tenant_id) catch error.Unexpected;
+        return dts.list(tenant_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 通用查询网关结果：动态表查询的行数据（列名 + 每行字符串值）。
@@ -452,7 +456,7 @@ pub const CloudService = struct {
     pub fn queryDynamicTable(self: *CloudService, allocator: std.mem.Allocator, tenant_id: i64, table_name: []const u8, page: usize, page_size: usize) CloudError!DynamicRows {
         const dts = self.dyn_table_store orelse return error.Unexpected;
         if (!safeArtifactComponent(table_name)) return error.InvalidName;
-        const meta = (dts.getByTable(tenant_id, table_name) catch return error.Unexpected) orelse return error.NotFound;
+        const meta = (dts.getByTable(tenant_id, table_name) catch |db_err| return db_mod.toServiceError(db_err)) orelse return error.NotFound;
         defer meta.free(self.allocator);
         const d = self.driver orelse return error.Unexpected;
 
@@ -470,8 +474,8 @@ pub const CloudService = struct {
                 .array => |arr| {
                     for (arr.items) |col| {
                         if (objString(col, "name")) |n| {
-                            const cname = allocator.dupe(u8, n) catch return error.Unexpected;
-                            col_list.append(allocator, cname) catch return error.Unexpected;
+                            const cname = allocator.dupe(u8, n) catch |db_err| return db_mod.toServiceError(db_err);
+                            col_list.append(allocator, cname) catch |db_err| return db_mod.toServiceError(db_err);
                         }
                     }
                 },
@@ -484,16 +488,16 @@ pub const CloudService = struct {
             var proj = std.ArrayList(u8).empty;
             defer proj.deinit(allocator);
             for (col_list.items, 0..) |c, i| {
-                if (i > 0) proj.appendSlice(allocator, ",") catch return error.Unexpected;
-                proj.appendSlice(allocator, "\"") catch return error.Unexpected;
-                proj.appendSlice(allocator, c) catch return error.Unexpected;
-                proj.appendSlice(allocator, "\"") catch return error.Unexpected;
+                if (i > 0) proj.appendSlice(allocator, ",") catch |db_err| return db_mod.toServiceError(db_err);
+                proj.appendSlice(allocator, "\"") catch |db_err| return db_mod.toServiceError(db_err);
+                proj.appendSlice(allocator, c) catch |db_err| return db_mod.toServiceError(db_err);
+                proj.appendSlice(allocator, "\"") catch |db_err| return db_mod.toServiceError(db_err);
             }
-            break :blk std.fmt.allocPrint(allocator, "SELECT {s} FROM \"{s}\" LIMIT {d} OFFSET {d}", .{ proj.items, table_name, page_size, offset }) catch return error.Unexpected;
-        } else std.fmt.allocPrint(allocator, "SELECT * FROM \"{s}\" LIMIT {d} OFFSET {d}", .{ table_name, page_size, offset }) catch return error.Unexpected;
+            break :blk std.fmt.allocPrint(allocator, "SELECT {s} FROM \"{s}\" LIMIT {d} OFFSET {d}", .{ proj.items, table_name, page_size, offset }) catch |db_err| return db_mod.toServiceError(db_err);
+        } else std.fmt.allocPrint(allocator, "SELECT * FROM \"{s}\" LIMIT {d} OFFSET {d}", .{ table_name, page_size, offset }) catch |db_err| return db_mod.toServiceError(db_err);
         defer allocator.free(sql);
 
-        var rows = d.query(sql, &.{}) catch return error.Unexpected;
+        var rows = d.query(sql, &.{}) catch |db_err| return db_mod.toServiceError(db_err);
         defer rows.deinit();
 
         var cell_list = std.ArrayList([]const u8).empty;
@@ -511,13 +515,13 @@ pub const CloudService = struct {
                 ncols = row.columnCount();
                 var i: usize = 0;
                 while (i < ncols) : (i += 1) {
-                    const cname = allocator.dupe(u8, row.columnName(i)) catch return error.Unexpected;
-                    col_list.append(allocator, cname) catch return error.Unexpected;
+                    const cname = allocator.dupe(u8, row.columnName(i)) catch |db_err| return db_mod.toServiceError(db_err);
+                    col_list.append(allocator, cname) catch |db_err| return db_mod.toServiceError(db_err);
                 }
             }
             var i: usize = 0;
             while (i < ncols) : (i += 1) {
-                const val = cellString(allocator, row, i) catch return error.Unexpected;
+                const val = cellString(allocator, row, i) catch |db_err| return db_mod.toServiceError(db_err);
                 cell_list.append(allocator, val) catch {
                     allocator.free(val);
                     return error.Unexpected;
@@ -525,12 +529,12 @@ pub const CloudService = struct {
             }
         }
 
-        const cols_slice = if (col_list.items.len > 0) (col_list.toOwnedSlice(allocator) catch return error.Unexpected) else &.{};
+        const cols_slice = if (col_list.items.len > 0) (col_list.toOwnedSlice(allocator) catch |db_err| return db_mod.toServiceError(db_err)) else &.{};
         errdefer if (cols_slice.len > 0) {
             for (cols_slice) |c| allocator.free(c);
             allocator.free(cols_slice);
         };
-        const cells_slice = if (cell_list.items.len > 0) (cell_list.toOwnedSlice(allocator) catch return error.Unexpected) else &.{};
+        const cells_slice = if (cell_list.items.len > 0) (cell_list.toOwnedSlice(allocator) catch |db_err| return db_mod.toServiceError(db_err)) else &.{};
         errdefer if (cells_slice.len > 0) {
             for (cells_slice) |c| allocator.free(c);
             allocator.free(cells_slice);
@@ -580,7 +584,7 @@ pub const CloudService = struct {
         const body = client.get(url) catch return error.DownloadFailed;
         defer self.allocator.free(body);
         if (!verifyChecksum(body, expected_hex)) return error.ChecksumMismatch;
-        return self.allocator.dupe(u8, body) catch error.Unexpected;
+        return self.allocator.dupe(u8, body) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 把产物落盘到 `uploads/market/{name}-{version}.bin`。
@@ -590,15 +594,15 @@ pub const CloudService = struct {
         var dir = std.Io.Dir.cwd();
         // mkdir -p 语义：父目录（如 uploads）不存在时 createDir 会 ENOENT
         // （CI 干净 checkout 实证），已存在不算错。
-        dir.createDirPath(self.io, "uploads/market") catch return error.Unexpected;
-        const path = std.fmt.allocPrint(self.allocator, "uploads/market/{s}-{s}.bin", .{ name, version }) catch return error.Unexpected;
+        dir.createDirPath(self.io, "uploads/market") catch |db_err| return db_mod.toServiceError(db_err);
+        const path = std.fmt.allocPrint(self.allocator, "uploads/market/{s}-{s}.bin", .{ name, version }) catch |db_err| return db_mod.toServiceError(db_err);
         defer self.allocator.free(path);
         var file = std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true }) catch |err| switch (err) {
             error.PathAlreadyExists => return, // 幂等：产物已存在视为已安装过
             else => return error.Unexpected,
         };
         defer file.close(self.io);
-        file.writePositionalAll(self.io, content, 0) catch return error.Unexpected;
+        file.writePositionalAll(self.io, content, 0) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     // ── 远端云服务（zweq-cloud）对接 ──────────────────────────────────────
@@ -615,9 +619,9 @@ pub const CloudService = struct {
     /// 阻塞且不支持 per-request 超时配置。周期校验 checkSiteLicense 跑在
     /// 主循环线程，不占 io 线程。
     pub fn verifyLicenseRemote(self: *CloudService, allocator: std.mem.Allocator, license_key: []const u8) CloudError!bool {
-        const url = std.fmt.allocPrint(allocator, "{s}/cloud/licenses/verify", .{self.remote_base_url}) catch return error.Unexpected;
+        const url = std.fmt.allocPrint(allocator, "{s}/cloud/licenses/verify", .{self.remote_base_url}) catch |db_err| return db_mod.toServiceError(db_err);
         defer allocator.free(url);
-        const body = std.fmt.allocPrint(allocator, "{{\"key\":\"{s}\"}}", .{license_key}) catch return error.Unexpected;
+        const body = std.fmt.allocPrint(allocator, "{{\"key\":\"{s}\"}}", .{license_key}) catch |db_err| return db_mod.toServiceError(db_err);
         defer allocator.free(body);
 
         var client = self.newRemoteClient();
@@ -641,7 +645,7 @@ pub const CloudService = struct {
     /// 每个包的 download_url 指向云端产物下载接口，checksum 沿用云端值。
     /// 返回同步的包数量。
     pub fn syncMarketRemote(self: *CloudService, allocator: std.mem.Allocator, tenant_id: i64) CloudError!usize {
-        const url = std.fmt.allocPrint(allocator, "{s}/cloud/market", .{self.remote_base_url}) catch return error.Unexpected;
+        const url = std.fmt.allocPrint(allocator, "{s}/cloud/market", .{self.remote_base_url}) catch |db_err| return db_mod.toServiceError(db_err);
         defer allocator.free(url);
 
         var client = self.newRemoteClient();
@@ -731,7 +735,7 @@ pub const CloudService = struct {
     }
 
     fn newRemoteJob(self: *CloudService, kind: RemoteJobKind, tenant_id: i64, name: []const u8, account_id: i64) CloudError!*RemoteJob {
-        const job = self.allocator.create(RemoteJob) catch return error.Unexpected;
+        const job = self.allocator.create(RemoteJob) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer self.allocator.destroy(job);
         job.* = .{
             .kind = kind,
@@ -740,7 +744,7 @@ pub const CloudService = struct {
             .has_waiter = kind == .install,
         };
         if (name.len > 0) {
-            job.name = self.allocator.dupe(u8, name) catch return error.Unexpected;
+            job.name = self.allocator.dupe(u8, name) catch |db_err| return db_mod.toServiceError(db_err);
         }
         return job;
     }
@@ -766,7 +770,7 @@ pub const CloudService = struct {
         const io = self.io;
         self.worker.mutex.lockUncancelable(io);
         defer self.worker.mutex.unlock(io);
-        self.worker.queue.append(self.allocator, job) catch return error.Unexpected;
+        self.worker.queue.append(self.allocator, job) catch |db_err| return db_mod.toServiceError(db_err);
         self.worker.cond.signal(io);
     }
 

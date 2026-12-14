@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const NewsDto = struct {
     id: i64,
@@ -157,8 +158,8 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
             };
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const keyword = ctx.queryStr("keyword", "");
-            var result = self.svc.listNews(params.page, params.page_size, tid, account_id, keyword) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listNews(params.page, params.page_size, tid, account_id, keyword) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -206,8 +207,8 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的素材 ID");
                 return;
             };
-            const row_opt = self.svc.getNews(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getNews(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -239,8 +240,8 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 if (req.thumb_url) |s| ctx.allocator.free(s);
                 if (req.url) |s| ctx.allocator.free(s);
             }
-            const cur_opt = self.svc.getNews(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const cur_opt = self.svc.getNews(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const cur = cur_opt orelse {
@@ -270,8 +271,8 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的素材 ID");
                 return;
             };
-            self.svc.deleteNews(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteNews(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "material.news.delete", "material", id, "删除图文素材", zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));
@@ -287,8 +288,8 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listFiles(params.page, params.page_size, tid, account_id, ctx.queryParam("kind")) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listFiles(params.page, params.page_size, tid, account_id, ctx.queryParam("kind")) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -333,8 +334,8 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的素材 ID");
                 return;
             };
-            self.svc.deleteFile(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteFile(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "material.file.delete", "material", id, "删除素材", zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));

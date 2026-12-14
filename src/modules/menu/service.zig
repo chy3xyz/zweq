@@ -12,6 +12,7 @@ const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
 const wechat_log = @import("../../services/wechat_log.zig");
 const account_mod = @import("../account/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const MenuRow = persist.MenuRow;
 
@@ -22,6 +23,9 @@ pub const MenuError = error{
     WechatApiError,
     NotFound,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 /// JSON 友好的按钮 DTO（字段名与微信 JSON 一致，`type` 用 @"type" 规避
@@ -82,9 +86,9 @@ pub fn parseButtons(allocator: std.mem.Allocator, json: []const u8) MenuError![]
     var parsed = std.json.parseFromSlice([]ButtonDto, allocator, json, .{}) catch return error.InvalidJson;
     defer parsed.deinit();
     const dtos = parsed.value;
-    const buttons = allocator.alloc(zwechat.officialaccount.menu.Button, dtos.len) catch return error.Unexpected;
+    const buttons = allocator.alloc(zwechat.officialaccount.menu.Button, dtos.len) catch |db_err| return db_mod.toServiceError(db_err);
     for (dtos, 0..) |d, i| {
-        buttons[i] = toButton(allocator, d) catch return error.Unexpected;
+        buttons[i] = toButton(allocator, d) catch |db_err| return db_mod.toServiceError(db_err);
     }
     return buttons;
 }
@@ -120,11 +124,11 @@ pub const MenuService = struct {
         // 校验是合法 JSON（空数组也算合法）。
         const parsed = std.json.parseFromSlice([]ButtonDto, self.allocator, menu_json, .{}) catch return error.InvalidJson;
         parsed.deinit();
-        return self.store.upsert(tenant_id, account_id, menu_json, self.now()) catch error.Unexpected;
+        return self.store.upsert(tenant_id, account_id, menu_json, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn get(self: *MenuService, tenant_id: i64, account_id: i64) MenuError!?MenuRow {
-        return self.store.getByAccount(tenant_id, account_id) catch error.Unexpected;
+        return self.store.getByAccount(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// Publish the saved menu to WeChat (`menu/create`).
@@ -132,7 +136,7 @@ pub const MenuService = struct {
         var cfg = try self.wechatConfig(account_id);
         defer cfg.deinit(self.allocator);
 
-        const row_opt = self.store.getByAccount(tenant_id, account_id) catch return error.Unexpected;
+        const row_opt = self.store.getByAccount(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.MenuNotConfigured;
         defer row.free(self.allocator);
 
@@ -201,7 +205,7 @@ pub const MenuService = struct {
     pub fn fetchMenu(self: *MenuService, account_id: i64) MenuError![]u8 {
         const token = try self.getAccessToken(account_id);
         defer self.allocator.free(token);
-        const uri = std.fmt.allocPrint(self.allocator, "{s}?access_token={s}", .{ "https://api.weixin.qq.com/cgi-bin/menu/get", token }) catch return error.Unexpected;
+        const uri = std.fmt.allocPrint(self.allocator, "{s}?access_token={s}", .{ "https://api.weixin.qq.com/cgi-bin/menu/get", token }) catch |db_err| return db_mod.toServiceError(db_err);
         defer self.allocator.free(uri);
 
         const client = zwechat.util.http.getDefaultClient(self.allocator);
@@ -213,6 +217,6 @@ pub const MenuService = struct {
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);
-        return self.allocator.dupe(u8, resp) catch error.Unexpected;
+        return self.allocator.dupe(u8, resp) catch |db_err| return db_mod.toServiceError(db_err);
     }
 };

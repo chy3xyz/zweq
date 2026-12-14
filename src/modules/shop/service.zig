@@ -48,7 +48,14 @@ pub const ShopError = error{
     /// 请求预算耗尽（zent PoolWaitTimeout/QueryTimeout，见 request_budget 闸门）。
     RequestTimeout,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
+
+/// 自提核销防暴力阈值（跨实例、落库实现，见 trade_store 的 pickup* 方法）。
+pub const pickup_max_fails: i64 = 5;
+pub const pickup_lockout_secs: i64 = 900;
 
 pub const ProductInput = struct {
     category_id: i64,
@@ -80,82 +87,6 @@ pub const OrderPaidEvent = struct {
 };
 
 pub const OrderPaidBus = zigmodu.TypedEventBus(OrderPaidEvent);
-
-/// 核销防暴力守卫：按订单维度记连续失败次数，达到阈值进入冷却锁定。
-/// 取货码仅 6 位数字（1e6 空间），无限速即可被遍历——本守卫把成本抬到
-/// 「每订单每冷却窗至多 max_fails 次试错」。定长槽位、零分配（ShopService
-/// 无 deinit，测试泄漏门禁零负担），进程重启清零可接受：内存态锁定的意义
-/// 是限速而非封禁名单。路由层另有 per-IP 限流双保险（api.zig 注册处）。
-pub const PickupGuard = struct {
-    pub const capacity = 64;
-    pub const max_fails = 5;
-    pub const lockout_secs: i64 = 900;
-
-    pub const Entry = struct {
-        /// 0 表示空槽（订单 id 从 1 起自增，不会为 0）。
-        order_id: i64 = 0,
-        fails: u32 = 0,
-        locked_until: i64 = 0,
-    };
-
-    pub const Decision = enum { allowed, locked };
-
-    /// 极短临界区（64 槽线性扫）用原子自旋锁即可；std.Io.Mutex 需要
-    /// io 实例才能解锁，守卫方法不便携带 io。
-    guard_locked: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    slots: [capacity]Entry = @splat(.{}),
-    /// 环形覆盖指针：槽满时新订单覆盖最旧一条（约 64 个在途核销订单，够用）。
-    clock: usize = 0,
-
-    /// 本次尝试是否放行（冷却窗口未过 → locked）。
-    fn acquire(self: *PickupGuard) void {
-        while (self.guard_locked.swap(true, .acquire)) {}
-    }
-
-    fn release(self: *PickupGuard) void {
-        self.guard_locked.store(false, .release);
-    }
-
-    pub fn allow(self: *PickupGuard, order_id: i64, now: i64) Decision {
-        self.acquire();
-        defer self.release();
-        const s = self.find(order_id) orelse return .allowed;
-        if (s.locked_until > now) return .locked;
-        return .allowed;
-    }
-
-    /// 记一次失败；累计到阈值即进入冷却并清零计数（冷却后重新计满 5 次）。
-    pub fn fail(self: *PickupGuard, order_id: i64, now: i64) void {
-        self.acquire();
-        defer self.release();
-        if (self.find(order_id)) |s| {
-            s.fails += 1;
-            if (s.fails >= max_fails) {
-                s.locked_until = now + lockout_secs;
-                s.fails = 0;
-            }
-            return;
-        }
-        self.slots[self.clock % capacity] = .{ .order_id = order_id, .fails = 1 };
-        self.clock +%= 1;
-    }
-
-    /// 核销成功，清除该订单的失败记录。
-    pub fn reset(self: *PickupGuard, order_id: i64) void {
-        self.acquire();
-        defer self.release();
-        if (self.find(order_id)) |s| {
-            s.* = .{};
-        }
-    }
-
-    fn find(self: *PickupGuard, order_id: i64) ?*Entry {
-        for (&self.slots) |*s| {
-            if (s.order_id == order_id) return s;
-        }
-        return null;
-    }
-};
 
 // ── 交易业务（Phase 2）────────────────────────────────────
 
@@ -229,8 +160,6 @@ pub const ShopService = struct {
     /// 任务队列服务（可选注入；webhook 投递经它入队 webhook.deliver，
     /// 由 Dispatcher worker 异步 POST + 退避重试，不在事件监听里同步阻塞）
     task_svc: ?*task_service.TaskService = null,
-    /// 核销防暴力守卫（见 PickupGuard）。
-    pickup_guard: PickupGuard = .{},
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, store: *persist.ShopStore) ShopService {
         return .{ .allocator = allocator, .io = io, .store = store };

@@ -16,7 +16,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.ShopCategory, model.ShopProduct, model.ShopProductSku, model.ShopCart, model.ShopAddress, model.ShopOrder, model.ShopOrderProduct, model.ShopRefund, model.ShopComment, model.ShopFavorite, model.ShopOutlet, model.ShopBalancePlan, model.ShopGroupon, model.ShopGrouponTeam, model.ShopInviteGift, model.ShopInviteRecord, model.ShopArticle, model.ShopWebhook });
+const graph = zent.codegen.graph.buildGraph(&.{ model.ShopCategory, model.ShopProduct, model.ShopProductSku, model.ShopCart, model.ShopAddress, model.ShopOrder, model.ShopOrderProduct, model.ShopRefund, model.ShopComment, model.ShopFavorite, model.ShopOutlet, model.ShopBalancePlan, model.ShopGroupon, model.ShopGrouponTeam, model.ShopInviteGift, model.ShopInviteRecord, model.ShopArticle, model.ShopWebhook, model.ShopPickupGuard });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 pub const ShopCategoryInfo = infos[0];
@@ -37,6 +37,7 @@ pub const ShopInviteGiftInfo = infos[14];
 pub const ShopInviteRecordInfo = infos[15];
 pub const ShopArticleInfo = infos[16];
 pub const ShopWebhookInfo = infos[17];
+pub const ShopPickupGuardInfo = infos[18];
 
 pub const rows = @import("rows.zig");
 pub const CatalogStore = @import("catalog_store.zig").CatalogStore;

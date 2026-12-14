@@ -62,6 +62,7 @@ const seckill_svc = @import("../seckill/service.zig");
 const member_card_svc = @import("../member_card/service.zig");
 const distribution_svc = @import("../distribution/service.zig");
 const module_svc = @import("../module/service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const AccountReq = struct { account_id: i64 };
 const BallotReq = struct { account_id: i64, option_index: i64 };
@@ -175,8 +176,8 @@ pub fn FanSceneApi(
             defer if (cfg) |x| ctx.allocator.free(x);
             const points = std.fmt.parseInt(i64, std.mem.trim(u8, cfg orelse "", " \t"), 10) catch 0;
             const day = @divTrunc(zigmodu.time.wallClockSeconds(self.checkin_svc.io), 86400);
-            const fresh = self.checkin_svc.checkin(tid, req.account_id, openid, day, points) catch {
-                try ctx.sendErrorResponse(500, 500, "签到失败");
+            const fresh = self.checkin_svc.checkin(tid, req.account_id, openid, day, points) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.okValue(.{ .points = points, .fresh = fresh });
@@ -191,8 +192,8 @@ pub fn FanSceneApi(
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.checkin_svc.list(params.page, params.page_size, tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.checkin_svc.list(params.page, params.page_size, tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.checkin_svc.allocator);
@@ -216,8 +217,8 @@ pub fn FanSceneApi(
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
-            var result = self.vote_svc.listVotes(params.page, params.page_size, tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.vote_svc.listVotes(params.page, params.page_size, tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.vote_svc.allocator);
@@ -230,8 +231,8 @@ pub fn FanSceneApi(
                 try ctx.sendErrorResponse(400, 400, "无效 ID");
                 return;
             };
-            const row_opt = self.vote_svc.getVote(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.vote_svc.getVote(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -239,8 +240,8 @@ pub fn FanSceneApi(
                 return;
             };
             defer row.free(self.vote_svc.allocator);
-            const tally = self.vote_svc.tally(ctx.allocator, id) catch {
-                try ctx.sendErrorResponse(500, 500, "计票失败");
+            const tally = self.vote_svc.tally(ctx.allocator, id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer ctx.allocator.free(tally);
@@ -287,8 +288,8 @@ pub fn FanSceneApi(
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
             // C 端只暴露上架活动（下架的由 latestActivity / rush 二次拦截）。
-            var result = self.seckill_svc.listActivities(params.page, params.page_size, tid, account_id, "", 1) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.seckill_svc.listActivities(params.page, params.page_size, tid, account_id, "", 1) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.seckill_svc.allocator);
@@ -304,8 +305,8 @@ pub fn FanSceneApi(
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
-            var result = self.seckill_svc.listOrders(params.page, params.page_size, tid, account_id, openid, "") catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.seckill_svc.listOrders(params.page, params.page_size, tid, account_id, openid, "") catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.seckill_svc.allocator);
@@ -342,8 +343,8 @@ pub fn FanSceneApi(
             };
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const view_opt = self.member_card_svc.view(tid, account_id, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const view_opt = self.member_card_svc.view(tid, account_id, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const view = view_opt orelse {
@@ -387,8 +388,8 @@ pub fn FanSceneApi(
             };
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const row_opt = self.distribution_svc.getDistributor(tid, account_id, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.distribution_svc.getDistributor(tid, account_id, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {

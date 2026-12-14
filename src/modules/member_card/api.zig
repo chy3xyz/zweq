@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const LevelDto = struct {
     id: i64,
@@ -138,8 +139,8 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
             const keyword = ctx.queryStr("keyword", "");
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const status = ctx.queryInt(i64, "status", -1);
-            var result = self.svc.listLevels(params.page, params.page_size, tid, account_id, keyword, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listLevels(params.page, params.page_size, tid, account_id, keyword, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -196,7 +197,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -226,7 +227,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -254,8 +255,8 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "status 只能为 0 或 1");
                 return;
             }
-            const ok = self.svc.setLevelStatus(id, req.status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const ok = self.svc.setLevelStatus(id, req.status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             if (!ok) {
@@ -281,7 +282,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             // result 的行/数组由 `MemberCardStore.listAccounts` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -301,8 +302,8 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
                 return;
             };
-            const v_opt = self.svc.view(tid, account_id, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const v_opt = self.svc.view(tid, account_id, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             var v = v_opt orelse {

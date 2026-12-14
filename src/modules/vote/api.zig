@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const VoteDto = struct {
     id: i64,
@@ -113,8 +114,8 @@ pub fn VoteApi(comptime Service: type, comptime UserService: type) type {
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listVotes(params.page, params.page_size, tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listVotes(params.page, params.page_size, tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -181,7 +182,7 @@ pub fn VoteApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -207,7 +208,7 @@ pub fn VoteApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };

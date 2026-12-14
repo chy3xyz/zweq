@@ -3,6 +3,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+const db_mod = @import("../../db.zig");
 
 pub const SettingRow = persist.SettingRow;
 pub const SettingListResult = persist.SettingListResult;
@@ -10,6 +11,9 @@ pub const SettingListResult = persist.SettingListResult;
 pub const SettingError = error{
     InvalidKey,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const SettingService = struct {
@@ -26,19 +30,19 @@ pub const SettingService = struct {
     }
 
     pub fn get(self: *SettingService, tenant_id: i64, key: []const u8) SettingError!?SettingRow {
-        return self.store.get(tenant_id, key) catch error.Unexpected;
+        return self.store.get(tenant_id, key) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn set(self: *SettingService, tenant_id: i64, key: []const u8, value: []const u8) SettingError!i64 {
         if (std.mem.trim(u8, key, " \t").len == 0) return error.InvalidKey;
-        return self.store.set(tenant_id, key, value, self.now()) catch error.Unexpected;
+        return self.store.set(tenant_id, key, value, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn list(self: *SettingService, page: usize, page_size: usize, tenant_id: i64) SettingError!SettingListResult {
-        return self.store.list(page, page_size, tenant_id) catch error.Unexpected;
+        return self.store.list(page, page_size, tenant_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn delete(self: *SettingService, tenant_id: i64, key: []const u8) SettingError!void {
-        self.store.delete(tenant_id, key) catch return error.Unexpected;
+        self.store.delete(tenant_id, key) catch |db_err| return db_mod.toServiceError(db_err);
     }
 };

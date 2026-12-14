@@ -9,12 +9,16 @@ const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
 const module_mod = @import("../module/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const DrawRecordRow = persist.DrawRecordRow;
 pub const DrawListResult = persist.DrawListResult;
 
 pub const DrawError = error{
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
     DailyLimit,
 };
 
@@ -127,7 +131,7 @@ pub const DrawService = struct {
     pub fn draw(self: *DrawService, allocator: std.mem.Allocator, tenant_id: i64, account_id: i64, openid: []const u8, cfg: *const DrawConfig) DrawError!DrawResult {
         const day = @divTrunc(self.now(), 86400);
         if (cfg.daily_limit > 0) {
-            const count = self.store.countToday(tenant_id, account_id, openid, day) catch return error.Unexpected;
+            const count = self.store.countToday(tenant_id, account_id, openid, day) catch |db_err| return db_mod.toServiceError(db_err);
             if (count >= cfg.daily_limit) return error.DailyLimit;
         }
         const roll = self.randomU64();
@@ -137,11 +141,11 @@ pub const DrawService = struct {
             error.UniqueViolation => return error.DailyLimit, // 并发撞唯一键 → 限次语义
             else => return error.Unexpected,
         };
-        return .{ .prize_name = allocator.dupe(u8, prize.name) catch return error.Unexpected, .points = prize.points };
+        return .{ .prize_name = allocator.dupe(u8, prize.name) catch |db_err| return db_mod.toServiceError(db_err), .points = prize.points };
     }
 
     pub fn list(self: *DrawService, page: usize, page_size: usize, tenant_id: i64, account_id: i64) DrawError!DrawListResult {
-        return self.store.list(page, page_size, tenant_id, account_id) catch error.Unexpected;
+        return self.store.list(page, page_size, tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     fn randomU64(self: *DrawService) u64 {

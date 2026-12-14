@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const CouponDto = struct {
     id: i64,
@@ -153,7 +154,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -194,8 +195,8 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的券 ID");
                 return;
             };
-            const row_opt = self.svc.getCouponById(tid, id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getCouponById(tid, id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -231,7 +232,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -259,8 +260,8 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "status 只能为 0 或 1");
                 return;
             }
-            const ok = self.svc.setCouponStatus(id, req.status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const ok = self.svc.setCouponStatus(id, req.status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             if (!ok) {
@@ -282,8 +283,8 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的券 ID");
                 return;
             };
-            self.svc.deleteCoupon(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteCoupon(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "coupon.delete", "coupon", id, "删除优惠券", zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));
@@ -353,8 +354,8 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
             const keyword = ctx.queryStr("keyword", "");
             const status = ctx.queryStr("status", "");
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listUserCoupons(params.page, params.page_size, tid, account_id, if (openid.len > 0) openid else null, keyword, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listUserCoupons(params.page, params.page_size, tid, account_id, if (openid.len > 0) openid else null, keyword, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);

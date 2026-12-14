@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const ActivityDto = struct {
     id: i64,
@@ -143,8 +144,8 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
             const keyword = ctx.queryStr("keyword", "");
             const status = ctx.queryInt(i64, "status", -1);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listActivities(params.page, params.page_size, tid, account_id, keyword, status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listActivities(params.page, params.page_size, tid, account_id, keyword, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -170,8 +171,8 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "status 只能为 0 或 1");
                 return;
             }
-            const ok = self.svc.setActivityStatus(id, req.status) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const ok = self.svc.setActivityStatus(id, req.status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             if (!ok) {
@@ -220,8 +221,8 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的活动 ID");
                 return;
             };
-            const row_opt = self.svc.getActivityById(tid, id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getActivityById(tid, id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -257,7 +258,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -283,7 +284,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -298,15 +299,15 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const keyword = ctx.queryStr("keyword", "");
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listOrders(params.page, params.page_size, tid, account_id, "", keyword) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listOrders(params.page, params.page_size, tid, account_id, "", keyword) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             // result 的行/数组由 `SeckillStore.listOrders` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
             defer result.free(self.svc.allocator);
             // 每行按 activity_id 补齐活动标题（页 ≤ 100，逐行小查询可接受）。
-            const rows = self.svc.enrichOrders(ctx.allocator, tid, result.items) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.enrichOrders(ctx.allocator, tid, result.items) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {

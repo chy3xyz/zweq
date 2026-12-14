@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const SaveMenuReq = struct {
     menu_json: []const u8,
@@ -62,8 +63,8 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
 
-            const row_opt = self.svc.get(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.get(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {

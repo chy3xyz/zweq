@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const RoleDto = struct {
     id: i64,
@@ -133,8 +134,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
             const tid = tenantScope(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.list(params.page, params.page_size, tid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size, tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -192,8 +193,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 if (req.code) |c| ctx.allocator.free(c);
                 if (req.description) |d| ctx.allocator.free(d);
             }
-            const cur_opt = self.svc.get(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const cur_opt = self.svc.get(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const cur = cur_opt orelse {
@@ -229,8 +230,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的角色 ID");
                 return;
             };
-            self.svc.delete(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.delete(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "role.delete", "role", id, "删除角色", zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));
@@ -248,8 +249,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
             if (account_raw) |raw| {
                 account_id = std.fmt.parseInt(i64, raw, 10) catch null;
             }
-            var result = self.svc.listPermissions(params.page, params.page_size, tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listPermissions(params.page, params.page_size, tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -295,8 +296,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的权限 ID");
                 return;
             };
-            self.svc.revoke(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.revoke(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "permission.revoke", "permission", id, "撤销授权", zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));
@@ -311,8 +312,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的用户 ID");
                 return;
             };
-            const rows = self.svc.listRolesForUser(user_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listRolesForUser(user_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             // 用户角色行数组由 RoleStore 分配器分配（`self.svc.store`），
@@ -339,8 +340,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
-            const id = self.svc.assignRole(tid, user_id, req.role_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const id = self.svc.assignRole(tid, user_id, req.role_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             var d1: [128]u8 = undefined;
@@ -357,8 +358,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的角色 ID");
                 return;
             };
-            const rows = self.svc.listPermissionsForRole(role_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listPermissionsForRole(role_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -383,8 +384,8 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
-            const id = self.svc.bindPermission(tid, role_id, req.permission_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const id = self.svc.bindPermission(tid, role_id, req.permission_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             var d1: [128]u8 = undefined;

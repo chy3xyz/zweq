@@ -3,6 +3,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+const db_mod = @import("../../db.zig");
 
 pub const FileRow = persist.FileRow;
 pub const FileListResult = persist.FileListResult;
@@ -96,7 +97,7 @@ pub const FileService = struct {
             std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
             return err;
         };
-        return (self.store.getById(id) catch return error.Unexpected) orelse return error.Unexpected;
+        return (self.store.getById(id) catch |db_err| return db_mod.toServiceError(db_err)) orelse return error.Unexpected;
     }
 
     /// Read file bytes back from disk.

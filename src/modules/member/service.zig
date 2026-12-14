@@ -6,6 +6,7 @@ const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
 const wechat_log = @import("../../services/wechat_log.zig");
 const account_mod = @import("../account/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const FanRow = persist.FanRow;
 pub const FanListResult = persist.FanListResult;
@@ -21,6 +22,9 @@ pub const MemberError = error{
     WriteFailed,
     OutOfMemory,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const MemberService = struct {
@@ -45,13 +49,13 @@ pub const MemberService = struct {
     /// Record a 关注 event (upsert fan). Returns the fan id.
     pub fn onSubscribe(self: *MemberService, tenant_id: i64, account_id: i64, openid: []const u8, unionid: []const u8) MemberError!i64 {
         if (openid.len == 0) return error.InvalidOpenid;
-        return self.store.upsert(tenant_id, account_id, openid, unionid, "", "", true, self.now(), self.now()) catch error.Unexpected;
+        return self.store.upsert(tenant_id, account_id, openid, unionid, "", "", true, self.now(), self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// Record a 取关 event.
     pub fn onUnsubscribe(self: *MemberService, tenant_id: i64, account_id: i64, openid: []const u8) !void {
         if (openid.len == 0) return error.InvalidOpenid;
-        const row_opt = self.store.getByOpenid(tenant_id, account_id, openid) catch return error.Unexpected;
+        const row_opt = self.store.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         if (row_opt) |row| {
             defer row.free(self.allocator);
             const preds = self.store.client.fan.predicates;
@@ -66,11 +70,11 @@ pub const MemberService = struct {
     }
 
     pub fn get(self: *MemberService, id: i64) MemberError!?FanRow {
-        return self.store.getById(id) catch error.Unexpected;
+        return self.store.getById(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn list(self: *MemberService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: ?[]const u8, subscribed_only: bool) MemberError!FanListResult {
-        return self.store.list(page, page_size, tenant_id, account_id, keyword, subscribed_only) catch error.Unexpected;
+        return self.store.list(page, page_size, tenant_id, account_id, keyword, subscribed_only) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     // ── 粉丝标签（微信 tags API 自实现；zwechat user 模块无 tag CRUD）──
@@ -137,7 +141,7 @@ pub const MemberService = struct {
             return error.WechatApiError;
         }
         const wx_id = parsed.value.tag.id;
-        _ = ts.upsert(tenant_id, account_id, wx_id, parsed.value.tag.name, self.now()) catch return error.Unexpected;
+        _ = ts.upsert(tenant_id, account_id, wx_id, parsed.value.tag.name, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         return wx_id;
     }
 
@@ -176,9 +180,9 @@ pub const MemberService = struct {
             return error.WechatApiError;
         }
         for (parsed.value.tags) |t| {
-            _ = ts.upsert(tenant_id, account_id, t.id, t.name, self.now()) catch return error.Unexpected;
+            _ = ts.upsert(tenant_id, account_id, t.id, t.name, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         }
-        return ts.list(tenant_id, account_id) catch error.Unexpected;
+        return ts.list(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 给粉丝打标签（微信 batchtagging）。

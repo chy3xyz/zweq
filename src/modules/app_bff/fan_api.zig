@@ -58,6 +58,7 @@ const coupon_svc = @import("../coupon/service.zig");
 const lucky_draw_svc = @import("../lucky_draw/service.zig");
 const module_svc = @import("../module/service.zig");
 const payment_service = @import("../payment/service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const FanProfileDto = struct {
     openid: []const u8,
@@ -231,8 +232,8 @@ pub fn FanAppApi(
             };
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const fan_opt = self.fan_store.getByOpenid(tid, account_id, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const fan_opt = self.fan_store.getByOpenid(tid, account_id, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const fan = fan_opt orelse {
@@ -259,7 +260,7 @@ pub fn FanAppApi(
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.points_svc.allocator);
@@ -319,7 +320,7 @@ pub fn FanAppApi(
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer {
@@ -352,7 +353,7 @@ pub fn FanAppApi(
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.coupon_svc.allocator);
@@ -419,8 +420,8 @@ pub fn FanAppApi(
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.coupon_svc.listUserCoupons(params.page, params.page_size, tid, account_id, openid, "", "") catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.coupon_svc.listUserCoupons(params.page, params.page_size, tid, account_id, openid, "", "") catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.coupon_svc.allocator);
@@ -483,8 +484,8 @@ pub fn FanAppApi(
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.lucky_draw_svc.list(params.page, params.page_size, tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.lucky_draw_svc.list(params.page, params.page_size, tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.lucky_draw_svc.allocator);
@@ -545,8 +546,8 @@ pub fn FanAppApi(
             };
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const fan_opt = self.fan_store.getByOpenid(tid, account_id, openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const fan_opt = self.fan_store.getByOpenid(tid, account_id, openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const fan = fan_opt orelse {
@@ -554,8 +555,8 @@ pub fn FanAppApi(
                 return;
             };
             defer fan.free(self.fan_store.allocator);
-            const wallet_opt = self.payment_svc.walletBalance(tid, account_id, fan.id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const wallet_opt = self.payment_svc.walletBalance(tid, account_id, fan.id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const wallet = wallet_opt orelse {

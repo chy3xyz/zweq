@@ -9,6 +9,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const LogDto = struct {
     id: i64,
@@ -140,7 +141,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
                     error.TimestampExpired => try ctx.sendErrorResponse(403, 403, "请求时间戳已过期"),
                     error.ReplayDetected => try ctx.sendErrorResponse(403, 403, "重复请求"),
                     error.AccountNotFound => try ctx.sendErrorResponse(404, 404, "账号不存在"),
-                    else => try ctx.sendErrorResponse(500, 500, "服务器错误"),
+                    else => try db_error.sendDbError(ctx, err),
                 }
                 return;
             };
@@ -167,7 +168,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
                     return;
                 }
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -224,8 +225,8 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
                 ctx.allocator.free(req.data);
             }
 
-            const items = ctx.allocator.alloc(service.TemplateDataItem, req.data.len) catch {
-                try ctx.sendErrorResponse(500, 500, "内存不足");
+            const items = ctx.allocator.alloc(service.TemplateDataItem, req.data.len) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer ctx.allocator.free(items);

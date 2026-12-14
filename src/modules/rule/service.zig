@@ -3,6 +3,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+const db_mod = @import("../../db.zig");
 
 pub const RuleRow = persist.RuleRow;
 pub const RuleKeywordRow = persist.RuleKeywordRow;
@@ -17,6 +18,9 @@ pub const RuleError = error{
     InvalidReplyType,
     NotFound,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub fn validStatus(status: []const u8) bool {
@@ -73,25 +77,25 @@ pub const RuleService = struct {
 
     pub fn createRule(self: *RuleService, tenant_id: i64, account_id: i64, name: []const u8) RuleError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
-        return self.store.createRule(tenant_id, account_id, name, "active", self.now()) catch error.Unexpected;
+        return self.store.createRule(tenant_id, account_id, name, "active", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getRule(self: *RuleService, id: i64) RuleError!?RuleRow {
-        return self.store.getRule(id) catch error.Unexpected;
+        return self.store.getRule(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listRules(self: *RuleService, page: usize, page_size: usize, tenant_id: i64, account_id: i64) RuleError!RuleListResult {
-        return self.store.listRules(page, page_size, tenant_id, account_id) catch error.Unexpected;
+        return self.store.listRules(page, page_size, tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn updateRule(self: *RuleService, id: i64, name: []const u8, status: []const u8) RuleError!void {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (!validStatus(status)) return error.InvalidStatus;
-        self.store.updateRule(id, name, status, self.now()) catch return error.Unexpected;
+        self.store.updateRule(id, name, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn deleteRule(self: *RuleService, id: i64) RuleError!void {
-        self.store.deleteRule(id) catch return error.Unexpected;
+        self.store.deleteRule(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     // ── Keywords / replies ────────────────────────────────────────
@@ -99,28 +103,28 @@ pub const RuleService = struct {
     pub fn addKeyword(self: *RuleService, tenant_id: i64, account_id: i64, rule_id: i64, keyword: []const u8, match_type: []const u8) RuleError!i64 {
         if (std.mem.trim(u8, keyword, " \t").len == 0) return error.InvalidKeyword;
         if (!validMatchType(match_type)) return error.InvalidMatchType;
-        return self.store.addKeyword(tenant_id, account_id, rule_id, keyword, match_type, self.now()) catch error.Unexpected;
+        return self.store.addKeyword(tenant_id, account_id, rule_id, keyword, match_type, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn removeKeyword(self: *RuleService, id: i64) RuleError!void {
-        self.store.removeKeyword(id) catch return error.Unexpected;
+        self.store.removeKeyword(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn addReply(self: *RuleService, tenant_id: i64, account_id: i64, rule_id: i64, reply_type: []const u8, content: []const u8, news_title: []const u8, news_description: []const u8, news_pic_url: []const u8, news_url: []const u8) RuleError!i64 {
         if (!validReplyType(reply_type)) return error.InvalidReplyType;
         if (std.mem.eql(u8, reply_type, "text") and std.mem.trim(u8, content, " \t").len == 0) return error.InvalidReplyType;
-        return self.store.addReply(tenant_id, account_id, rule_id, reply_type, content, news_title, news_description, news_pic_url, news_url, self.now()) catch error.Unexpected;
+        return self.store.addReply(tenant_id, account_id, rule_id, reply_type, content, news_title, news_description, news_pic_url, news_url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn removeReply(self: *RuleService, id: i64) RuleError!void {
-        self.store.removeReply(id) catch return error.Unexpected;
+        self.store.removeReply(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// Match a message against the account's keyword rules. Returns a
     /// caller-owned copy of the first active rule's first reply, or null.
     pub fn match(self: *RuleService, allocator: std.mem.Allocator, tenant_id: i64, account_id: i64, content: []const u8) RuleError!?RuleReplyRow {
         if (content.len == 0) return null;
-        const keywords = self.store.listKeywordsForAccount(tenant_id, account_id) catch return error.Unexpected;
+        const keywords = self.store.listKeywordsForAccount(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
         defer {
             for (keywords) |k| k.free(allocator);
             allocator.free(keywords);
@@ -134,19 +138,19 @@ pub const RuleService = struct {
                 std.mem.indexOf(u8, content, k.keyword) != null;
             if (!hit) continue;
 
-            const rule_opt = self.store.getRule(k.rule_id) catch return error.Unexpected;
+            const rule_opt = self.store.getRule(k.rule_id) catch |db_err| return db_mod.toServiceError(db_err);
             const rule = rule_opt orelse continue;
             const active = std.mem.eql(u8, rule.status, "active");
             rule.free(allocator);
             if (!active) continue;
 
-            const replies = self.store.listRepliesForRule(k.rule_id) catch return error.Unexpected;
+            const replies = self.store.listRepliesForRule(k.rule_id) catch |db_err| return db_mod.toServiceError(db_err);
             defer {
                 for (replies) |r| r.free(allocator);
                 allocator.free(replies);
             }
             if (replies.len == 0) return null;
-            return dupReplyRow(allocator, replies[0]) catch return error.Unexpected;
+            return dupReplyRow(allocator, replies[0]) catch |db_err| return db_mod.toServiceError(db_err);
         }
         return null;
     }

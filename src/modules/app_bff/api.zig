@@ -8,6 +8,7 @@ const mw = @import("../../middleware/auth.zig");
 const account_svc = @import("../account/service.zig");
 const module_svc = @import("../module/service.zig");
 const user_svc = @import("../user/service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const AccountInfoDto = struct {
     id: i64,
@@ -60,8 +61,8 @@ pub fn AppBffApi(comptime AccountService: type, comptime ModuleService: type, co
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");
                 return;
             };
-            const row_opt = self.account_svc.get(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.account_svc.get(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -88,8 +89,8 @@ pub fn AppBffApi(comptime AccountService: type, comptime ModuleService: type, co
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");
                 return;
             };
-            const rows = self.module_svc.accountModules(tid, id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.module_svc.accountModules(tid, id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {

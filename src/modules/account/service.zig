@@ -3,6 +3,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+const db_mod = @import("../../db.zig");
 
 pub const AccountRow = persist.AccountRow;
 pub const AccountWechatRow = persist.AccountWechatRow;
@@ -14,6 +15,9 @@ pub const AccountError = error{
     InvalidStatus,
     NotFound,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 /// WeEngine account kinds. Only `wechat`/`wxapp` get a WeChat config.
@@ -59,41 +63,41 @@ pub const AccountService = struct {
     pub fn create(self: *AccountService, tenant_id: i64, name: []const u8, kind: []const u8) AccountError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (!validKind(kind)) return error.InvalidKind;
-        return self.store.create(tenant_id, name, kind, "active", self.now()) catch error.Unexpected;
+        return self.store.create(tenant_id, name, kind, "active", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn get(self: *AccountService, id: i64) AccountError!?AccountRow {
-        return self.store.getById(id) catch error.Unexpected;
+        return self.store.getById(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn list(self: *AccountService, page: usize, page_size: usize, tenant_id: ?i64, kind: ?[]const u8, keyword: []const u8, status: []const u8) AccountError!AccountListResult {
-        return self.store.list(page, page_size, tenant_id, kind, keyword, status) catch error.Unexpected;
+        return self.store.list(page, page_size, tenant_id, kind, keyword, status) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn update(self: *AccountService, id: i64, name: []const u8, kind: []const u8, status: []const u8) AccountError!bool {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (!validKind(kind)) return error.InvalidKind;
         if (!validStatus(status)) return error.InvalidStatus;
-        return self.store.update(id, name, kind, status, self.now()) catch error.Unexpected;
+        return self.store.update(id, name, kind, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn delete(self: *AccountService, id: i64) AccountError!void {
-        self.store.delete(id) catch return error.Unexpected;
+        self.store.delete(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getWechat(self: *AccountService, account_id: i64) AccountError!?AccountWechatRow {
-        return self.store.getWechatByAccount(account_id) catch error.Unexpected;
+        return self.store.getWechatByAccount(account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// Server callback lookup by verify token.
     pub fn findByToken(self: *AccountService, token: []const u8) AccountError!?AccountWechatRow {
-        return self.store.getWechatByToken(token) catch error.Unexpected;
+        return self.store.getWechatByToken(token) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// Read full config including sensitive fields (for the WeChat server
     /// callback / SDK). Caller frees via `WechatConfig.deinit`.
     pub fn getWechatConfig(self: *AccountService, account_id: i64) !?WechatConfig {
-        const secrets_opt = self.store.getWechatSecretsByAccount(account_id) catch return error.Unexpected;
+        const secrets_opt = self.store.getWechatSecretsByAccount(account_id) catch |db_err| return db_mod.toServiceError(db_err);
         const secrets = secrets_opt orelse return null;
         defer self.allocator.free(secrets.secret);
         defer self.allocator.free(secrets.encoding_aes_key);
@@ -118,6 +122,6 @@ pub const AccountService = struct {
     }
 
     pub fn upsertWechat(self: *AccountService, tenant_id: i64, account_id: i64, cfg: WechatConfig) AccountError!i64 {
-        return self.store.upsertWechat(tenant_id, account_id, cfg.appid, cfg.secret, cfg.token, cfg.encoding_aes_key, cfg.verified, self.now()) catch error.Unexpected;
+        return self.store.upsertWechat(tenant_id, account_id, cfg.appid, cfg.secret, cfg.token, cfg.encoding_aes_key, cfg.verified, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 };

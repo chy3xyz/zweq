@@ -9,12 +9,16 @@ const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
 const module_mod = @import("../module/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const CheckinRecordRow = persist.CheckinRecordRow;
 pub const CheckinListResult = persist.CheckinListResult;
 
 pub const CheckinError = error{
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const CheckinService = struct {
@@ -47,7 +51,7 @@ pub const CheckinService = struct {
     /// 补索引后并发双写必有一方触发 UniqueViolation → 落到已签分支，窗口才
     /// 真正关闭。
     pub fn checkin(self: *CheckinService, tenant_id: i64, account_id: i64, openid: []const u8, day: i64, points: i64) CheckinError!bool {
-        if (self.store.findByDay(tenant_id, account_id, openid, day) catch return error.Unexpected) |row| {
+        if (self.store.findByDay(tenant_id, account_id, openid, day) catch |db_err| return db_mod.toServiceError(db_err)) |row| {
             defer row.free(self.allocator);
             return false;
         }
@@ -59,7 +63,7 @@ pub const CheckinService = struct {
     }
 
     pub fn list(self: *CheckinService, page: usize, page_size: usize, tenant_id: i64, account_id: i64) CheckinError!CheckinListResult {
-        return self.store.list(page, page_size, tenant_id, account_id) catch error.Unexpected;
+        return self.store.list(page, page_size, tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 };
 

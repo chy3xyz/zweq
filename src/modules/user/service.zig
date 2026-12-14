@@ -4,6 +4,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+const db_mod = @import("../../db.zig");
 
 pub const UserRow = persist.UserRow;
 
@@ -13,6 +14,9 @@ pub const CreateError = error{
     InvalidPassword,
     EmailTaken,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 /// zigmodu 0.33.4 起 `verifyPassword` 返回错误联合：`OutOfMemory` 与
@@ -154,7 +158,7 @@ pub const UserService = struct {
             return error.Unexpected;
         };
 
-        return self.issueSession(allocator, norm_email, admin, tenant_id) catch return error.Unexpected;
+        return self.issueSession(allocator, norm_email, admin, tenant_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// Authenticate email+password. Returns null on wrong credentials.

@@ -6,6 +6,7 @@ const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
 const wechat_log = @import("../../services/wechat_log.zig");
 const account_mod = @import("../account/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const MaterialNewsRow = persist.MaterialNewsRow;
 pub const MaterialNewsListResult = persist.MaterialNewsListResult;
@@ -21,6 +22,9 @@ pub const MaterialError = error{
     OutOfMemory,
     WriteFailed,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub fn validKind(kind: []const u8) bool {
@@ -79,9 +83,9 @@ pub const MaterialService = struct {
             if (mtype == .news) {
                 if (it.content.news_item.len == 0) continue;
                 const art = it.content.news_item[0];
-                _ = self.store.upsertNews(tenant_id, account_id, it.media_id, art.title, art.author, art.digest, art.content, art.thumb_media_id, "", art.url, self.now()) catch return error.Unexpected;
+                _ = self.store.upsertNews(tenant_id, account_id, it.media_id, art.title, art.author, art.digest, art.content, art.thumb_media_id, "", art.url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
             } else {
-                _ = self.store.upsertFile(tenant_id, account_id, mtype_str, it.media_id, it.url, self.now()) catch return error.Unexpected;
+                _ = self.store.upsertFile(tenant_id, account_id, mtype_str, it.media_id, it.url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
             }
         }
     }
@@ -158,42 +162,42 @@ pub const MaterialService = struct {
         // zwechat v0.4.4 起 `addNews` 返回 `![]u8`（此前是 `[]const u8`），不再需要 @constCast。
         defer self.allocator.free(media_id);
 
-        _ = self.store.upsertNews(tenant_id, account_id, media_id, title, author, digest, content, thumb_media_id, "", content_source_url, self.now()) catch return error.Unexpected;
+        _ = self.store.upsertNews(tenant_id, account_id, media_id, title, author, digest, content, thumb_media_id, "", content_source_url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         return self.allocator.dupe(u8, media_id) catch error.OutOfMemory;
     }
 
     pub fn createNews(self: *MaterialService, tenant_id: i64, account_id: i64, title: []const u8, author: []const u8, digest: []const u8, content: []const u8, thumb_media_id: []const u8, thumb_url: []const u8, url: []const u8) MaterialError!i64 {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidTitle;
-        return self.store.createNews(tenant_id, account_id, title, author, digest, content, thumb_media_id, thumb_url, url, self.now()) catch error.Unexpected;
+        return self.store.createNews(tenant_id, account_id, title, author, digest, content, thumb_media_id, thumb_url, url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getNews(self: *MaterialService, id: i64) MaterialError!?MaterialNewsRow {
-        return self.store.getNews(id) catch error.Unexpected;
+        return self.store.getNews(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listNews(self: *MaterialService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: []const u8) MaterialError!MaterialNewsListResult {
-        return self.store.listNews(page, page_size, tenant_id, account_id, keyword) catch error.Unexpected;
+        return self.store.listNews(page, page_size, tenant_id, account_id, keyword) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn updateNews(self: *MaterialService, id: i64, title: []const u8, author: []const u8, digest: []const u8, content: []const u8, thumb_media_id: []const u8, thumb_url: []const u8, url: []const u8) MaterialError!void {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidTitle;
-        self.store.updateNews(id, title, author, digest, content, thumb_media_id, thumb_url, url, self.now()) catch return error.Unexpected;
+        self.store.updateNews(id, title, author, digest, content, thumb_media_id, thumb_url, url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn deleteNews(self: *MaterialService, id: i64) MaterialError!void {
-        self.store.deleteNews(id) catch return error.Unexpected;
+        self.store.deleteNews(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn createFile(self: *MaterialService, tenant_id: i64, account_id: i64, kind: []const u8, media_id: []const u8, url: []const u8) MaterialError!i64 {
         if (!validKind(kind)) return error.InvalidKind;
-        return self.store.createFile(tenant_id, account_id, kind, media_id, url, self.now()) catch error.Unexpected;
+        return self.store.createFile(tenant_id, account_id, kind, media_id, url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listFiles(self: *MaterialService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, kind: ?[]const u8) MaterialError!MaterialFileListResult {
-        return self.store.listFiles(page, page_size, tenant_id, account_id, kind) catch error.Unexpected;
+        return self.store.listFiles(page, page_size, tenant_id, account_id, kind) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn deleteFile(self: *MaterialService, id: i64) MaterialError!void {
-        self.store.deleteFile(id) catch return error.Unexpected;
+        self.store.deleteFile(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 };

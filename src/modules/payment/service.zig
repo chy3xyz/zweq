@@ -29,6 +29,9 @@ pub const PaymentError = error{
     /// 请求预算耗尽（zent PoolWaitTimeout/QueryTimeout，见 request_budget 闸门）。
     RequestTimeout,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 /// WeChat Pay v3 merchant configuration (read from site settings).
@@ -146,11 +149,11 @@ pub const PaymentService = struct {
     /// Create a recharge order (status pending). `fan_id` 0 = anonymous order.
     pub fn createRechargeOrder(self: *PaymentService, allocator: std.mem.Allocator, tenant_id: i64, account_id: i64, fan_id: i64, amount: i64) PaymentError!RechargeOrderRow {
         if (amount <= 0) return error.InvalidAmount;
-        const order_no = self.genOrderNo(allocator) catch return error.Unexpected;
+        const order_no = self.genOrderNo(allocator) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer allocator.free(order_no);
-        _ = self.store.createOrder(tenant_id, account_id, order_no, fan_id, amount, "mock", self.now()) catch return error.Unexpected;
+        _ = self.store.createOrder(tenant_id, account_id, order_no, fan_id, amount, "mock", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         // Return the fresh order (re-read so the row has all fields).
-        const row_opt = self.store.getOrderByNo(tenant_id, order_no) catch return error.Unexpected;
+        const row_opt = self.store.getOrderByNo(tenant_id, order_no) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.OrderNotFound;
         allocator.free(order_no);
         return row;
@@ -176,17 +179,17 @@ pub const PaymentService = struct {
         };
         defer tx.deinit();
 
-        const paid = self.store.markOrderPaidOn(tx.client, tenant_id, order_no, self.now()) catch return error.Unexpected;
+        const paid = self.store.markOrderPaidOn(tx.client, tenant_id, order_no, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         // affected == 0：订单不存在或已是 paid/closed，视为重复回调，幂等成功。
         if (!paid) return false;
-        const row_opt = self.store.getOrderByNoOn(tx.client, tenant_id, order_no) catch return error.Unexpected;
+        const row_opt = self.store.getOrderByNoOn(tx.client, tenant_id, order_no) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.OrderNotFound;
         defer row.free(self.allocator);
-        const amount_cents = std.fmt.parseInt(i64, row.amount, 10) catch return error.Unexpected;
+        const amount_cents = std.fmt.parseInt(i64, row.amount, 10) catch |db_err| return db_mod.toServiceError(db_err);
         if (amount_cents > 0) {
-            _ = self.store.creditWalletOn(tx.client, tenant_id, row.account_id, row.fan_id, amount_cents, self.now()) catch return error.Unexpected;
+            _ = self.store.creditWalletOn(tx.client, tenant_id, row.account_id, row.fan_id, amount_cents, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         }
-        tx.commit() catch return error.Unexpected;
+        tx.commit() catch |db_err| return db_mod.toServiceError(db_err);
         return true;
     }
 
@@ -197,7 +200,7 @@ pub const PaymentService = struct {
     }
 
     pub fn walletBalance(self: *PaymentService, tenant_id: i64, account_id: i64, fan_id: i64) PaymentError!?WalletRow {
-        return self.store.getWallet(tenant_id, account_id, fan_id) catch error.Unexpected;
+        return self.store.getWallet(tenant_id, account_id, fan_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 充值订单分页列表。HTTP 入口用 listOrdersBudget（带请求预算）。
@@ -217,12 +220,12 @@ pub const PaymentService = struct {
     /// Request a withdraw (pending). Balance is debited on approval (Phase 4).
     pub fn requestWithdraw(self: *PaymentService, tenant_id: i64, account_id: i64, fan_id: i64, amount: i64) PaymentError!i64 {
         if (amount <= 0) return error.InvalidAmount;
-        const wallet_opt = self.store.getWallet(tenant_id, account_id, fan_id) catch return error.Unexpected;
+        const wallet_opt = self.store.getWallet(tenant_id, account_id, fan_id) catch |db_err| return db_mod.toServiceError(db_err);
         defer if (wallet_opt) |w| w.free(self.allocator);
         const wallet = wallet_opt orelse return error.WithdrawInsufficient;
-        const balance_cents = std.fmt.parseInt(i64, wallet.balance, 10) catch return error.Unexpected;
+        const balance_cents = std.fmt.parseInt(i64, wallet.balance, 10) catch |db_err| return db_mod.toServiceError(db_err);
         if (balance_cents < amount) return error.WithdrawInsufficient;
-        return self.store.createWithdraw(tenant_id, account_id, fan_id, amount, self.now()) catch error.Unexpected;
+        return self.store.createWithdraw(tenant_id, account_id, fan_id, amount, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 提现分页列表。HTTP 入口用 listWithdrawsBudget（带请求预算）。
@@ -315,7 +318,7 @@ pub const PaymentService = struct {
         if (amount <= 0) return error.InvalidAmount;
         if (cfg.mch_id.len == 0 or cfg.app_id.len == 0 or cfg.serial_no.len == 0 or cfg.private_key_pem.len == 0) return error.InvalidPayConfig;
 
-        const order_no = self.genOrderNo(allocator) catch return error.Unexpected;
+        const order_no = self.genOrderNo(allocator) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer allocator.free(order_no);
 
         var req_data = self.buildPrepayRequest(allocator, cfg, order_no, amount, "zweq recharge", openid) catch return error.PrepayFailed;
@@ -336,8 +339,8 @@ pub const PaymentService = struct {
         defer parsed.deinit();
         _ = objString(parsed.value, "prepay_id") orelse return error.PrepayFailed;
 
-        _ = self.store.createOrder(tenant_id, account_id, order_no, fan_id, amount, "wxpay_v3", self.now()) catch return error.Unexpected;
-        const row_opt = self.store.getOrderByNo(tenant_id, order_no) catch return error.Unexpected;
+        _ = self.store.createOrder(tenant_id, account_id, order_no, fan_id, amount, "wxpay_v3", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const row_opt = self.store.getOrderByNo(tenant_id, order_no) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.OrderNotFound;
         allocator.free(order_no);
         return row;

@@ -15,6 +15,7 @@ const mail = @import("../../services/mail.zig");
 const audit_svc = @import("../audit/service.zig");
 const mail_template_svc = @import("../mail_template/service.zig");
 const catalog_permissions = @import("../../middleware/catalog_permissions.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const RegisterReq = struct {
     name: []const u8,
@@ -172,8 +173,10 @@ pub fn AuthApi(comptime Service: type) type {
                     try ctx.sendErrorResponse(409, 409, "该邮箱已被注册");
                     return;
                 },
-                error.Unexpected => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                // Unexpected 与保类映射出来的 ServiceUnavailable / Conflict /
+                // InvalidRequest 都走统一分类出口。
+                else => {
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -209,7 +212,7 @@ pub fn AuthApi(comptime Service: type) type {
                 },
                 // 我们这侧失败（OOM / 存储哈希损坏，zigmodu 0.33.4 口令校验口径）→ 500
                 error.OutOfMemory, error.MalformedStoredHash => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -243,8 +246,8 @@ pub fn AuthApi(comptime Service: type) type {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
             };
-            const row_opt = self.svc.getUserById(uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.getUserById(uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -255,7 +258,7 @@ pub fn AuthApi(comptime Service: type) type {
             const perms = catalog_permissions.listCodes(ctx.allocator, uid) catch |err| switch (err) {
                 error.CatalogPermissionsNotInitialized => try ctx.allocator.alloc([]const u8, 0),
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -285,8 +288,8 @@ pub fn AuthApi(comptime Service: type) type {
             };
             defer ctx.allocator.free(req.email);
 
-            const raw_opt = self.svc.createPasswordResetToken(ctx.allocator, req.email) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const raw_opt = self.svc.createPasswordResetToken(ctx.allocator, req.email) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             if (raw_opt) |raw| {
@@ -329,7 +332,7 @@ pub fn AuthApi(comptime Service: type) type {
                 },
                 // 我们这侧失败（OOM / 存储哈希损坏）→ 500
                 error.OutOfMemory, error.MalformedStoredHash => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -366,7 +369,7 @@ pub fn AuthApi(comptime Service: type) type {
                 },
                 // 我们这侧失败（OOM / 存储哈希损坏）→ 500
                 error.OutOfMemory, error.MalformedStoredHash => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -393,8 +396,8 @@ pub fn AuthApi(comptime Service: type) type {
                 if (req.email) |e| ctx.allocator.free(e);
             }
 
-            const cur_opt = self.svc.getUserById(uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const cur_opt = self.svc.getUserById(uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const cur = cur_opt orelse {
@@ -404,8 +407,8 @@ pub fn AuthApi(comptime Service: type) type {
             defer cur.free(self.svc.store.allocator);
 
             if (req.email) |new_email| {
-                const taken = self.svc.emailTakenByOther(ctx.allocator, uid, new_email) catch {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                const taken = self.svc.emailTakenByOther(ctx.allocator, uid, new_email) catch |db_err| {
+                    try db_error.sendDbError(ctx, db_err);
                     return;
                 };
                 if (taken) {
@@ -423,16 +426,18 @@ pub fn AuthApi(comptime Service: type) type {
                     return;
                 },
                 else => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
 
-            const fresh_opt = self.svc.getUserById(uid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const fresh_opt = self.svc.getUserById(uid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const fresh = fresh_opt orelse {
+                // 刚更新完却查不到自己：不是 DB 错误（没有错误值可分类），是
+                // 服务端状态不一致，保持 500。
                 try ctx.sendErrorResponse(500, 500, "服务器错误");
                 return;
             };
@@ -465,7 +470,7 @@ pub fn AuthApi(comptime Service: type) type {
                 },
                 // 我们这侧失败（OOM / 存储哈希损坏）→ 500
                 error.OutOfMemory, error.MalformedStoredHash => {
-                    try ctx.sendErrorResponse(500, 500, "服务器错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };

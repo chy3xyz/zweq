@@ -8,6 +8,7 @@ const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const MemberCardLevelRow = persist.MemberCardLevelRow;
 pub const MemberAccountRow = persist.MemberAccountRow;
@@ -22,6 +23,9 @@ pub const MemberCardError = error{
     /// 请求预算耗尽（zent PoolWaitTimeout/QueryTimeout，见 request_budget 闸门）。
     RequestTimeout,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const AccountView = struct {
@@ -54,17 +58,17 @@ pub const MemberCardService = struct {
 
     pub fn createLevel(self: *MemberCardService, tenant_id: i64, account_id: i64, name: []const u8, level: i64, discount: i64, points_ratio: i64, threshold: i64, status: i64) MemberCardError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0 or discount <= 0 or discount > 1000) return error.InvalidInput;
-        return self.store.createLevel(tenant_id, account_id, name, level, discount, points_ratio, threshold, status, self.now()) catch error.Unexpected;
+        return self.store.createLevel(tenant_id, account_id, name, level, discount, points_ratio, threshold, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// `status` 为 -1 表示不过滤；0 停用 / 1 启用。
     pub fn listLevels(self: *MemberCardService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: []const u8, status: i64) MemberCardError!LevelListResult {
-        return self.store.listLevels(page, page_size, tenant_id, account_id, keyword, status) catch error.Unexpected;
+        return self.store.listLevels(page, page_size, tenant_id, account_id, keyword, status) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 启停等级：1 启用 / 0 停用。已开卡会员的等级不受影响。
     pub fn setLevelStatus(self: *MemberCardService, id: i64, status: i64) MemberCardError!bool {
-        return self.store.setLevelStatus(id, status, self.now()) catch error.Unexpected;
+        return self.store.setLevelStatus(id, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 整体更新卡等级（account 作用域不变：account_id 不参与更新）。
@@ -73,21 +77,21 @@ pub const MemberCardService = struct {
     /// store 影响 0 行也视为成功（幂等）。
     pub fn updateLevel(self: *MemberCardService, tenant_id: i64, id: i64, name: []const u8, level: i64, discount: i64, points_ratio: i64, threshold: i64, status: i64) MemberCardError!void {
         if (std.mem.trim(u8, name, " \t").len == 0 or discount <= 0 or discount > 1000) return error.InvalidInput;
-        const l_opt = self.store.getById(tenant_id, id) catch return error.Unexpected;
+        const l_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const l = l_opt orelse return error.NotFound;
         defer l.free(self.allocator);
-        _ = self.store.updateLevel(id, name, level, discount, points_ratio, threshold, status, self.now()) catch return error.Unexpected;
+        _ = self.store.updateLevel(id, name, level, discount, points_ratio, threshold, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 删除卡等级（不级联）：等级不存在或不属于本 tenant → NotFound；
     /// 有会员引用该等级（删除守卫）→ InvalidState（先迁走会员等级再删）。
     pub fn deleteLevel(self: *MemberCardService, tenant_id: i64, id: i64) MemberCardError!void {
-        const l_opt = self.store.getById(tenant_id, id) catch return error.Unexpected;
+        const l_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const l = l_opt orelse return error.NotFound;
         defer l.free(self.allocator);
-        const refs = self.store.countMembersByLevel(id) catch return error.Unexpected;
+        const refs = self.store.countMembersByLevel(id) catch |db_err| return db_mod.toServiceError(db_err);
         if (refs > 0) return error.InvalidState;
-        self.store.deleteLevel(id) catch return error.Unexpected;
+        self.store.deleteLevel(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listAccounts(self: *MemberCardService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, keyword: []const u8) MemberCardError!persist.MemberAccountListResult {
@@ -118,12 +122,12 @@ pub const MemberCardService = struct {
     /// 才真正关闭。
     pub fn openCard(self: *MemberCardService, tenant_id: i64, account_id: i64, openid: []const u8) MemberCardError!void {
         if (std.mem.trim(u8, openid, " \t").len == 0) return error.InvalidInput;
-        if (self.store.getAccountByOpenid(tenant_id, account_id, openid) catch return error.Unexpected) |existing| {
+        if (self.store.getAccountByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err)) |existing| {
             existing.free(self.allocator);
             return error.AlreadyOpened;
         }
         // 最低等级：threshold=0 的等级；若无则 level 最小的等级。
-        const base = self.baseLevel(tenant_id, account_id) catch return error.Unexpected;
+        const base = self.baseLevel(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
         const base_id = base orelse {
             // 无等级配置 → 先建默认「普通会员」。
             _ = self.store.createAccount(tenant_id, account_id, openid, 0, self.now()) catch |err| switch (err) {
@@ -169,15 +173,15 @@ pub const MemberCardService = struct {
 
     /// 查卡：openid → 账户 + 等级视图。
     pub fn view(self: *MemberCardService, tenant_id: i64, account_id: i64, openid: []const u8) MemberCardError!?AccountView {
-        const acc_opt = self.store.getAccountByOpenid(tenant_id, account_id, openid) catch return error.Unexpected;
+        const acc_opt = self.store.getAccountByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         const acc = acc_opt orelse return null;
         defer acc.free(self.allocator);
-        const lvl_opt = self.store.getLevel(acc.level_id) catch return error.Unexpected;
+        const lvl_opt = self.store.getLevel(acc.level_id) catch |db_err| return db_mod.toServiceError(db_err);
         const lvl = lvl_opt orelse return null;
         defer lvl.free(self.allocator);
-        const openid_dup = self.allocator.dupe(u8, acc.openid) catch return error.Unexpected;
+        const openid_dup = self.allocator.dupe(u8, acc.openid) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer self.allocator.free(openid_dup);
-        const name_dup = self.allocator.dupe(u8, lvl.name) catch return error.Unexpected;
+        const name_dup = self.allocator.dupe(u8, lvl.name) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer self.allocator.free(name_dup);
         return .{
             .openid = openid_dup,
@@ -193,15 +197,15 @@ pub const MemberCardService = struct {
     /// 积分调整：delta>0 加积分（累计+余额），delta<0 消耗（余额不足拒绝）；
     /// 调整后按累计积分自动升降级。
     pub fn adjust(self: *MemberCardService, tenant_id: i64, account_id: i64, openid: []const u8, delta: i64) MemberCardError!void {
-        const acc_opt = self.store.getAccountByOpenid(tenant_id, account_id, openid) catch return error.Unexpected;
+        const acc_opt = self.store.getAccountByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
         const acc = acc_opt orelse return error.NotFound;
         defer acc.free(self.allocator);
         if (delta < 0 and acc.points + delta < 0) return error.InsufficientPoints;
-        if (!(self.store.adjustPoints(acc.id, delta) catch return error.Unexpected)) return error.Unexpected;
+        if (!(self.store.adjustPoints(acc.id, delta) catch |db_err| return db_mod.toServiceError(db_err))) return error.Unexpected;
 
         // 升降级：按累计积分匹配最高等级。
         const new_total = acc.total_points + @max(delta, 0);
-        if (self.store.levelForPoints(tenant_id, account_id, new_total) catch return error.Unexpected) |lvl| {
+        if (self.store.levelForPoints(tenant_id, account_id, new_total) catch |db_err| return db_mod.toServiceError(db_err)) |lvl| {
             defer lvl.free(self.allocator);
             if (lvl.id != acc.level_id) {
                 self.store.setLevel(acc.id, lvl.id) catch |err| {

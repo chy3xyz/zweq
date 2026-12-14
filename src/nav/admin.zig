@@ -8,6 +8,7 @@ const catalog_permissions = @import("../middleware/catalog_permissions.zig");
 const mw = @import("../middleware/auth.zig");
 const module_svc = @import("../modules/module/service.zig");
 const user_svc = @import("../modules/user/service.zig");
+const db_error = @import("../middleware/db_error.zig");
 
 const NavItemDto = struct {
     module: []const u8,
@@ -101,8 +102,8 @@ pub fn handleAdminNav(
     };
     const tid = mw.authTenantIdOrDefault(ctx, default_tenant_id);
 
-    const row_opt = users.getUserById(uid) catch {
-        try ctx.sendErrorResponse(500, 500, "用户查询失败");
+    const row_opt = users.getUserById(uid) catch |db_err| {
+        try db_error.sendDbError(ctx, db_err);
         return;
     };
     const row = row_opt orelse {

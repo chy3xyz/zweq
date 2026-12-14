@@ -95,7 +95,7 @@ const material_graph = zent.codegen.graph.buildGraph(&.{
     material_model.MaterialFile,
 });
 const checkin_graph = zent.codegen.graph.buildGraph(&.{checkin_model.CheckinRecord});
-const shop_graph = zent.codegen.graph.buildGraph(&.{ shop_model.ShopCategory, shop_model.ShopProduct, shop_model.ShopProductSku, shop_model.ShopCart, shop_model.ShopAddress, shop_model.ShopOrder, shop_model.ShopOrderProduct, shop_model.ShopRefund, shop_model.ShopComment, shop_model.ShopFavorite, shop_model.ShopOutlet, shop_model.ShopBalancePlan, shop_model.ShopGroupon, shop_model.ShopGrouponTeam, shop_model.ShopInviteGift, shop_model.ShopInviteRecord, shop_model.ShopArticle, shop_model.ShopWebhook });
+const shop_graph = zent.codegen.graph.buildGraph(&.{ shop_model.ShopCategory, shop_model.ShopProduct, shop_model.ShopProductSku, shop_model.ShopCart, shop_model.ShopAddress, shop_model.ShopOrder, shop_model.ShopOrderProduct, shop_model.ShopRefund, shop_model.ShopComment, shop_model.ShopFavorite, shop_model.ShopOutlet, shop_model.ShopBalancePlan, shop_model.ShopGroupon, shop_model.ShopGrouponTeam, shop_model.ShopInviteGift, shop_model.ShopInviteRecord, shop_model.ShopArticle, shop_model.ShopWebhook, shop_model.ShopPickupGuard });
 const distribution_graph = zent.codegen.graph.buildGraph(&.{ distribution_model.Distributor, distribution_model.CommissionRecord });
 const member_card_graph = zent.codegen.graph.buildGraph(&.{ member_card_model.MemberCardLevel, member_card_model.MemberAccount });
 const seckill_graph = zent.codegen.graph.buildGraph(&.{ seckill_model.SeckillActivity, seckill_model.SeckillOrder });

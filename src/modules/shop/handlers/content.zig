@@ -14,6 +14,7 @@ const service = @import("../service.zig");
 
 // DTO / toXxxDto 映射器整体迁至 api_dto.zig，经 usingnamespace 并回同名作用域。
 const dto = @import("../api_dto.zig");
+const db_error = @import("../../../middleware/db_error.zig");
 const RefundApplyReq = dto.RefundApplyReq;
 const CommentReq = dto.CommentReq;
 const RefundAuditReq = dto.RefundAuditReq;
@@ -82,8 +83,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const rows = self.svc.listOutlets(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listOutlets(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -124,8 +125,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的门店 ID");
                 return;
             };
-            self.svc.deleteOutlet(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteOutlet(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.outlet.delete", "shop_outlet", id, "删除门店", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
@@ -137,8 +138,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
-            var result = self.svc.listArticles(params.page, params.page_size, tid, account_id, true) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listArticles(params.page, params.page_size, tid, account_id, true) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -152,8 +153,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的文章 ID");
                 return;
             };
-            const a_opt = self.svc.getArticle(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const a_opt = self.svc.getArticle(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const a = a_opt orelse {
@@ -193,8 +194,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的文章 ID");
                 return;
             };
-            self.svc.deleteArticle(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteArticle(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.article.delete", "shop_article", id, "删除文章", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
@@ -207,8 +208,8 @@ pub fn Mixin(comptime ApiT: type) type {
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listArticles(params.page, params.page_size, tid, account_id, false) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.listArticles(params.page, params.page_size, tid, account_id, false) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -266,8 +267,8 @@ pub fn Mixin(comptime ApiT: type) type {
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
-            const rows = self.svc.listWebhooks(tid, account_id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const rows = self.svc.listWebhooks(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer {
@@ -286,8 +287,8 @@ pub fn Mixin(comptime ApiT: type) type {
                 try ctx.sendErrorResponse(400, 400, "无效的 Webhook ID");
                 return;
             };
-            self.svc.deleteWebhook(id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.deleteWebhook(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.webhook.delete", "shop_webhook", id, "删除 Webhook", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
@@ -304,21 +305,21 @@ pub fn Mixin(comptime ApiT: type) type {
             };
             defer ctx.allocator.free(req.openid);
             // 校验 openid 是粉丝（防任意签发）。
-            const fan_opt = self.fan_store.getByOpenid(tid, req.account_id, req.openid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const fan_opt = self.fan_store.getByOpenid(tid, req.account_id, req.openid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             if (fan_opt == null) {
                 const now = zigmodu.time.wallClockSeconds(self.svc.io);
-                _ = self.fan_store.upsert(tid, req.account_id, req.openid, "", "小程序用户", "", true, now, now) catch {
-                    try ctx.sendErrorResponse(500, 500, "创建粉丝失败");
+                _ = self.fan_store.upsert(tid, req.account_id, req.openid, "", "小程序用户", "", true, now, now) catch |db_err| {
+                    try db_error.sendDbError(ctx, db_err);
                     return;
                 };
             } else {
                 fan_opt.?.free(self.svc.allocator);
             }
-            const token = self.user_svc.sec.module.generateTokenWithTenant(req.openid, &.{"fan"}, "0") catch {
-                try ctx.sendErrorResponse(500, 500, "签发失败");
+            const token = self.user_svc.sec.module.generateTokenWithTenant(req.openid, &.{"fan"}, "0") catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer self.user_svc.sec.module.allocator.free(token);

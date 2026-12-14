@@ -8,6 +8,7 @@ const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
 const module_mod = @import("../module/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const VoteRow = persist.VoteRow;
 pub const VoteListResult = persist.VoteListResult;
@@ -19,6 +20,9 @@ pub const VoteError = error{
     Ended,
     InvalidOption,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const VoteService = struct {
@@ -36,25 +40,25 @@ pub const VoteService = struct {
 
     pub fn createVote(self: *VoteService, tenant_id: i64, account_id: i64, title: []const u8, options_json: []const u8, end_at: i64) VoteError!i64 {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidInput;
-        return self.store.createVote(tenant_id, account_id, title, options_json, end_at, self.now()) catch error.Unexpected;
+        return self.store.createVote(tenant_id, account_id, title, options_json, end_at, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn listVotes(self: *VoteService, page: usize, page_size: usize, tenant_id: i64, account_id: i64) VoteError!VoteListResult {
-        return self.store.listVotes(page, page_size, tenant_id, account_id) catch error.Unexpected;
+        return self.store.listVotes(page, page_size, tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 按 id 取单条。tenant 来源：调用链（BFF voteDetail、测试）未传 tenant，
     /// 先经 `getTenantId` 探测归属 tenant 再走 tenant 过滤查询（行为与旧版一致）。
     pub fn getVote(self: *VoteService, id: i64) VoteError!?VoteRow {
-        const tid = self.store.getTenantId(id) catch return error.Unexpected;
+        const tid = self.store.getTenantId(id) catch |db_err| return db_mod.toServiceError(db_err);
         const t = tid orelse return null;
-        return self.store.getVote(t, id) catch error.Unexpected;
+        return self.store.getVote(t, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 按 id 取单条（tenant 过滤）——管理端更新/删除先经此校验存在性
     /// （跨租户不可见，效果同 NotFound）。
     pub fn getVoteById(self: *VoteService, tenant_id: i64, id: i64) VoteError!?VoteRow {
-        return self.store.getById(tenant_id, id) catch error.Unexpected;
+        return self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 整体更新投票主题（account 作用域不变：account_id 不参与更新）。
@@ -63,22 +67,22 @@ pub const VoteService = struct {
     pub fn updateVote(self: *VoteService, tenant_id: i64, id: i64, title: []const u8, options: []const []const u8, end_at: i64) VoteError!void {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidInput;
         if (options.len == 0) return error.InvalidInput;
-        const v_opt = self.getVoteById(tenant_id, id) catch return error.Unexpected;
+        const v_opt = self.getVoteById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const v = v_opt orelse return error.NotFound;
         defer v.free(self.allocator);
-        const options_json = std.json.Stringify.valueAlloc(self.allocator, options, .{}) catch return error.Unexpected;
+        const options_json = std.json.Stringify.valueAlloc(self.allocator, options, .{}) catch |db_err| return db_mod.toServiceError(db_err);
         defer self.allocator.free(options_json);
-        _ = self.store.update(tenant_id, id, title, options_json, end_at, self.now()) catch return error.Unexpected;
+        _ = self.store.update(tenant_id, id, title, options_json, end_at, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 删除投票及其全部投票记录。投票不存在或不属于本 tenant → NotFound；
     /// 先删投票记录再删主题（避免孤儿记录）。
     pub fn deleteVote(self: *VoteService, tenant_id: i64, id: i64) VoteError!void {
-        const v_opt = self.getVoteById(tenant_id, id) catch return error.Unexpected;
+        const v_opt = self.getVoteById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const v = v_opt orelse return error.NotFound;
         defer v.free(self.allocator);
-        self.store.deleteRecordsByVoteId(id) catch return error.Unexpected;
-        self.store.deleteById(tenant_id, id) catch return error.Unexpected;
+        self.store.deleteRecordsByVoteId(id) catch |db_err| return db_mod.toServiceError(db_err);
+        self.store.deleteById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 投票：防重 + 选项合法性 + 截止校验。
@@ -87,7 +91,7 @@ pub const VoteService = struct {
     /// 并发窗口内仍可能双投；一旦补唯一索引，create 冲突（UniqueViolation）
     /// 在此映射为 AlreadyVoted，先查后插保留作减少冲突的快速路径。
     pub fn vote(self: *VoteService, tenant_id: i64, account_id: i64, openid: []const u8, vote_id: i64, option_index: i64) VoteError!void {
-        const v_opt = self.store.getVote(tenant_id, vote_id) catch return error.Unexpected;
+        const v_opt = self.store.getVote(tenant_id, vote_id) catch |db_err| return db_mod.toServiceError(db_err);
         const v = v_opt orelse return error.NotFound;
         defer v.free(self.allocator);
 
@@ -96,7 +100,7 @@ pub const VoteService = struct {
         if (option_index < 0 or option_index >= @as(i64, @intCast(options.len))) return error.InvalidOption;
         if (v.end_at > 0 and self.now() > v.end_at) return error.Ended;
 
-        if (self.store.findRecord(tenant_id, vote_id, openid) catch return error.Unexpected) return error.AlreadyVoted;
+        if (self.store.findRecord(tenant_id, vote_id, openid) catch |db_err| return db_mod.toServiceError(db_err)) return error.AlreadyVoted;
         _ = self.store.createRecord(tenant_id, account_id, openid, vote_id, option_index, self.now()) catch |err| switch (err) {
             error.UniqueViolation => return error.AlreadyVoted,
             else => return error.Unexpected,
@@ -107,14 +111,14 @@ pub const VoteService = struct {
     /// tenant 来源：调用链（api results、BFF voteDetail、测试）未传 tenant，
     /// 先经 `getTenantId` 探测归属 tenant，再走 tenant 过滤查询（行为与旧版一致）。
     pub fn tally(self: *VoteService, allocator: std.mem.Allocator, vote_id: i64) VoteError![]i64 {
-        const tid = self.store.getTenantId(vote_id) catch return error.Unexpected;
+        const tid = self.store.getTenantId(vote_id) catch |db_err| return db_mod.toServiceError(db_err);
         const t = tid orelse return error.NotFound;
-        const v_opt = self.store.getVote(t, vote_id) catch return error.Unexpected;
+        const v_opt = self.store.getVote(t, vote_id) catch |db_err| return db_mod.toServiceError(db_err);
         const v = v_opt orelse return error.NotFound;
         defer v.free(self.allocator);
         const options = self.parseOptions(self.allocator, v.options_json);
         defer freeOptions(self.allocator, options);
-        return self.store.tally(allocator, t, vote_id, options.len) catch error.Unexpected;
+        return self.store.tally(allocator, t, vote_id, options.len) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 解析选项 JSON 数组（caller freeOptions）。

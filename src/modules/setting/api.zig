@@ -9,6 +9,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const SettingDto = struct {
     key: []const u8,
@@ -78,8 +79,8 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
             const tid = tenantScope(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 200 });
-            var result = self.svc.list(params.page, params.page_size, tid) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size, tid) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -97,8 +98,8 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少配置键");
                 return;
             };
-            const row_opt = self.svc.get(tid, key) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const row_opt = self.svc.get(tid, key) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const row = row_opt orelse {
@@ -148,8 +149,8 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少配置键");
                 return;
             };
-            self.svc.delete(tid, key) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.delete(tid, key) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "setting.delete", "setting", 0, "删除配置", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);

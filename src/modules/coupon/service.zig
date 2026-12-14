@@ -9,6 +9,7 @@ const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const message_mod = @import("../message/service.zig");
 const module_mod = @import("../module/service.zig");
+const db_mod = @import("../../db.zig");
 
 pub const CouponRow = persist.CouponRow;
 pub const CouponListResult = persist.CouponListResult;
@@ -26,6 +27,9 @@ pub const CouponError = error{
     /// 请求预算耗尽（zent PoolWaitTimeout/QueryTimeout，见 request_budget 闸门）。
     RequestTimeout,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const CouponService = struct {
@@ -45,7 +49,7 @@ pub const CouponService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidInput;
         if (amount < 0 or min_amount < 0 or total < 0) return error.InvalidInput;
         if (per_user < 1) return error.InvalidInput;
-        return self.store.createCoupon(tenant_id, account_id, title, amount, min_amount, total, @max(1, per_user), start_at, end_at, status, self.now()) catch error.Unexpected;
+        return self.store.createCoupon(tenant_id, account_id, title, amount, min_amount, total, @max(1, per_user), start_at, end_at, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// `status` 为 -1 表示不过滤；0 下架 / 1 上架（C 端固定传 1）。
@@ -64,21 +68,21 @@ pub const CouponService = struct {
 
     /// 上下架：1 上架 / 0 下架。
     pub fn setCouponStatus(self: *CouponService, id: i64, status: i64) CouponError!bool {
-        return self.store.setCouponStatus(id, status, self.now()) catch error.Unexpected;
+        return self.store.setCouponStatus(id, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getCoupon(self: *CouponService, id: i64) CouponError!?CouponRow {
-        return self.store.getCoupon(id) catch error.Unexpected;
+        return self.store.getCoupon(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn deleteCoupon(self: *CouponService, id: i64) CouponError!void {
-        self.store.deleteCoupon(id) catch return error.Unexpected;
+        self.store.deleteCoupon(id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 按 id 取单条（tenant 过滤）——管理端详情读取（C 端领券仍走
     /// 无 tenant 过滤的 `getCoupon`，券先经本租户列表校验）。
     pub fn getCouponById(self: *CouponService, tenant_id: i64, id: i64) CouponError!?CouponRow {
-        return self.store.getById(tenant_id, id) catch error.Unexpected;
+        return self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 整体更新券模板（account 作用域不变：account_id 不参与更新）。
@@ -88,17 +92,17 @@ pub const CouponService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidInput;
         if (amount < 0 or min_amount < 0 or total < 0) return error.InvalidInput;
         if (per_user < 1) return error.InvalidInput;
-        const row_opt = self.store.getById(tenant_id, id) catch return error.Unexpected;
+        const row_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.NotFound;
         defer row.free(self.allocator);
-        _ = self.store.update(id, title, amount, min_amount, total, @max(1, per_user), start_at, end_at, status, self.now()) catch return error.Unexpected;
+        _ = self.store.update(id, title, amount, min_amount, total, @max(1, per_user), start_at, end_at, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 领券：事务化 count-issued + count-per-user + insert，杜绝并发越过 total 上限。
     /// `code` 由 service 在事务外生成（urandom，与 DB 无关），事务失败时 errdefer 释放。
     pub fn claimCoupon(self: *CouponService, allocator: std.mem.Allocator, tenant_id: i64, account_id: i64, openid: []const u8, coupon_id: i64) CouponError![]u8 {
         const now_secs = self.now();
-        const code = self.genCode(allocator) catch return error.Unexpected;
+        const code = self.genCode(allocator) catch |db_err| return db_mod.toServiceError(db_err);
         errdefer allocator.free(code);
         self.store.claimAtomic(tenant_id, account_id, openid, coupon_id, code, now_secs) catch |err| return err;
         return code;
@@ -106,12 +110,12 @@ pub const CouponService = struct {
 
     /// 核销：unused→used（幂等）。已 used 返回 AlreadyUsed。
     pub fn useCoupon(self: *CouponService, code: []const u8) CouponError!void {
-        const u_opt = self.store.getByCode(code) catch return error.Unexpected;
+        const u_opt = self.store.getByCode(code) catch |db_err| return db_mod.toServiceError(db_err);
         const u = u_opt orelse return error.NotFound;
         defer u.free(self.allocator);
         if (std.mem.eql(u8, u.status, "used")) return error.AlreadyUsed;
         if (std.mem.eql(u8, u.status, "expired")) return error.Expired;
-        self.store.setStatus(u.id, "used", self.now()) catch return error.Unexpected;
+        self.store.setStatus(u.id, "used", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 下单核销窄出口（shop createOrder 专用）：校验券码归属/未用/门槛后标记
@@ -119,23 +123,23 @@ pub const CouponService = struct {
     /// 订单同事务提交/回滚（订单回滚时券不得被扣），故无法走本 service 的
     /// 非事务方法；语义与原先 shop 内联直读 CouponStore 完全一致。
     pub fn redeemOnOrder(self: *CouponService, client: anytype, code: []const u8, openid: []const u8, total: i64) CouponError!i64 {
-        const u_opt = self.store.getByCodeOn(client, code) catch return error.Unexpected;
+        const u_opt = self.store.getByCodeOn(client, code) catch |db_err| return db_mod.toServiceError(db_err);
         const u = u_opt orelse return error.InvalidInput;
         defer u.free(self.allocator);
         if (!std.mem.eql(u8, u.openid, openid)) return error.InvalidInput;
         if (!std.mem.eql(u8, u.status, "unused")) return error.InvalidInput;
-        const c_opt = self.store.getCouponOn(client, u.coupon_id) catch return error.Unexpected;
+        const c_opt = self.store.getCouponOn(client, u.coupon_id) catch |db_err| return db_mod.toServiceError(db_err);
         const c = c_opt orelse return error.InvalidInput;
         defer c.free(self.allocator);
-        const coupon_min = std.fmt.parseInt(i64, c.min_amount, 10) catch return error.Unexpected;
-        const coupon_amount = std.fmt.parseInt(i64, c.amount, 10) catch return error.Unexpected;
+        const coupon_min = std.fmt.parseInt(i64, c.min_amount, 10) catch |db_err| return db_mod.toServiceError(db_err);
+        const coupon_amount = std.fmt.parseInt(i64, c.amount, 10) catch |db_err| return db_mod.toServiceError(db_err);
         if (coupon_min > 0 and total < coupon_min) return error.InvalidInput;
-        self.store.setStatusOn(client, u.id, "used", self.now()) catch return error.Unexpected;
+        self.store.setStatusOn(client, u.id, "used", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
         return @min(coupon_amount, total);
     }
 
     pub fn listUserCoupons(self: *CouponService, page: usize, page_size: usize, tenant_id: i64, account_id: i64, openid: ?[]const u8, keyword: []const u8, status: []const u8) CouponError!CouponUserListResult {
-        return self.store.listUserCoupons(page, page_size, tenant_id, account_id, openid, keyword, status) catch error.Unexpected;
+        return self.store.listUserCoupons(page, page_size, tenant_id, account_id, openid, keyword, status) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 生成券码 `CP-XXXXXXXX`（8 字节 hex）。

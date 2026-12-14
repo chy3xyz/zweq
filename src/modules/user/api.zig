@@ -7,6 +7,7 @@ const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const service = @import("service.zig");
 const audit_svc = @import("../audit/service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const UserRow = service.UserRow;
 
@@ -139,7 +140,7 @@ pub fn UserApi(comptime Service: type) type {
             while (exported < export_row_limit) {
                 var result = self.svc.listUsers(page, export_page_size, null, null, null, false) catch |err| {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 };
                 defer self.svc.freeList(&result);
@@ -168,7 +169,7 @@ pub fn UserApi(comptime Service: type) type {
 
             var result = self.svc.listUsers(params.page, params.page_size, keyword_raw, tenant_filter, sort_col, sort_desc) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             defer self.svc.freeList(&result);
@@ -187,7 +188,7 @@ pub fn UserApi(comptime Service: type) type {
             };
             const row_opt = self.svc.getUserById(id) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             const row = row_opt orelse {
@@ -261,7 +262,7 @@ pub fn UserApi(comptime Service: type) type {
             if (req.name != null or req.email != null) {
                 const cur_opt = self.svc.getUserById(id) catch |err| {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 };
                 const cur = cur_opt orelse {
@@ -271,8 +272,8 @@ pub fn UserApi(comptime Service: type) type {
                 defer cur.free(self.svc.store.allocator);
 
                 if (req.email) |new_email| {
-                    const taken = self.svc.emailTakenByOther(ctx.allocator, id, new_email) catch {
-                        try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    const taken = self.svc.emailTakenByOther(ctx.allocator, id, new_email) catch |db_err| {
+                        try db_error.sendDbError(ctx, db_err);
                         return;
                     };
                     if (taken) {
@@ -289,14 +290,14 @@ pub fn UserApi(comptime Service: type) type {
             if (req.verified) |v| {
                 self.svc.setVerified(id, v) catch |err| {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 };
             }
             if (req.admin) |a| {
                 self.svc.setAdmin(id, a) catch |err| {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 };
             }
@@ -328,7 +329,7 @@ pub fn UserApi(comptime Service: type) type {
                 },
                 else => {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                     return;
                 },
             };
@@ -350,7 +351,7 @@ pub fn UserApi(comptime Service: type) type {
             }
             self.svc.deleteUser(id) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
-                try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                try db_error.sendDbError(ctx, err);
                 return;
             };
             var detail_buf: [160]u8 = undefined;
@@ -367,7 +368,7 @@ pub fn UserApi(comptime Service: type) type {
                 error.EmailTaken => try ctx.sendErrorResponse(409, 409, "该邮箱已被注册"),
                 else => {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                 },
             }
         }
@@ -378,7 +379,7 @@ pub fn UserApi(comptime Service: type) type {
                 error.InvalidEmail => try ctx.sendErrorResponse(400, 400, "邮箱格式不正确"),
                 else => {
                     std.log.err("internal error: {s}", .{@errorName(err)});
-                    try ctx.sendErrorResponse(500, 500, "服务器内部错误");
+                    try db_error.sendDbError(ctx, err);
                 },
             }
         }

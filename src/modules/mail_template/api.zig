@@ -5,6 +5,7 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const service = @import("service.zig");
+const db_error = @import("../../middleware/db_error.zig");
 
 const TemplateDto = struct {
     code: []const u8,
@@ -50,8 +51,8 @@ pub fn MailTemplateApi(comptime TemplateServiceT: type, comptime UserService: ty
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.list(params.page, params.page_size) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(self.svc.allocator);
@@ -79,8 +80,8 @@ pub fn MailTemplateApi(comptime TemplateServiceT: type, comptime UserService: ty
                 try ctx.sendErrorResponse(400, 400, "主题和正文不能为空");
                 return;
             }
-            self.svc.upsert(code, req.subject, req.body) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.upsert(code, req.subject, req.body) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.ok("null");
