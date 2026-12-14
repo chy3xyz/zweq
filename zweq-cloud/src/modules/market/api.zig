@@ -5,6 +5,7 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 const service = @import("service.zig");
+const db_error = @import("../../db_error.zig");
 
 const PackageDto = struct {
     id: i64,
@@ -116,8 +117,8 @@ pub fn MarketApi(comptime Service: type) type {
         fn list(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.list(params.page, params.page_size) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(ctx.allocator);
@@ -131,8 +132,8 @@ pub fn MarketApi(comptime Service: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少包名");
                 return;
             };
-            const pkg_opt = self.svc.getByName(name) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            const pkg_opt = self.svc.getByName(name) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             const pkg = pkg_opt orelse {

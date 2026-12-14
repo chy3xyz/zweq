@@ -18,6 +18,35 @@ fn openMemory(allocator: std.mem.Allocator) !db_mod.StoreEnv(schema.infos, all_i
     return db_mod.StoreEnv(schema.infos, all_infos).open(allocator, .sqlite, ":memory:");
 }
 
+test "db_error: 分类 / HTTP 映射 / 保类映射（与主站同口径）" {
+    const db_error = @import("db_error.zig");
+
+    // 原始六分类（zent 0.99.3 口径）。
+    try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.PoolExhausted));
+    try std.testing.expectEqual(db_mod.ErrorClass.transient, db_mod.classifyDbError(error.DeadlockDetected));
+    try std.testing.expectEqual(db_mod.ErrorClass.constraint, db_mod.classifyDbError(error.UniqueViolation));
+    try std.testing.expectEqual(db_mod.ErrorClass.client, db_mod.classifyDbError(error.NotFound));
+    try std.testing.expectEqual(db_mod.ErrorClass.bug, db_mod.classifyDbError(error.Boom));
+    // 语句级失败已是独立分类（不能在 HTTP 层伪装成用户传错）。
+    try std.testing.expectEqual(db_mod.ErrorClass.statement, db_mod.httpClass(error.QueryFailed));
+
+    // HTTP 映射。
+    try std.testing.expectEqual(@as(u16, 503), db_error.httpFor(error.PoolExhausted).status);
+    try std.testing.expectEqual(@as(u16, 409), db_error.httpFor(error.DeadlockDetected).status);
+    try std.testing.expectEqual(@as(u16, 409), db_error.httpFor(error.UniqueViolation).status);
+    try std.testing.expectEqual(@as(u16, 404), db_error.httpFor(error.NotFound).status);
+    try std.testing.expectEqual(@as(u16, 500), db_error.httpFor(error.QueryFailed).status);
+    try std.testing.expectEqual(@as(u16, 500), db_error.httpFor(error.Boom).status);
+
+    // 服务层保类映射 + classOf 认得回来。
+    try std.testing.expectEqual(error.ServiceUnavailable, db_mod.toServiceError(error.PoolWaitTimeout));
+    try std.testing.expectEqual(error.Conflict, db_mod.toServiceError(error.DeadlockDetected));
+    try std.testing.expectEqual(error.InvalidRequest, db_mod.toServiceError(error.UniqueViolation));
+    try std.testing.expectEqual(error.Unexpected, db_mod.toServiceError(error.Boom));
+    try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_error.classOf(error.ServiceUnavailable));
+    try std.testing.expectEqual(@as(u16, 503), db_error.httpFor(error.ServiceUnavailable).status);
+}
+
 test "health: deps importable" {
     _ = zigmodu;
     _ = zent;

@@ -5,6 +5,7 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 
 const service = @import("service.zig");
+const db_error = @import("../../db_error.zig");
 
 const LicenseDto = struct {
     id: i64,
@@ -81,8 +82,8 @@ pub fn LicenseApi(comptime Service: type) type {
         fn list(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.list(params.page, params.page_size) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            var result = self.svc.list(params.page, params.page_size) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             defer result.free(ctx.allocator);
@@ -96,8 +97,8 @@ pub fn LicenseApi(comptime Service: type) type {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
-            self.svc.revoke(req.id) catch {
-                try ctx.sendErrorResponse(500, 500, "服务器错误");
+            self.svc.revoke(req.id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
                 return;
             };
             try ctx.jsonStruct(200, .{ .code = 0, .msg = "已撤销", .data = null });

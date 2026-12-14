@@ -14,6 +14,9 @@ pub const MarketError = error{
     DownloadFailed,
     NotFound,
     Unexpected,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
 };
 
 pub const MarketService = struct {
@@ -34,15 +37,15 @@ pub const MarketService = struct {
     pub fn publish(self: *MarketService, name: []const u8, title: []const u8, version: []const u8, description: []const u8, download_url: []const u8, checksum: []const u8) MarketError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (!safeArtifactComponent(name) or !safeArtifactComponent(version)) return error.InvalidName;
-        return self.store.upsert(name, title, version, description, download_url, checksum, self.now()) catch error.Unexpected;
+        return self.store.upsert(name, title, version, description, download_url, checksum, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn list(self: *MarketService, page: usize, page_size: usize) MarketError!MarketListResult {
-        return self.store.list(page, page_size) catch error.Unexpected;
+        return self.store.list(page, page_size) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     pub fn getByName(self: *MarketService, name: []const u8) MarketError!?MarketPackageRow {
-        return self.store.getByName(name) catch error.Unexpected;
+        return self.store.getByName(name) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 校验内容 sha256 是否与期望 hex 匹配（空期望跳过）。
@@ -56,7 +59,7 @@ pub const MarketService = struct {
 
     /// 下载产物 → 校验 → 写入产物托管后端。key = `{name}-{version}.bin`。
     pub fn fetchArtifact(self: *MarketService, name: []const u8) MarketError!void {
-        const pkg_opt = self.store.getByName(name) catch return error.Unexpected;
+        const pkg_opt = self.store.getByName(name) catch |db_err| return db_mod.toServiceError(db_err);
         const pkg = pkg_opt orelse return error.NotFound;
         defer pkg.free(self.allocator);
         if (pkg.download_url.len == 0) return error.NotFound; // 无产物源
@@ -69,7 +72,7 @@ pub const MarketService = struct {
 
         const key = try self.artifactKey(pkg.name, pkg.version);
         defer self.allocator.free(key);
-        self.artifact.put(self.allocator, key, body) catch return error.Unexpected;
+        self.artifact.put(self.allocator, key, body) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 读取托管产物（站点端下载用）。caller-owned。
@@ -79,12 +82,12 @@ pub const MarketService = struct {
         defer self.allocator.free(key);
         return self.artifact.get(self.allocator, key) catch |err| switch (err) {
             error.NotFound => error.NotFound,
-            else => error.Unexpected,
+            else => db_mod.toServiceError(err),
         };
     }
 
     fn artifactKey(self: *MarketService, name: []const u8, version: []const u8) MarketError![]u8 {
-        return std.fmt.allocPrint(self.allocator, "{s}-{s}.bin", .{ name, version }) catch error.Unexpected;
+        return std.fmt.allocPrint(self.allocator, "{s}-{s}.bin", .{ name, version }) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     /// 产物文件名组件安全校验（[a-zA-Z0-9_.-]，1-64，防路径逃逸；允许
@@ -101,6 +104,7 @@ pub const MarketService = struct {
 
 /// zwechat 的 HTTP client（下载产物）。
 const zwechat = @import("zwechat");
+const db_mod = @import("../../db.zig");
 fn zwechat_http_client(allocator: std.mem.Allocator) zwechat.util.http.HttpClient {
     return zwechat.util.http.HttpClient.init(allocator);
 }
