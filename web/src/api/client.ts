@@ -2,6 +2,7 @@ import axios, { type InternalAxiosRequestConfig } from 'axios';
 
 import { ApiError, unwrapEnvelope, type ApiEnvelope } from '#ui/api/envelope';
 import { APP_CONFIG } from '#ui/config';
+import { decideRetry503 } from '#ui/api/retry';
 
 let authToken: string | null = null;
 
@@ -44,9 +45,18 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
 http.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     const status = error.response?.status as number | undefined;
     const url = String(error.config?.url ?? '');
+    const config = error.config as (InternalAxiosRequestConfig & { __zweqRetried?: boolean }) | undefined;
+
+    // 503（容量类：池满 / 连接不可用 / 查询超时）带 Retry-After：幂等请求退避重试一次。
+    const decision = decideRetry503(status, config?.method, config?.__zweqRetried === true, error.response?.headers?.['retry-after']);
+    if (decision.retry && config) {
+      config.__zweqRetried = true;
+      await new Promise((resolve) => setTimeout(resolve, decision.delayMs));
+      return http.request(config);
+    }
     // A 401 on login/register is a business failure (bad credentials), not a
     // session expiry — do not force logout for those.
     const isAuthRequest = url.includes('/auth/login') || url.includes('/auth/register');

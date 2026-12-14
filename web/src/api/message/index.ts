@@ -1,2 +1,2 @@
 export * from './types';
-export { listLogs, sendCustomerText } from './query';
+export { getDatacube, listLogs, sendBroadcast, sendCustomerText, sendTemplate } from './query';
