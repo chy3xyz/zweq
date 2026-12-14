@@ -1,0 +1,79 @@
+# 负载与混沌基线
+
+> 这份文档记录**同机可比**的吞吐/延迟数字，以及故障注入下的行为断言。
+> 不是 benchmark 竞赛：数字只在「同一台机器、同一次构建、同一个生成器」之间可比。
+
+复现：`scripts/load_test.py`（负载）、`scripts/chaos_test.py`（混沌门禁）。
+
+## 口径（先读这三条）
+
+1. **必须用 Release 构建**。同一端点 Debug 约 **150 rps**、ReleaseSmall 约 **9 000 rps**
+   ——差 60 倍。Debug 还叠加了 DebugAllocator 的桶缓存：压测后 RSS 会停在 ~270 MB 不
+   回落（停机日志无 leaked，不是泄漏）。拿 Debug 数字做基线等于量编译器。
+2. **生成器单进程约 8 000 rps 封顶**（Python 单线程事件循环）。要探服务端上限用
+   `--procs N`；若两条完全不同的路由给出同样的 rps/分位，就是压到了生成器。
+3. **只压未挂限流的路由**。auth 20/min、shop 30/min 会打成 429；默认
+   `/api/v1/users`（登录后）是未限流的数据库读路径。
+
+## 实测（本机 macOS / 18 核 / 客户端与服务端同机 localhost）
+
+构建：`zig build -Doptimize=ReleaseSmall`（二进制 6.1 MB）。
+负载：asyncio keep-alive，`/api/v1/users?page=1&page_size=10`（每请求约 6 次池借出）。
+
+| 存储 | 并发 | rps | p50 | p90 | p99 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite | 8 | **9 281** | 0.57 ms | 1.41 ms | 2.68 ms | 峰值；RSS 37 MB |
+| SQLite | 32 | 7 963 | 2.86 ms | 8.21 ms | 15.99 ms | 再往上只涨延迟 |
+| SQLite | 64 | 8 018 | 5.58 ms | 17.24 ms | 33.89 ms | |
+| SQLite | 128 | 7 999 | 11.02 ms | 35.68 ms | 70.32 ms | 4 进程生成器 |
+| PostgreSQL 18 | 8 | **6 832** | 1.04 ms | 1.17 ms | 1.37 ms | RSS 35 MB |
+| PostgreSQL 18 | 32 | 7 323 | 1.32 ms | 11.24 ms | 21.05 ms | 尾部明显更软 |
+
+对照：`/health/live`（不触库）在同样条件下约 **8 300 rps**，与数据库路径几乎相同——
+说明每请求固定开销（路由 + 中间件链 + 访问日志 + arena）已主导，**数据库不是瓶颈**。
+
+静态基线：空载 RSS **18 MB**；8 000 rps 下 37–52 MB，压测结束不回落（Release 也不回落，
+属分配器保留，不是泄漏——停机门禁会抓真泄漏）。
+
+## 混沌门禁（`scripts/chaos_test.py`）
+
+两种注入，断言完全相同（零阈值，慢机器不误报）：
+
+| 断言 | 含义 |
+| --- | --- |
+| 除 503 外无 5xx | 可重试故障不能被当成「服务器缺陷」 |
+| 503 带 `Retry-After: 1` | 客户端/负载均衡知道退避 |
+| `zweq_db_errors_total{class="bug"}` 不涨 | 故障没被记进「缺陷」桶 |
+| 故障解除后 20/20 恢复 200 | 连接池把死连接换掉、能自愈 |
+| 停机无 leaked / panic | 故障路径不泄漏 |
+
+实测结果：
+
+- `--mode pool`（SQLite，池 1 连接 + 1 ms 等待，4 并发 8 s）：1 266 请求 → 184 × 503、
+  **0 个 5xx**，采样到的 503 全部带 `Retry-After`，恢复 20/20。
+- `--mode pg`（每 0.5 s 掐一遍 PG 后端，4 并发 8 s）：掐掉 69 条连接，928 请求 →
+  8 × 503、**0 个 5xx**，恢复 20/20。
+
+## 这套门禁抓到并修掉的两个真问题
+
+**① 数据库故障被当成「未登录」（401）** — `src/middleware/auth.zig` 的 token-version
+守卫把 `getUserById` 的任何失败（含池等待超时）都判成 401「未登录或登录已过期」。
+后果是客户端丢 token、用户被迫重新登录，而真正的原因是自己的库。现在让错误上抛，
+由 `db_error.dbErrorGate` 按分类回 503/409。实测修复前 17/1000 请求 401。
+
+**② 权限加载失败被写成 500** — zmodu 的 `jwtAuthFromCatalogWithPermissions` 把 loader
+的任何错误固定回 500「Failed to load permissions」，容量类故障因此伪装成服务器缺陷。
+本仓的加载器遇到容量类错误会打一个「刚刚发生过容量故障」的时间戳，`dbErrorGate` 据此
+把这条特定 500 纠正成 503 + `Retry-After`。
+
+顺带发现 zent 的分类缺口：连接被掐断时 libpq 的失败经 `toDriverError` 归进 catch-all 的
+`DriverFailed`，`classify` 只能看到名字 → `.bug` → 500。本仓在 `db.httpClass` 把
+`DriverFailed` 折算成容量类（宁可重试、不可放弃），并已报上游（zent#12）；
+`classifyDbError` 仍返回原始分类，两边都有单测钉住。
+
+## 已知局限
+
+- **同机压测**：客户端与服务端抢同一批核，数字是「同机可比」而非绝对容量。
+- **单机单进程服务端**：多实例横向扩展的效果没有测（边界见 [multi-instance.md](multi-instance.md)）。
+- **没有 TLS / 反向代理**：真实部署多一层，吞吐会下降（未测）。
+- **混沌只覆盖数据库**：Redis、微信外呼、磁盘满等故障未注入。

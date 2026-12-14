@@ -9,6 +9,8 @@
 | --- | --- | --- | --- |
 | 单元 / 集成 | `zig build test` | 159 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
 | 进程级 e2e | `./scripts/run_e2e.sh` | 真二进制 + 真库 + 真 HTTP：管理员套件 **71** 条、C 端套件 **16** 条，收尾做停机泄漏门禁 | 2–3 min |
+| 故障注入 | `python3 scripts/chaos_test.py --mode pool\|pg` | 池饥饿 / 掐断 PG 连接时的错误分类、自愈、停机泄漏 | 30 s |
+| 负载基线 | `python3 scripts/load_test.py` | 分阶段并发、延迟分位、池/DB 指标增量（数字见 [LOAD_BASELINE.md](LOAD_BASELINE.md)） | 30–60 s |
 | 外围 | `web/` vitest **27**、`unimp/` 四门禁、`zweq-cloud/` **5** | 前端纯函数、小程序 type-check/lint/build、独立云服务 | 各 1–3 min |
 
 ## 门禁清单
@@ -25,6 +27,8 @@
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |
 | DB 错误分类 | `./scripts/check_db_error_mapping.sh`（可加 `ZWEQ_CHECK_PG_CONNINFO`） | 池饱和 → 503 + `Retry-After`，且不被抹成 500/`bug` |
+| 混沌（池饥饿） | `python3 scripts/chaos_test.py --mode pool` | 故障期间除 503 外无 5xx、503 带 `Retry-After`、`bug` 不涨、故障解除后自愈、停机无泄漏 |
+| 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`DriverFailed` 必须归成 503（不能 500、也不能把用户踢成 401） |
 | 前端 | `cd web && npm run typecheck && npm run test -- --run` | TS 类型、纯函数（重试/权限/格式化） |
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
@@ -57,6 +61,7 @@ ZWEQ_CHECK_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/chec
 ## 已知盲点
 
 - **没有浏览器级前端 e2e**：管理端只有 vitest 纯函数断言，页面回归靠人工。
-- **没有负载 / 混沌基线**：池饱和只覆盖「1 连接 + 1ms 等待」的极端形态，没有阶梯压测与故障注入。
+- **负载数字是同机可比，不是绝对容量**：客户端与服务端同机、无 TLS、单机单进程；口径与实测见 [LOAD_BASELINE.md](LOAD_BASELINE.md)。
+- **混沌只覆盖数据库**：Redis、微信外呼、磁盘满等故障还没有注入。
 - **微信侧全是 mock**：`MockTransport`、mock 支付回调；真号联调不在仓库里。
 - **只支持 SQLite / PostgreSQL**：其它驱动的行为没有门禁。
