@@ -18,6 +18,11 @@ test {
     _ = @import("tests/shop_ops_test.zig");
     _ = @import("tests/fan_auth_test.zig");
     _ = @import("tests/request_budget_test.zig");
+    _ = @import("tests/pool_metrics_test.zig");
+    _ = @import("tests/pool_env_test.zig");
+    _ = @import("tests/db_error_test.zig");
+    _ = @import("tests/wechat_outbound_test.zig");
+    _ = @import("tests/tracing_test.zig");
     _ = @import("middleware/metrics.zig");
     _ = @import("modules/user/api.zig");
 }
