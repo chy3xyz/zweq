@@ -4,18 +4,19 @@
     .fingerprint = 0x4d91fd906e38b635,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
-        // Git-tag pinned (stable releases).
+        // zent/zwechat 按 tag pin；zmodu 暂无 v0.43.17 tag（commit 已带 release），
+        // 故 pin master 的提交 fa1a5647——上游打 tag 后换回 ?ref=v0.43.17#… 并重新 zig fetch。
         .zent = .{
-            .url = "git+https://github.com/chy3xyz/zent?ref=v0.97.6#a80b44cc29bd63027184dd612c1cbe4376709a3e",
-            .hash = "zent-0.97.6-oiur-_r8MwBE01274g2uZ8cpLT0sjrvKXgpFA8w4Fxz7",
+            .url = "git+https://github.com/chy3xyz/zent?ref=v0.99.3#e59c89591c07408527313f5900c690276b8fec39",
+            .hash = "zent-0.99.3-oiur-zH2NABPSTx3jAdy9LdBnuPqBN6AnfFpO2LQJXqC",
         },
         .zwechat = .{
             .url = "git+https://github.com/chy3xyz/zwechat?ref=v0.9.4#f6b497d0f21c974d3e6ac54e8b2f4b9961ab75a2",
             .hash = "zwechat-0.9.4-C1V2ZE_TOgChv5Cs3cbqJeeOpNoqvAUbScl4fKfIAApz",
         },
         .zmodu = .{
-            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.11#1ea1df6553478bc014981027a3a333f3989e9f01",
-            .hash = "zmodu-0.43.11-gBUSK1XytwDRVFuCZrCyAwGGwpH9vdsJ6w7f02DBL_hA",
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=master#fa1a56476cb9b645a11d80e946576143ca1dd078",
+            .hash = "zmodu-0.43.17-gBUSK87JvgD50d5mPUDPGAQ3ZVFLWVTB2a3eGuvbZhCI",
         },
     },
     .paths = .{
