@@ -19,6 +19,7 @@ Env:
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -30,7 +31,7 @@ FAN = "fan_c_suite"
 passed = failed = 0
 
 
-def call(method, path, body=None, token=None):
+def _call_once(method, path, body=None, token=None):
     req = urllib.request.Request(BASE + path,
                                  data=json.dumps(body).encode() if body is not None else None,
                                  method=method)
@@ -42,6 +43,22 @@ def call(method, path, body=None, token=None):
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read()) if e.fp else {}
+
+
+def call(method, path, body=None, token=None):
+    """同 _call_once，但遇到**限流** 429（msg=Too Many Requests）时等桶回填再试。
+
+    本套件与 admin 套件共用同一个进程的 shop scope per-IP 限流（30/min、每秒回填 1）；
+    admin 套件刚打完几十个请求时，这里第一发 C-login 就可能被限流——那是测试自身的
+    突发性，不是被测行为。只重试限流的 429（业务 429 文案不同，不会被吞）。
+    """
+    h, p = _call_once(method, path, body, token)
+    for _ in range(5):
+        if not (h == 429 and isinstance(p, dict) and p.get("msg") == "Too Many Requests"):
+            break
+        time.sleep(1.2)
+        h, p = _call_once(method, path, body, token)
+    return h, p
 
 
 def ok(http, payload):

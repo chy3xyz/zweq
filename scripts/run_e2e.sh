@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # One-shot runner for the E2E suites (scripts/e2e.py + scripts/e2e_c.py).
 #
-# Brings up a throwaway SQLite database and a zweq server, bootstraps an admin,
+# Brings up a throwaway database and a zweq server, bootstraps an admin,
 # runs both suites, then tears everything down. Safe to re-run.
 #
-#   ./scripts/run_e2e.sh
+#   ./scripts/run_e2e.sh                         # SQLite (default)
+#   ZWEQ_E2E_PG_CONNINFO="host=127.0.0.1 dbname=zweq_e2e" ./scripts/run_e2e.sh   # PostgreSQL
 #
-# Env overrides: ZWEQ_E2E_DB, ZWEQ_E2E_PORT, ZWEQ_E2E_EMAIL, ZWEQ_E2E_PASSWORD,
-#                ZWEQ_E2E_TOKEN_FILE, ZWEQ_E2E_TMPDIR (logs/temp files; default
-#                a fresh mktemp -d so parallel runs never clobber each other)
+# Env overrides: ZWEQ_E2E_DB, ZWEQ_E2E_PG_CONNINFO, ZWEQ_E2E_PORT,
+#                ZWEQ_E2E_EMAIL, ZWEQ_E2E_PASSWORD, ZWEQ_E2E_TOKEN_FILE,
+#                ZWEQ_E2E_TMPDIR (logs/temp files; default a fresh mktemp -d so
+#                parallel runs never clobber each other)
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -41,23 +43,54 @@ trap cleanup EXIT
 echo "== build =="
 zig build || exit 1
 
-echo "== fresh database =="
-rm -f "$DB" "$DB-wal" "$DB-shm"
+# ── 数据库选择 ────────────────────────────────────────────────
+# 默认 SQLite 文件库（快、零依赖）。ZWEQ_E2E_PG_CONNINFO 非空则改用真 PostgreSQL：
+# 同一份 HTTP 断言原样跑，只换驱动——覆盖迁移、类型映射、池化与事务语义。
+# 安全闸：conninfo 必须**显式**给出，且 dbname 里要含 "e2e"，避免误连生产库被
+# 下面的 DROP SCHEMA 清空。默认（不设该变量）永远不碰 PostgreSQL。
+PG_CONNINFO=${ZWEQ_E2E_PG_CONNINFO:-}
+DB_ENV=()
+if [ -n "$PG_CONNINFO" ]; then
+  case "$PG_CONNINFO" in
+    *dbname=*e2e*) ;;
+    *)
+      echo "refusing: ZWEQ_E2E_PG_CONNINFO must name a dbname containing 'e2e' (got: $PG_CONNINFO)" >&2
+      exit 2
+      ;;
+  esac
+  command -v psql >/dev/null 2>&1 || { echo "psql not found (needed to reset the PG schema)" >&2; exit 2; }
+  # PostgreSQL 被本仓当成「生产形态」（main.zig 的 prod_like），preflight 会强制
+  # 要求显式 ZWEQ_JWT_SECRET（非占位、≥16）与 ZWEQ_CORS_ORIGINS，否则拒绝启动。
+  # e2e 用固定的一次性密钥——只在本机的 throwaway 库里有效，不是可复用凭据。
+  DB_ENV=(
+    ZWEQ_DB_DRIVER=postgres
+    ZWEQ_PG_CONNINFO="$PG_CONNINFO"
+    ZWEQ_JWT_SECRET="${ZWEQ_E2E_PG_JWT_SECRET:-zweq-e2e-only-jwt-secret-0123456789}"
+    ZWEQ_CORS_ORIGINS="${ZWEQ_CORS_ORIGINS:-http://127.0.0.1:$PORT}"
+  )
+  echo "== fresh database: PostgreSQL ($PG_CONNINFO) =="
+  psql "$PG_CONNINFO" -v ON_ERROR_STOP=1 -q \
+    -c 'drop schema if exists public cascade; create schema public;' || exit 1
+else
+  DB_ENV=(ZWEQ_SQLITE_PATH="$DB")
+  echo "== fresh database: SQLite ($DB) =="
+  rm -f "$DB" "$DB-wal" "$DB-shm"
+fi
 
 # zweq-admin only migrates 5 groups, so the app itself must run once first to
 # create every table; otherwise create-admin has nowhere to write.
-ZWEQ_SQLITE_PATH="$DB" ./zig-out/bin/zweq >"$BOOT_LOG" 2>&1 &
+env "${DB_ENV[@]}" ./zig-out/bin/zweq >"$BOOT_LOG" 2>&1 &
 BOOT_PID=$!
 sleep 4
 kill "$BOOT_PID" 2>/dev/null
 wait "$BOOT_PID" 2>/dev/null
 
 echo "== bootstrap admin =="
-ZWEQ_SQLITE_PATH="$DB" ./zig-out/bin/zweq-admin \
+env "${DB_ENV[@]}" ./zig-out/bin/zweq-admin \
   create-admin --email "$EMAIL" --password "$PASSWORD" --name E2E || exit 1
 
 echo "== start server (port $PORT) =="
-ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" \
+env "${DB_ENV[@]}" ZWEQ_HTTP_PORT="$PORT" \
   ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
 SRV_PID=$!
 

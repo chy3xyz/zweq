@@ -22,6 +22,7 @@ store 分配器同为 `std.testing.allocator`，两侧同源，不匹配不可�
 
 用法：
   python3 scripts/check_alloc_owner.py [根目录，默认 src]
+  python3 scripts/check_alloc_owner.py --selftest   # 验证 lint 自身不漏（CI 里跑）
 退出码 1 表示发现可疑释放点。
 """
 
@@ -50,6 +51,9 @@ OWNED_COPY_HINTS = ('getOwned', 'ownedCopy', 'copyOwned')
 # 生产者行里出现这些 → 来自长期分配器（store/service/安全模块）。
 OWNER_HINTS = (
     'self.store.', 'self.svc.', 'refs.', '_store.', '_svc.',
+    # store 上的取数方法（行由 store 的进程分配器 dup，调用方只能用它的分配器释放）。
+    # 0.7.x 的支付回调泄漏就是 `settings.get(...)` 的行被 ctx.allocator 释放。
+    'settings.get', '.store.get', '.getWechatConfig',
     'getUserById', 'getById', 'getByOpenid', 'getByEmail', 'getPasswordHashById',
     'listProviders', 'listAccounts', 'listOrders', 'listUsers', 'listRolesForUser',
     'listCommissions', 'listKeywords', 'listReplies', 'listBindings', 'listCoupons',
@@ -59,6 +63,8 @@ OWNER_HINTS = (
 
 DEF_PAT = re.compile(r'\b(?:var|const)\s+([A-Za-z_]\w*)\s*=\s*(.*)$')
 FOR_PAT = re.compile(r'\bfor\s*\(([^)]*)\)\s*\|\s*([A-Za-z_]\w*)\s*(?:,\s*\w+\s*)?\|')
+# `if (cert_opt) |cert| { defer cert.free(ctx.allocator); }` —— 捕获绑定也要能追到生产者。
+IF_CAPTURE_PAT = re.compile(r'\bif\s*\(\s*(?:try\s+)?([A-Za-z_]\w*)\s*\)\s*\|\s*([A-Za-z_]\w*)\s*\|')
 
 
 def ident_of_init(init: str) -> str | None:
@@ -88,6 +94,12 @@ def find_origin(lines, idx, var, depth=0):
             # for (...) |v| 绑定：追被遍历的集合
             coll = fm.group(1).split(',')[-1].strip()
             return find_origin(lines, j, coll, depth + 1)
+        im = IF_CAPTURE_PAT.search(lines[j])
+        if im and im.group(2) == var and im.group(1) != var:
+            # if (opt) |v| 捕获绑定：追被解包的那个可选值
+            ln, txt, _ = find_origin(lines, j, im.group(1), depth + 1)
+            if ln is not None:
+                return ln, txt, im.group(1)
     return None, None, var
 
 
@@ -148,7 +160,54 @@ def check_owned_copy_deinit(path):
     return findings
 
 
+# ── 自检：lint 自己会不会漏（--selftest）─────────────────────────────
+# 0.7.x 的支付回调泄漏形状：`if (opt) |x| { defer x.free(ctx.allocator); }`，
+# 且生产者是不带 `self.` 前缀的 `settings.get(...)`。规则改动后必须仍能报出它。
+SELFTEST_LEAKY = """const std = @import("std");
+fn handle(ctx: *Ctx, settings: *SettingStore) !void {
+    const cert_opt = settings.get(1, "wechat_pay_platform_cert") catch null;
+    if (cert_opt) |cert| {
+        defer cert.free(ctx.allocator);
+        _ = cert;
+    }
+}
+"""
+
+SELFTEST_CLEAN = """const std = @import("std");
+fn handle(ctx: *Ctx, settings: *SettingStore) !void {
+    const cert_opt = settings.get(1, "wechat_pay_platform_cert") catch null;
+    if (cert_opt) |cert| {
+        defer cert.free(settings.allocator);
+        _ = cert;
+    }
+}
+"""
+
+
+def selftest() -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        leaky = os.path.join(d, 'leaky.zig')
+        clean = os.path.join(d, 'clean.zig')
+        with open(leaky, 'w', encoding='utf-8') as f:
+            f.write(SELFTEST_LEAKY)
+        with open(clean, 'w', encoding='utf-8') as f:
+            f.write(SELFTEST_CLEAN)
+        flagged = check_file(leaky)
+        clean_findings = check_file(clean)
+
+    ok = len(flagged) == 1 and len(clean_findings) == 0
+    print(
+        "selftest: %s（泄漏样例报出 %d 处，期望 1；正确样例报出 %d 处，期望 0）"
+        % ('OK' if ok else 'FAILED', len(flagged), len(clean_findings))
+    )
+    return 0 if ok else 1
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--selftest':
+        return selftest()
     root = sys.argv[1] if len(sys.argv) > 1 else 'src'
     all_findings = []
     owned_findings = []

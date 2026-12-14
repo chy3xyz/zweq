@@ -56,6 +56,9 @@ jobs:
       - name: Allocator-owner lint (arena vs long-lived allocator)
         run: zig build lint-alloc
 
+      - name: Allocator-owner lint selftest (the lint itself must catch the leak shapes)
+        run: python3 scripts/check_alloc_owner.py --selftest
+
       - name: Module dependencies lint (declared vs real imports)
         run: zig build lint-deps
 
@@ -137,6 +140,101 @@ jobs:
 
       - name: E2E (fresh SQLite + admin/fan suites + shutdown leak gate)
         run: ./scripts/run_e2e.sh
+
+      - name: DB error mapping gate (pool saturation -> 503 + Retry-After + capacity counter)
+        # 单测抓不到「服务层把错误抹成 Unexpected」这类链路中间层丢信息的回归
+        # （曾因此让四分类改判静默失效），必须真进程端到端断言。
+        run: ./scripts/check_db_error_mapping.sh
+
+  e2e-postgres:
+    # 两套 e2e 此前只跑 SQLite：迁移、类型映射（bool/时间/JSON/uuid）、池化与
+    # 事务语义在真 PostgreSQL 上没有进程级覆盖。这里同一份 HTTP 断言原样跑，
+    # 只把驱动换成 postgres（run_e2e.sh 的 ZWEQ_E2E_PG_CONNINFO）。
+    # 库名必须含 "e2e"：脚本会 DROP SCHEMA public CASCADE 重置。
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: zweq_e2e
+          POSTGRES_USER: zweq
+          POSTGRES_PASSWORD: testpass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zweq -d zweq_e2e"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Zig 0.17.1
+        run: |
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
+          echo /opt/zig >> "$GITHUB_PATH"
+
+      - name: psql client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: E2E against PostgreSQL (both suites + shutdown leak gate)
+        env:
+          ZWEQ_E2E_PG_CONNINFO: host=localhost port=5432 dbname=zweq_e2e user=zweq password=testpass
+        run: ./scripts/run_e2e.sh
+
+      - name: DB error mapping gate against PostgreSQL
+        # 容量类分类在 libpq 路径上是否同样生效（PG 池饱和 → 503 + Retry-After，
+        # 且不被抹成 bug）。SQLite 版本的闸门在 e2e job 里，两条都留着。
+        env:
+          ZWEQ_CHECK_PG_CONNINFO: host=localhost port=5432 dbname=zweq_e2e user=zweq password=testpass
+          ZWEQ_CHECK_PORT: "8492"
+        run: ./scripts/check_db_error_mapping.sh
+
+  unimp:
+    # C 端 App（uni-app / unibest）：此前**完全没有门禁**。按 unimp/AGENTS.md 的合入
+    # 门禁（type-check + lint + test:run）接入，再加一次 H5 生产构建。
+    # 顺序有讲究：type-check 依赖 `src/types/*.d.ts`（生成物，gitignore），而它由
+    # 构建产出，所以先 build:h5 再 type-check；`src/manifest.json` / `src/pages.json`
+    # 同为生成物，由 init-baseFiles 产出。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: unimp/pnpm-lock.yaml
+
+      # --ignore-scripts：跳过 prepare（git init + husky），CI 里不需要且会造嵌套仓库。
+      - name: Install
+        working-directory: unimp
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Generate base files (manifest.json / pages.json)
+        working-directory: unimp
+        run: pnpm init-baseFiles
+
+      - name: H5 production build (also generates src/types/*.d.ts)
+        working-directory: unimp
+        run: pnpm build:h5
+
+      - name: Type check
+        working-directory: unimp
+        run: pnpm type-check
+
+      - name: Lint
+        working-directory: unimp
+        run: pnpm lint
+
+      - name: Unit tests
+        working-directory: unimp
+        run: pnpm test:run
 
   zweq-cloud:
     # 独立云服务（zweq-cloud/ 有自己的 build.zig.zon），单独装 zig 构建+测试。
