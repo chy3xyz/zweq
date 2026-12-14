@@ -36,8 +36,28 @@ pub fn classifyDbError(err: anyerror) ErrorClass {
 }
 
 /// 容量类错误：该回 503（负载均衡可摘流、客户端可退避重试），而不是 500。
+/// 用生效分类 httpClass（含下面的 DriverFailed 折算），不是原始 classify。
 pub fn isCapacityError(err: anyerror) bool {
-    return classifyDbError(err) == .capacity;
+    return httpClass(err) == .capacity;
+}
+
+// ── 「刚刚发生过容量故障」标记 ───────────────────────────────────
+// 上游 zmodu 的权限加载器（jwtAuthFromCatalogWithPermissions）把 loader 的任何
+// 失败都写成 500「Failed to load permissions」——容量类故障因此伪装成服务器缺陷，
+// 客户端不会重试、告警指向我们。chaos gate 实测：池饥饿时约 4% 请求 500。
+// 这里记一个时间戳，让 middleware/db_error.dbErrorGate 把这种「刚发生过容量故障
+// 期间产生的 500」纠正成 503。
+var last_capacity_ms = std.atomic.Value(i64).init(0);
+
+pub fn noteCapacityFailure() void {
+    last_capacity_ms.store(zigmodu.time.monotonicNowMilliseconds(), .monotonic);
+}
+
+/// 最近 window_ms 毫秒内是否发生过容量类故障（0 = 从未发生）。
+pub fn recentCapacityFailure(window_ms: i64) bool {
+    const last = last_capacity_ms.load(.monotonic);
+    if (last == 0) return false;
+    return zigmodu.time.monotonicNowMilliseconds() - last <= window_ms;
 }
 
 /// **生效分类**。zent 0.99.3 起 `driver.classify` 已把 `.constraint`（约束冲突
@@ -45,6 +65,12 @@ pub fn isCapacityError(err: anyerror) bool {
 /// 期间自己在这一层做的提回就是它，见 zent#11），所以这里只是直通——保留函数名是
 /// 为了 db_error / 测试的调用面稳定。
 pub fn httpClass(err: anyerror) ErrorClass {
+    // 连接级失败被 zent 的 toDriverError 收进 catch-all 的 DriverFailed，classify
+    // 只看得到名字 → 落到 .bug → 500。chaos 实测：掐掉 PG 后端时权限加载与业务
+    // 查询都会抛 DriverFailed，客户端看到 500 就放弃重试了。这里按「宁可重试、
+    // 不可放弃」折算成 capacity；真正的驱动缺陷会以 capacity 尖峰 + [db] 日志里的
+    // 原始错误名暴露（已报 zent#12）。
+    if (err == error.DriverFailed) return .capacity;
     return zent.sql_driver.classify(err);
 }
 

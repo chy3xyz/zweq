@@ -7,6 +7,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const permission = @import("../modules/permission/root.zig");
+const db_mod = @import("../db.zig");
 
 var g_store: ?*permission.persistence.RoleStore = null;
 
@@ -48,5 +49,10 @@ pub fn load(allocator: std.mem.Allocator, input: zigmodu.http.CatalogPermLoadInp
     const user_id = std.fmt.parseInt(i64, input.sub, 10) catch {
         return try allocator.dupe(u8, "");
     };
-    return try store.collectPermissionCodes(allocator, user_id);
+    // 容量类失败要留痕：上游框架会把 loader 的任何失败固定回 500（见 db.zig 的
+    // noteCapacityFailure 注释），dbErrorGate 靠这个标记把 500 纠正成 503。
+    return store.collectPermissionCodes(allocator, user_id) catch |err| {
+        if (db_mod.isCapacityError(err)) db_mod.noteCapacityFailure();
+        return err;
+    };
 }

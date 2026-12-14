@@ -28,7 +28,7 @@ test "db_error: 分类映射（zent 0.99.3 六类）" {
     try std.testing.expectEqual(db_mod.ErrorClass.statement, db_mod.classifyDbError(error.ParamCountMismatch));
     // 查不到仍是 client（404）。
     try std.testing.expectEqual(db_mod.ErrorClass.client, db_mod.classifyDbError(error.NotFound));
-    // httpClass 在 0.99.3 起只是直通（上游已拆分）。
+    // httpClass 在 0.99.3 起基本是直通（上游已拆分）。
     try std.testing.expectEqual(db_mod.ErrorClass.statement, db_mod.httpClass(error.QueryFailed));
     // 未知错误归 bug（zent 的 else 分支）。
     try std.testing.expectEqual(db_mod.ErrorClass.bug, db_mod.classifyDbError(error.Boom));
@@ -36,6 +36,14 @@ test "db_error: 分类映射（zent 0.99.3 六类）" {
     try std.testing.expect(db_mod.isCapacityError(error.PoolExhausted));
     try std.testing.expect(!db_mod.isCapacityError(error.UniqueViolation));
     try std.testing.expect(!db_mod.isCapacityError(error.Boom));
+
+    // DriverFailed 是本仓唯一偏离 zent 原始分类的地方：它是连接级失败的 catch-all，
+    // 原始分类落 .bug（500），生效分类折算成 capacity（503）——chaos 实测掐后端时
+    // 会抛它，回 500 会让客户端放弃重试。两边都钉住，别悄悄改回去。
+    try std.testing.expectEqual(db_mod.ErrorClass.bug, db_mod.classifyDbError(error.DriverFailed));
+    try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.httpClass(error.DriverFailed));
+    try std.testing.expect(db_mod.isCapacityError(error.DriverFailed));
+    try std.testing.expectEqual(@as(u16, 503), db_error.httpFor(error.DriverFailed).status);
 }
 
 test "db_error: HTTP 映射——约束冲突 4xx，语句级失败仍 500" {

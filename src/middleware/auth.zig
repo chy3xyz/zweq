@@ -102,10 +102,10 @@ pub fn tokenVersionGuard(sec: *zigmodu.security.AppSecurity, user_store: *user_p
                     return;
                 };
                 defer S.stored_sec.module.freePayload(payload);
-                const row_opt = S.stored_store.getUserById(uid) catch {
-                    try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                    return;
-                };
+                // DB 故障不等于「未登录」：回 401 会让客户端丢 token、用户被迫重新
+                // 登录，而真正的问题是我们自己的库。让错误上抛，交给 dbErrorGate 按
+                // 分类回 503/409（chaos gate 抓到的：池饥饿时 17/1000 请求 401）。
+                const row_opt = S.stored_store.getUserById(uid) catch |err| return err;
                 const row = row_opt orelse {
                     try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                     return;

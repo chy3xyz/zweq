@@ -118,5 +118,19 @@ fn dbErrorGateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyer
         std.log.warn("[db] 容量类错误 {s} {s}: {s} → 503", .{ ctx.method.toString(), ctx.raw_path, @errorName(err) });
         try ctx.setHeader("Retry-After", "1");
         try ctx.sendErrorResponse(503, 503, "服务繁忙，请稍后重试");
+        return;
     };
+    // 上游 zmodu 的权限加载器把「loader 失败」固定写成 500（Failed to load
+    // permissions）。若此刻刚发生过容量故障，这个 500 其实是 503 语义——纠正它，
+    // 否则客户端会放弃重试、告警也会指向我们。只认这一句固定文案，别误伤真 500。
+    if (ctx.status_code == 500 and
+        db_mod.recentCapacityFailure(2_000) and
+        std.mem.indexOf(u8, ctx.response_body.items, "Failed to load permissions") != null)
+    {
+        ctx.response_body.clearRetainingCapacity();
+        bump(.capacity);
+        std.log.warn("[db] 权限加载遇容量故障 {s} {s} → 503（上游固定回 500，此处纠正）", .{ ctx.method.toString(), ctx.raw_path });
+        try ctx.setHeader("Retry-After", "1");
+        try ctx.sendErrorResponse(503, 503, "服务繁忙，请稍后重试");
+    }
 }
