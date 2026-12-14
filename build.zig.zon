@@ -14,6 +14,7 @@
         },
         // zmodu 暂无 v0.43.17 tag（release commit 已在 master），先 pin 提交 fa1a5647；
         // 上游打 tag 后换回 ?ref=v0.43.17#… + 重新 zig fetch（hash 会变）。
+        // `python3 scripts/check_deps_pins.py` 会在 tag 出现时打印 TODO（CI 也跑）。
         .zmodu = .{
             .url = "git+https://github.com/chy3xyz/zmodu?ref=master#fa1a56476cb9b645a11d80e946576143ca1dd078",
             .hash = "zmodu-0.43.17-gBUSK87JvgD50d5mPUDPGAQ3ZVFLWVTB2a3eGuvbZhCI",

@@ -203,6 +203,17 @@ jobs:
           ZWEQ_CHECK_PORT: "8492"
         run: ./scripts/check_db_error_mapping.sh
 
+  deps-pins:
+    # 依赖 pin 体检（无 zig，几秒）：tag 是否仍指向声明的 SHA（可复现构建被破坏
+    # 就会红）；分支 pin 的提交一旦有了 tag，会打印 TODO 提示换回 tag pin
+    # （zmodu v0.43.17 正是「release commit 已在 master、tag 未推」的窗口期）。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check dependency pins
+        run: python3 scripts/check_deps_pins.py
+
   unimp:
     # C 端 App（uni-app / unibest）：此前**完全没有门禁**。按 unimp/AGENTS.md 的合入
     # 门禁（type-check + lint + test:run）接入，再加一次 H5 生产构建。
