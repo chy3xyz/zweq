@@ -29,6 +29,8 @@ const mw = @import("middleware/auth.zig");
 const catalog_permissions = @import("middleware/catalog_permissions.zig");
 const envelope_mw = @import("middleware/envelope.zig");
 const request_budget = @import("middleware/request_budget.zig");
+const db_error = @import("middleware/db_error.zig");
+const tracing_mw = @import("middleware/tracing.zig");
 const permission_seed = @import("modules/permission/seed.zig");
 const mail = @import("services/mail.zig");
 const cache_svc = @import("services/cache.zig");
@@ -203,7 +205,7 @@ pub fn main(init: std.process.Init) !void {
         shop.persistence.infos,
         menu.persistence.infos,
         points.persistence.infos,
-    }).open(allocator, kind, dsn);
+    }).openWith(allocator, kind, dsn, db_mod.PoolEnv.fromEnv(init.environ_map));
     defer store_env.deinit();
     std.log.info("[zent] migrated schema via {s} ({s})", .{ @tagName(kind), dsn });
 
@@ -469,14 +471,24 @@ pub fn main(init: std.process.Init) !void {
     var redis: zigmodu.data.redis.Redis = undefined;
     var redis_ptr: ?*zigmodu.data.redis.Redis = null;
     if (cfg.redis_enable) {
+        // zmodu 0.43.17（#25）：配置了 password 则每条连接发 AUTH（可选 ACL 用户名），
+        // db != 0 再跟 SELECT；失败分别是 RedisAuthFailed / RedisSelectFailed。
         redis = try zigmodu.data.redis.Redis.new(allocator, io, .{
             .host = cfg.redis_host,
             .port = cfg.redis_port,
+            .username = if (cfg.redis_username.len > 0) cfg.redis_username else null,
+            .password = if (cfg.redis_password.len > 0) cfg.redis_password else null,
+            .db = cfg.redis_db,
             .pool_size = 10,
         });
         try redis.connect();
         redis_ptr = &redis;
-        std.log.info("[redis] connected to {s}:{d}", .{ cfg.redis_host, cfg.redis_port });
+        std.log.info("[redis] connected to {s}:{d} (db={d}, auth={s})", .{
+            cfg.redis_host,
+            cfg.redis_port,
+            cfg.redis_db,
+            if (cfg.redis_password.len > 0) "on" else "off",
+        });
     }
     defer if (redis_ptr) |_| redis.deinit();
 
@@ -650,15 +662,38 @@ pub fn main(init: std.process.Init) !void {
         fn snapshot() ?db_mod.PoolStats {
             return env.poolStats();
         }
+        /// zent 池指标桥：渲染 `zent_pool_*` 文本（借出等待直方图等）。
+        fn writePool(w: *std.Io.Writer) anyerror!void {
+            return env.writePoolPrometheus(w);
+        }
     };
     PoolStatsSource.env = &store_env;
     metrics.pool_stats_fn = PoolStatsSource.snapshot;
+    metrics.pool_prometheus_fn = PoolStatsSource.writePool;
+    // 请求级追踪（opt-in）：未配 ZWEQ_OTLP_ENDPOINT 时 enabled()=false，中间件直通。
+    var tracing = try tracing_mw.Tracing.init(allocator, io, .{
+        .endpoint = cfg.otlp_endpoint,
+        .service_name = cfg.otlp_service_name,
+        .service_version = cfg.otlp_service_version,
+        .deployment_environment = cfg.otlp_deployment_env,
+        .headers_csv = cfg.otlp_headers,
+        .sample_ratio = cfg.otlp_sample_ratio,
+        .max_pending = 1024,
+    });
+    defer tracing.deinit();
+    if (tracing.enabled()) {
+        std.log.info("[trace] OTLP 导出已启用: {s} (service={s}, ratio={d:.2})", .{ cfg.otlp_endpoint, cfg.otlp_service_name, tracing.sample_ratio });
+    }
     try server.addMiddleware(panic_hook.recordRequestContext());
+    try server.addMiddleware(tracing.middleware());
     try server.addMiddleware(real_ip_mod.realIp());
     try server.addMiddleware(request_log_mod.requestLog());
     try server.addMiddleware(metrics.middleware());
     try server.addMiddleware(try sec_headers.securityHeaders());
     try server.addMiddleware(envelope_mw.ruoyiEnvelope());
+    // 容量类 DB 错误 → 503（见 middleware/db_error.zig）；挂在预算闸门外面，
+    // 让「预算耗尽 → 408」优先。
+    try server.addMiddleware(db_error.dbErrorGate());
     try server.addMiddleware(request_budget.budgetGate(cfg.request_budget_enabled));
     try server.addMiddleware(access_log.middleware());
     try server.addMiddleware(try zigmodu.http.http_middleware.cors(.{ .allow_origins = origins }));
@@ -857,7 +892,10 @@ pub fn main(init: std.process.Init) !void {
         fn settingDup(a: std.mem.Allocator, key: []const u8) ?[]u8 {
             const row_opt = settings.get(1, key) catch return null;
             const row = row_opt orelse return null;
-            defer row.free(a);
+            // 行由 **store 的进程分配器** dup 出来（persistence.dup），必须用同一个
+            // 分配器释放；用 a（ctx.allocator = 连接 arena）释放是 no-op → 每次回调
+            // 泄漏 key+value（e2e 停机泄漏门禁抓到）。
+            defer row.free(settings.allocator);
             if (row.value.len == 0) return null;
             return a.dupe(u8, row.value) catch null;
         }
@@ -914,7 +952,8 @@ pub fn main(init: std.process.Init) !void {
                     // ② 手工平台证书（配置了则强制验签）。
                     const cert_opt = PayNotify.settings.get(1, "wechat_pay_platform_cert") catch null;
                     if (cert_opt) |cert| {
-                        defer cert.free(ctx.allocator);
+                        // 同 settingDup：行归 store 分配器所有，不能用连接 arena 释放。
+                        defer cert.free(PayNotify.settings.allocator);
                         if (cert.value.len > 0) {
                             const ok = PayNotify.svc.verifyV3NotifySignature(ctx.allocator, cert.value, headers.timestamp, headers.nonce, headers.signature, body) catch false;
                             if (!ok) {
@@ -973,6 +1012,8 @@ pub fn main(init: std.process.Init) !void {
     const poll = std.posix.timespec{ .sec = 0, .nsec = 100 * std.time.ns_per_ms };
     var last_license_check = zigmodu.time.wallClockSeconds(io);
     var last_rate_reap = last_license_check;
+    var last_pool_maintain = last_license_check;
+    var last_trace_flush = last_license_check;
     while (!ShutdownFlag.requested.load(.acquire)) {
         _ = std.c.nanosleep(&poll, null);
         // 远端模式下每 24h 重新校验站点授权码（fail-closed）。
@@ -991,12 +1032,26 @@ pub fn main(init: std.process.Init) !void {
             last_rate_reap = reap_now;
             mw_rate.reapIdle(&.{ &auth_registry, &shop_registry, &fan_registry });
         }
+        // 每分钟做一次池自维护：ping 空闲连接 + 按 max_idle_secs 回收久置的
+        // （zent 池没有后台 reaper，BEST_PRACTICES §5f 要求调用方自己起定时器）。
+        // 池是进程内的，每个实例各做各的——不走 cron 锁。
+        if (reap_now - last_pool_maintain >= 60) {
+            last_pool_maintain = reap_now;
+            store_env.maintainPool();
+        }
+        // 追踪 span 攒批导出（不在请求路径上发网络请求）。
+        if (tracing.enabled() and reap_now - last_trace_flush >= cfg.trace_flush_seconds) {
+            last_trace_flush = reap_now;
+            tracing.flush();
+        }
     }
     std.log.info("shutdown signal received, draining in-flight requests...", .{});
     server.stop();
     server_handle.join();
     server_joined = true; // 已 join，defer 兜底不再重复 join
     std.log.info("server stopped gracefully", .{});
+    // 在途请求已排空：把最后一批 span 推出去（defer tracing.deinit() 只释放不导出）。
+    tracing.flush();
 
     // 订单支付总线是按进程生命周期堆分配的（见上面 `heap_bus` 的说明）。这里在
     // 在途请求已排空、模块停机尚未开始（`defer app.deinit()` 在 main 返回后才跑）
@@ -1161,7 +1216,7 @@ fn uploadsStaticMiddleware() zigmodu.http.Middleware {
                 while (true) {
                     const n = f.readStreaming(io, &.{buf[0..]}) catch |err| {
                         if (err == error.EndOfStream) break;
-                        try ctx.sendErrorResponse(500, 500, "Read error");
+                        try db_error.sendDbError(ctx, err);
                         return;
                     };
                     if (n == 0) break;

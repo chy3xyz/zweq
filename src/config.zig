@@ -82,12 +82,38 @@ pub const Config = struct {
     /// 商城订单支付超时（秒），超时自动取消并回滚库存。
     shop_order_timeout: i64 = 1800,
     /// Redis 开关。启用后限流器切换到分布式固定窗口（多实例共享）。
-    /// 注意：当前 zigmodu Redis 客户端只支持 host/port，不支持密码/非零 DB。
+    /// zmodu 0.43.17 起客户端支持 `requirepass` / ACL 用户名 / 非零 DB（#25）。
     redis_enable: bool = false,
-    /// Redis 主机（redis_enable=true 时生效）。
+    /// Redis 主机（redis_enable=true 时生效）。注意客户端按**字面 IP** 拨号，
+    /// 不做 DNS——这里写 `localhost` 会 `InvalidCharacter`，用 `127.0.0.1`
+    /// 或解析后的 IP。
     redis_host: []const u8 = "localhost",
     /// Redis 端口。
     redis_port: u16 = 6379,
+    /// ACL 用户名（Redis 6+）；空 = 只发单参 `AUTH <password>`。
+    redis_username: []const u8 = "",
+    /// `requirepass` / ACL 口令；空 = 不认证。
+    redis_password: []const u8 = "",
+    /// 逻辑 DB；非 0 时每条新连接 `AUTH` 后跟 `SELECT`。
+    redis_db: u32 = 0,
+    /// OTLP 追踪端点（ZWEQ_OTLP_ENDPOINT）。空 = 关闭请求级追踪（不建 span、
+    /// 不导出，零开销）；形如 `http://collector:4318/v1/traces`。
+    otlp_endpoint: []const u8 = "",
+    /// OTLP resource 的 service.name（ZWEQ_OTLP_SERVICE_NAME）。
+    otlp_service_name: []const u8 = "zweq",
+    /// span 攒批导出间隔秒（ZWEQ_TRACE_FLUSH_SECONDS）。导出在主循环做，
+    /// 不在请求路径上发网络请求。
+    trace_flush_seconds: i64 = 10,
+    /// OTLP resource 的 service.version（ZWEQ_OTLP_SERVICE_VERSION）；空 = 省略。
+    otlp_service_version: []const u8 = "",
+    /// OTLP resource 的 deployment.environment（ZWEQ_OTLP_DEPLOYMENT_ENV）；
+    /// 空 = 省略（不自动取 `ZWEQ_ENV`，避免开发环境的 instance 污染生产面板）。
+    otlp_deployment_env: []const u8 = "",
+    /// collector 鉴权头（ZWEQ_OTLP_HEADERS），`k=v,k2=v2`。空 = 只发 Content-Type。
+    otlp_headers: []const u8 = "",
+    /// 根 span 采样率（ZWEQ_OTLP_SAMPLE_RATIO，0..1，默认 1.0）。子 span 继承
+    /// 入站 `traceparent` flags，不重复掷。
+    otlp_sample_ratio: f64 = 1.0,
 
     pub fn fromEnv(environ: *const std.process.Environ.Map) Config {
         var cfg: Config = .{};
@@ -132,6 +158,16 @@ pub const Config = struct {
         cfg.redis_enable = parseBool(environ.get("ZWEQ_REDIS_ENABLE") orelse "false", false);
         cfg.redis_host = environ.get("ZWEQ_REDIS_HOST") orelse "localhost";
         cfg.redis_port = parsePort(environ.get("ZWEQ_REDIS_PORT") orelse "6379");
+        cfg.redis_username = environ.get("ZWEQ_REDIS_USERNAME") orelse "";
+        cfg.redis_password = environ.get("ZWEQ_REDIS_PASSWORD") orelse "";
+        cfg.redis_db = parseU32(environ.get("ZWEQ_REDIS_DB") orelse "0", 0);
+        cfg.otlp_endpoint = environ.get("ZWEQ_OTLP_ENDPOINT") orelse "";
+        cfg.otlp_service_name = environ.get("ZWEQ_OTLP_SERVICE_NAME") orelse "zweq";
+        cfg.trace_flush_seconds = parseInt64(environ.get("ZWEQ_TRACE_FLUSH_SECONDS") orelse "10", 10);
+        cfg.otlp_service_version = environ.get("ZWEQ_OTLP_SERVICE_VERSION") orelse "";
+        cfg.otlp_deployment_env = environ.get("ZWEQ_OTLP_DEPLOYMENT_ENV") orelse "";
+        cfg.otlp_headers = environ.get("ZWEQ_OTLP_HEADERS") orelse "";
+        cfg.otlp_sample_ratio = parseRatio(environ.get("ZWEQ_OTLP_SAMPLE_RATIO") orelse "1", 1.0);
         return cfg;
     }
 };
@@ -146,6 +182,18 @@ fn parseInt64(s: []const u8, default: i64) i64 {
 
 fn parseIntUsize(s: []const u8, default: usize) usize {
     return std.fmt.parseInt(usize, s, 10) catch default;
+}
+
+fn parseU32(s: []const u8, default: u32) u32 {
+    return std.fmt.parseInt(u32, s, 10) catch default;
+}
+
+/// 采样率：0..1，越界/NaN/非数字一律回落到默认值——宁可全采样也不要
+/// 悄悄把整条链路采成空。
+fn parseRatio(s: []const u8, default: f64) f64 {
+    const v = std.fmt.parseFloat(f64, s) catch return default;
+    if (std.math.isNan(v)) return default;
+    return std.math.clamp(v, 0.0, 1.0);
 }
 
 fn parseBool(s: []const u8, default: bool) bool {

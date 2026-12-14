@@ -2,7 +2,9 @@
 
 > `/metrics` 暴露的指标已足够支撑最小告警面。本文给出 5 条 Prometheus
 > 表达式与处置建议，覆盖「进程活着 / 请求健康 / 延迟 / 数据库 / 后台任务」
-> 五个维度。指标名以 `zweq_` 前缀为准，直接照抄即可。
+> 五个维度。指标名以 `zweq_` 前缀为准，直接照抄即可；连接池另有一段
+> zent 指标桥导出的 `zent_pool_*`（借出等待直方图 / 错误分类计数），
+> 是 `zweq_db_pool_*` 快照的补充而非替代。
 
 抓取配置建议：`/metrics` 默认公开，生产用 `ZWEQ_METRICS_ALLOW_IPS` 限制到
 监控网段；Prometheus 侧给 zweq 实例配一个 job（下文记为 `job="zweq"`）。
@@ -17,8 +19,15 @@
 | `zweq_http_request_duration_seconds_sum` / `_count` | histogram | 耗时总和 / 样本数 |
 | `zweq_db_pool_waiters` | gauge | 等连接的阻塞 Borrower 数 |
 | `zweq_db_pool_exhausted_total` | counter | 连接池耗尽放弃数 |
+| `zent_pool_in_use{pool=...}` / `zent_pool_available{pool=...}` | gauge | zent 池在用 / 空闲连接数（`pool` 标签为驱动名 `sqlite` / `postgres`） |
+| `zent_pool_waiters{pool=...}` | gauge | 阻塞在池条件变量上的 Borrower 数 |
+| `zent_pool_oldest_borrow_ms{pool=...}` | gauge | 最久未归还的借出时长（只涨不落 = 有连接借出没还） |
+| `zent_pool_borrow_total` / `zent_pool_release_total` / `zent_pool_wait_total` | counter | 借出 / 归还 / 进入排队累计 |
+| `zent_pool_error_total{kind="exhausted"|"wait_timeout"|"other"}` | counter | 借出失败分类累计 |
+| `zent_pool_borrow_wait_ms_bucket{le=...}` / `_sum` / `_count` | histogram | 借出等待耗时（桶：5ms–5s） |
 | `zweq_tasks_failed_total` | counter 语义 | 后台任务失败累计（处理成功为 `zweq_tasks_processed_total`） |
 | `zweq_rate_limit_rejections_total` | counter | 限流 429 拒绝累计 |
+| `zweq_db_errors_total{class="capacity|transient|constraint|statement|client|bug"}` | counter | DB 错误按 zent 六分类累计（handler 兜底 + 上抛闸门两条路径） |
 | `zweq_uptime_seconds` | gauge | 进程运行时长 |
 
 注：`up` 不是应用导出的，是 Prometheus 抓取健康状态自带的指标。
@@ -66,6 +75,16 @@ zweq_db_pool_waiters > 0
 实例止血，中期调大池上限或优化 SQL。`zweq_db_pool_exhausted_total`
 持续增长说明已有请求因超时拿不到连接而失败，优先级更高。
 
+定位时用 zent 池指标桥补一刀：`histogram_quantile(0.95, sum(rate(zent_pool_borrow_wait_ms_bucket[5m])) by (le, pool))`
+看排队等待的 P95（是「池太小」还是「单条 SQL 太慢」），`zent_pool_error_total{kind="wait_timeout"}`
+区分「等到超时」与 `kind="exhausted"` 的「池根本没位置」，`zent_pool_oldest_borrow_ms`
+持续增长则指向借出未归还（事务没提交 / 请求超时后连接被漏还）。
+
+止血与调参走 `ZENT_POOL_*` 环境变量（`ZENT_POOL_MAX` / `ZENT_POOL_MAX_WAIT_MS` /
+`ZENT_POOL_HEALTH_CHECK_ON_BORROW` 等，键名与 zent / zmodu 对齐，完整表见 README）；
+**池尺寸只在启动期读一次**，改完要重启。慢查询（≥200ms）另有 `[db] 慢查询 …ms: <SQL>`
+的 warn 日志可直接对着查。
+
 ### 5. 后台任务失败
 
 ```promql
@@ -76,6 +95,46 @@ increase(zweq_tasks_failed_total[10m]) > 0
 日志定位失败类型：数据库约束/外呼失败/超时分别走不同修复路径；若同时
 观察到 `zweq_rate_limit_rejections_total` 上涨，先排除上游被限流导致的
 连带失败。
+
+## 追踪（opt-in）
+
+配 `ZWEQ_OTLP_ENDPOINT`（如 `http://collector:4318/v1/traces`）后，每个请求建一个
+span：响应头带 `x-trace-id`（可与日志、前端报错对齐）与 W3C `traceparent`；span 攒批由
+**主循环**按 `ZWEQ_TRACE_FLUSH_SECONDS`（默认 10s）导出，不在请求路径上发网络请求；
+未配 endpoint 时中间件直通、零开销。队列有界（1024），满了丢新的并计数。
+
+zmodu 0.43.17 之后（此前 #26 报的缺口已全部补齐）：
+
+| 能力 | 说明 |
+| --- | --- |
+| span 属性 | `http.request.method` / `http.route` / `http.response.status_code`；span 名仍是 `"{METHOD} {路由模板}"`（低基数） |
+| span 类型 | `server`（OTLP `kind`），导出器按真实 kind 序列化 |
+| 状态 | 5xx 与处理器抛错 → `status=ERROR`（带 `status.message`，错误名）；其余 `OK` |
+| 墙钟时间戳 | `startTimeUnixNano` / `endTimeUnixNano` 走 Unix 纪元，collector 侧可直接排序/按时间检索 |
+| 续跑 | 入站 `traceparent`（或旧式 `x-trace-id` + `x-span-id`）→ 共享 trace id、接远程父 span；采样位随之继承 |
+| 采样 | 根 span 按 `ZWEQ_OTLP_SAMPLE_RATIO`（0..1，默认 1.0）掷硬币；未采样 span 只保留本地耗时、不导出 |
+| resource | `service.name` / `service.version`（`ZWEQ_OTLP_SERVICE_VERSION`）/ `deployment.environment`（`ZWEQ_OTLP_DEPLOYMENT_ENV`） |
+| 鉴权导出 | `ZWEQ_OTLP_HEADERS="Authorization=Bearer …"` → collector 请求头（Grafana Cloud / API key） |
+
+注意：`deployment.environment` **不会**自动取 `ZWEQ_ENV`——开发机连同一个 collector
+时，自动填值会把 dev 实例混进生产面板。
+
+## 附：DB 错误分类怎么看
+
+`zweq_db_errors_total{class=…}` 按 zent 0.99.3 的**六分类**计数（handler 兜底与上抛
+闸门两条路径都算）：
+
+- `capacity`（→ **503**，带 `Retry-After: 1`）：连接不可用 / 池满 / 池等待超时 / OOM /
+  查询超时。持续增长先看池指标（`zent_pool_waiters` / `zent_pool_error_total{kind=…}`），
+  再看数据库侧。
+- `transient`（→ **409**）：死锁 / 串行化冲突 / 锁超时 / 乐观锁——请求输了一场竞态，
+  客户端重试即可；持续增长说明有热点行或长事务。
+- `constraint`（→ **4xx**）：约束冲突（唯一键 409 / 外键 400 / 非空 400）——调用方改得
+  了，改了再来。
+- `statement`（→ **500**）：语法 / 缺列 / 绑定数不符（`ExecFailed` / `QueryFailed` /
+  `ParamCountMismatch`）——我们自己的 SQL 写错或 schema 漂移，不能伪装成「用户传错」。
+- `client`（→ **404**）：查不到（`NotFound`），其余 400。
+- `bug`（→ **500**）：预编译 / 协议 / 驱动缺陷与**未知错误**。**任何增长都要查。**
 
 ## 备注
 
