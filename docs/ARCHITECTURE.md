@@ -213,6 +213,6 @@ path constants in `constants/routePath.ts`. In production the Zig binary serves
    runtime; "installing" a module = enabling / binding it for an account (data-driven).
 2. **zent as the primary ORM** (schema-as-code for a large schema); complex hot-path
    SQL may mix in zmodu sqlx.
-3. **`{ code, msg, data }` envelope**; JWT HS256 + Argon2id password hashing.
+3. **`{ code, msg, data }` envelope**; JWT HS256 + PBKDF2-HMAC-SHA256（100k 轮）密码哈希。
 4. **Path deps → git tag pins** (see `build.zig.zon`) so builds are reproducible
    across machines; local development can temporarily swap to `../../zig_ws/...`.

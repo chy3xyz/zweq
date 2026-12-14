@@ -1,0 +1,62 @@
+# 测试与门禁
+
+> 这份文档回答三件事：**有哪些门禁、每道门禁抓什么、本地怎么跑**。
+> 覆盖不到的地方写在最后一节「已知盲点」，别指望靠单测兜底。
+
+## 三层结构
+
+| 层 | 命令 | 跑什么 | 典型耗时 |
+| --- | --- | --- | --- |
+| 单元 / 集成 | `zig build test` | 159 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
+| 进程级 e2e | `./scripts/run_e2e.sh` | 真二进制 + 真库 + 真 HTTP：管理员套件 **71** 条、C 端套件 **16** 条，收尾做停机泄漏门禁 | 2–3 min |
+| 外围 | `web/` vitest **27**、`unimp/` 四门禁、`zweq-cloud/` **5** | 前端纯函数、小程序 type-check/lint/build、独立云服务 | 各 1–3 min |
+
+## 门禁清单
+
+| 门禁 | 命令 | 抓什么 |
+| --- | --- | --- |
+| 构建 | `zig build` | 类型 / API 漂移（依赖升级后第一道） |
+| 单测 | `zig build test` | 纯逻辑、schema 迁移、服务层语义 |
+| 单测（真 PG） | `ZWEQ_TEST_PG_CONNINFO=… zig build test` | 迁移幂等、类型映射、PG 专属 SQL |
+| 文件大小 | `zig build lint-size` | 单文件 >1800 行（可读性与 review 成本） |
+| 分配器归属 | `zig build lint-alloc` + `python3 scripts/check_alloc_owner.py --selftest` | 「用 arena 释放长期分配器对象」这类 no-op 泄漏；selftest 保证 lint 自己没瞎 |
+| 模块依赖 | `zig build lint-deps` | `module.zig` 声明的依赖与真实 import 不一致（隐式耦合） |
+| 格式化 | `zig build lint-fmt` | 未 `zig fmt` 的文件 |
+| e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
+| e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |
+| DB 错误分类 | `./scripts/check_db_error_mapping.sh`（可加 `ZWEQ_CHECK_PG_CONNINFO`） | 池饱和 → 503 + `Retry-After`，且不被抹成 500/`bug` |
+| 前端 | `cd web && npm run typecheck && npm run test -- --run` | TS 类型、纯函数（重试/权限/格式化） |
+| 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
+| 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
+
+## 本地跑 PostgreSQL 版本
+
+```bash
+# 一次性准备（库名必须含 "e2e"——脚本会 DROP SCHEMA 重置）
+createdb zweq_e2e
+
+ZWEQ_E2E_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/run_e2e.sh
+ZWEQ_CHECK_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/check_db_error_mapping.sh
+```
+
+两条安全闸，别绕过：
+
+1. **库名闸门**：conninfo 必须显式给出且 `dbname` 含 `e2e`，否则脚本直接退出（`exit 2`）
+   ——它们会先 `drop schema public cascade`。
+2. **生产形态闸门**：本仓把 `ZWEQ_DB_DRIVER=postgres` 当作「生产」（`main.zig` 的
+   `prod_like`），preflight 强制要求显式 `ZWEQ_JWT_SECRET`（≥16、非占位）与
+   `ZWEQ_CORS_ORIGINS`；两个脚本已内置仅供 e2e 的一次性值。
+
+## 为什么 e2e 必须存在
+
+单测里请求 arena 与 store 分配器同源（都是 `std.testing.allocator`），**分配器不匹配
+不可见**——本项目曾因此漏掉 631 条运行期泄漏，直到手工冒烟才暴露。停机门禁（SIGTERM
+后扫日志里的 `leaked` / `panic`）就是那次手工流程的固化。同理，DB 错误分类曾被服务层
+统一 `catch` 抹成 `Unexpected`，单测全绿而线上 13/13 个池饱和请求都成了 500。
+
+## 已知盲点
+
+- **没有浏览器级前端 e2e**：管理端只有 vitest 纯函数断言，页面回归靠人工。
+- **没有负载 / 混沌基线**：池饱和只覆盖「1 连接 + 1ms 等待」的极端形态，没有阶梯压测与故障注入。
+- **微信侧全是 mock**：`MockTransport`、mock 支付回调；真号联调不在仓库里。
+- **只支持 SQLite / PostgreSQL**：其它驱动的行为没有门禁。

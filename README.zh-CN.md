@@ -38,7 +38,7 @@ zweq 是一个用 Zig 编写的**多商户微信运营平台**。后端、管理
   产物，无需 Node 运行时、无需 PHP、无需另配 Web 服务器。
 - **微信原生。** 回调验签、AES 消息加解密、微信支付 v3 签名 / 解密全部由
   [zwechat](https://github.com/chy3xyz/zwechat)（纯 Zig 微信 SDK）承担。
-- **Schema-as-code。** 全库 35+ 张表全部用 Zig 声明，启动时自动迁移——开发用 SQLite，
+- **Schema-as-code。** 全库 70+ 张表全部用 Zig 声明，启动时自动迁移——开发用 SQLite，
   生产切 PostgreSQL，只改一个环境变量。
 - **天生多租户。** 物理 `app_id` 列 + 租户感知 JWT + 按模块绑定，从第一天就为 SaaS 而设计。
 - **AI 优先的运营。** 关键词未命中 → LLM 自动回复；Provider 密钥 AES-256-GCM 加密落库；
@@ -61,7 +61,7 @@ zweq 是一个用 Zig 编写的**多商户微信运营平台**。后端、管理
 ### 电商与支付
 - **钱包** —— 每用户余额，账本化增减
 - **充值** —— 微信支付 **v3** JSAPI 统一下单（真实 `signer` 签名头），验签回调幂等入账
-- **提现** —— 申请 / 审核流程，预留微信支付 v3 转账
+- **提现** —— 申请 / 审核流程，已接入微信支付 v3 商家转账
 - 站点设置配置 `mchid` / `appid` / `serial_no` / `private_key` / `notify_url`；
   缺配置 fail-closed，开发环境提供 mock
 
@@ -73,7 +73,7 @@ zweq 是一个用 Zig 编写的**多商户微信运营平台**。后端、管理
 - **云市场** —— 授权码校验 + 应用包分发
 
 ### 平台底座（复用并加固）
-- 认证：注册 / 登录 / 邮箱验证 / 忘记-重置，Argon2id 密码哈希，登录限流
+- 认证：注册 / 登录 / 邮箱验证 / 忘记-重置，PBKDF2-HMAC-SHA256（100k 轮）密码哈希，登录限流
 - 后台任务队列：持久化 + 重试退避
 - 文件上传：按用户隔离访问
 - 通知收件箱、可配置邮件模板、带保留期的审计日志
@@ -169,13 +169,46 @@ npm run dev
 | `ZWEQ_AI_DAILY_RUN_LIMIT` | `100` | 每用户 24h 滚动运行上限 |
 | `ZWEQ_AUDIT_RETENTION_DAYS` | `90` | 审计日志保留天数 |
 | `ZWEQ_METRICS_ALLOW_IPS` | （空） | `/metrics` IP 白名单（空 = 全部） |
+| `ZWEQ_OTLP_ENDPOINT` | （空） | OTLP 追踪端点；空 = 关闭请求级追踪（例 `http://collector:4318/v1/traces`） |
+| `ZWEQ_OTLP_SERVICE_NAME` | `zweq` | OTLP `service.name` |
+| `ZWEQ_OTLP_SERVICE_VERSION` | （空） | OTLP `service.version`（空 = 省略） |
+| `ZWEQ_OTLP_DEPLOYMENT_ENV` | （空） | OTLP `deployment.environment`（空 = 省略；**不会**自动取 `ZWEQ_ENV`） |
+| `ZWEQ_OTLP_HEADERS` | （空） | collector 鉴权头，`k=v,k2=v2`（Grafana Cloud / API key） |
+| `ZWEQ_OTLP_SAMPLE_RATIO` | `1` | 根 span 采样率 0..1；子 span 继承入站 `traceparent` flags |
+| `ZWEQ_TRACE_FLUSH_SECONDS` | `10` | span 攒批导出间隔（秒；导出在主循环做，不占请求路径） |
+| `ZWEQ_REDIS_ENABLE` | `false` | 打开后限流切分布式固定窗口（多实例共享） |
+| `ZWEQ_REDIS_HOST` | `localhost` | Redis 主机（客户端按**字面 IP** 拨号，不做 DNS——写 `127.0.0.1`） |
+| `ZWEQ_REDIS_PORT` | `6379` | Redis 端口 |
+| `ZWEQ_REDIS_USERNAME` | （空） | ACL 用户名（Redis 6+）；空 = 单参 `AUTH <password>` |
+| `ZWEQ_REDIS_PASSWORD` | （空） | `requirepass` / ACL 口令；空 = 不认证 |
+| `ZWEQ_REDIS_DB` | `0` | 逻辑 DB；非 0 时每条连接 `AUTH` 后跟 `SELECT` |
+
+连接池参数走 zent 的 Consumer env 约定（**不是** `ZWEQ_` 前缀——键名与 zent /
+zmodu 对齐，免得各造一套方言），解析见 [`src/db.zig`](src/db.zig) 的 `PoolEnv`。
+未设置时 = zent `productionRecommended()` 预设 + 本仓尺寸（sqlite 1/8、pg 2/8）。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ZENT_POOL_PRESET` | `production` | `production`/`prod` 走生产预设；显式设 `default` 退回非阻塞默认（饱和即失败，不排队） |
+| `ZENT_POOL_MIN` / `ZENT_POOL_MAX` | sqlite 1/8、pg 2/8 | 池尺寸（`ZENT_POOL_MAX` 缺省回落 `DB_MAX_OPEN`；`:memory:` 恒为 1/1） |
+| `ZENT_POOL_MAX_WAIT_MS` | `2000` | 饱和时单次借出最多等多久（0 = 不排队，直接 `PoolExhausted`） |
+| `ZENT_POOL_HEALTH_CHECK_ON_BORROW` | `true` | 借出前 ping（远端库先压测再定；短别名 `ZENT_POOL_HEALTH_CHECK`） |
+| `ZENT_POOL_MAX_IDLE_SECS` / `ZENT_POOL_MAX_LIFETIME_SECS` | `300` / `3600` | 空闲 / 寿命上限（主循环每分钟 ping 一次空闲连接并按 idle 上限回收） |
+| `ZENT_POOL_QUERY_TIMEOUT_MS` | （空） | 调用方没带 deadline 时的兜底单查询超时 |
+
+池尺寸只在启动期读一次，**不是热可更的**（zent 明说改活池字段不是受支持的 resize），
+要调就重启。慢查询（≥200ms）打 `warn` 日志；借出等待直方图等池指标见
+[`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md)。
+
+多实例部署前先读 [docs/multi-instance.md](docs/multi-instance.md)：哪些状态在库里（多实例安全）、
+哪些是进程内（缓存 / 限流 / 自提防爆破 / 微信 token / 指标计数）与对应处置。
 
 微信支付 v3 与 AI Provider 在后台「站点设置」中配置（非环境变量），密钥分别加密或
 脱敏存储。
 
 ## 🛡️ 安全
 
-- Argon2id 密码哈希；JWT HS256 + **凭据版本化**（改密吊销旧令牌）
+- PBKDF2-HMAC-SHA256（100k 轮）密码哈希；JWT HS256 + **凭据版本化**（改密吊销旧令牌）
 - 回调端点校验微信签名，支持 AES 安全模式
 - 支付 v3 回调按微信平台证书验签（RSA-SHA256），AES-256-GCM 解密，入账幂等
 - AI Provider 密钥加密落库（AES-256-GCM）
@@ -213,9 +246,20 @@ npm run dev
 # 审计、RBAC、HTTP 流程
 zig build test
 
-# 前端：类型检查与生产构建
-cd web && npm run typecheck && npm run build
+# e2e：一次性 SQLite 库 + 真进程，管理员套件 + C 端套件，
+# 收尾做停机泄漏门禁（panic / 未释放分配即失败）。CI 的 e2e job
+./scripts/run_e2e.sh
+
+# 同一套断言跑真 PostgreSQL（库名必须含 "e2e"，脚本会重置该 schema；
+# postgres 在本仓属「生产形态」，脚本自备一次性 JWT/CORS）
+createdb zweq_e2e
+ZWEQ_E2E_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/run_e2e.sh
+
+# 前端：类型检查、单测与生产构建
+cd web && npm run typecheck && npm run test -- --run && npm run build
 ```
+
+门禁矩阵（每道门禁抓什么、抓不到什么）见 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 🚢 部署
 
