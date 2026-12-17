@@ -805,6 +805,7 @@ pub fn main(init: std.process.Init) !void {
     try server.addMiddleware(module_gate_mw.moduleGate(&slot, &module_svc, default_tenant_id));
     // App 反向代理：/api/v1/apps/{slug}/x/{rest} → sidecar（订阅闸门 + 身份头 + HMAC）。
     try server.addMiddleware(app_proxy_mw.appProxy(&apps_svc, default_tenant_id, cfg.apps_allow_private_base_url, &apps_limiter));
+    defer app_proxy_mw.deinitCache(allocator);
 
     var app_state: void = {};
     var router = zigmodu.http.Router(void).init(io, allocator, &server, &app_state);

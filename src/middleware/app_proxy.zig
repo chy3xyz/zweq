@@ -19,6 +19,96 @@ const url_guard = @import("../http/url_guard.zig");
 
 const PREFIX = "/api/v1/apps/";
 
+/// app 查找的 TTL 缓存（5s）：proxy 每请求要查 App 行 + 订阅（2 次 DB 查询）。
+/// 只缓存 App 行（状态/base_url/secret 等，5s 内变更生效）；订阅有效期不缓存
+/// （取消/过期必须立刻生效）。
+const CACHE_SLOTS = 32;
+const CACHE_TTL_MS: i64 = 5_000;
+
+const AppCacheSlot = struct {
+    row: apps.service.AppRow,
+    expires_ms: i64,
+};
+
+var app_cache: [CACHE_SLOTS]?AppCacheSlot = @splat(null);
+var app_cache_mutex: std.Io.Mutex = .init;
+
+fn cloneAppRow(allocator: std.mem.Allocator, r: apps.service.AppRow) !apps.service.AppRow {
+    const slug = try allocator.dupe(u8, r.slug);
+    errdefer allocator.free(slug);
+    const name = try allocator.dupe(u8, r.name);
+    errdefer allocator.free(name);
+    const version = try allocator.dupe(u8, r.version);
+    errdefer allocator.free(version);
+    const description = try allocator.dupe(u8, r.description);
+    errdefer allocator.free(description);
+    const base_url = try allocator.dupe(u8, r.base_url);
+    errdefer allocator.free(base_url);
+    const secret = try allocator.dupe(u8, r.secret);
+    errdefer allocator.free(secret);
+    const status = try allocator.dupe(u8, r.status);
+    errdefer allocator.free(status);
+    const manifest = try allocator.dupe(u8, r.manifest);
+    errdefer allocator.free(manifest);
+    return .{
+        .id = r.id,
+        .tenant_id = r.tenant_id,
+        .slug = slug,
+        .name = name,
+        .version = version,
+        .description = description,
+        .base_url = base_url,
+        .secret = secret,
+        .status = status,
+        .trial_days = r.trial_days,
+        .manifest = manifest,
+        .created_at = r.created_at,
+        .updated_at = r.updated_at,
+    };
+}
+
+/// 释放 app 行缓存（停机时由 main 调用，避免 SafeAllocator 报泄漏）。
+pub fn deinitCache(allocator: std.mem.Allocator) void {
+    for (app_cache, 0..) |slot_opt, i| {
+        if (slot_opt) |slot| slot.row.free(allocator);
+        app_cache[i] = null;
+    }
+}
+
+fn cacheLookupApp(allocator: std.mem.Allocator, io: std.Io, tid: i64, slug: []const u8, now_ms: i64) ?apps.service.AppRow {
+    app_cache_mutex.lockUncancelable(io);
+    defer app_cache_mutex.unlock(io);
+    for (app_cache) |slot_opt| {
+        if (slot_opt) |slot| {
+            if (slot.row.tenant_id == tid and std.mem.eql(u8, slot.row.slug, slug) and slot.expires_ms > now_ms) {
+                return cloneAppRow(allocator, slot.row) catch null;
+            }
+        }
+    }
+    return null;
+}
+
+fn cacheStoreApp(allocator: std.mem.Allocator, io: std.Io, row: apps.service.AppRow, now_ms: i64) void {
+    app_cache_mutex.lockUncancelable(io);
+    defer app_cache_mutex.unlock(io);
+    var hit: ?usize = null;
+    var free_idx: ?usize = null;
+    for (app_cache, 0..) |slot_opt, i| {
+        if (slot_opt) |slot| {
+            if (slot.row.tenant_id == row.tenant_id and std.mem.eql(u8, slot.row.slug, row.slug)) {
+                hit = i;
+                break;
+            }
+        } else if (free_idx == null) {
+            free_idx = i;
+        }
+    }
+    const target = hit orelse free_idx orelse 0;
+    const clone = cloneAppRow(allocator, row) catch return;
+    if (app_cache[target]) |old| old.row.free(allocator);
+    app_cache[target] = .{ .row = clone, .expires_ms = now_ms + CACHE_TTL_MS };
+}
+
 /// /metrics 用的进程级计数器（与 rate_limit.rejections_total 同风格，只增）。
 pub var proxy_requests_total = std.atomic.Value(u64).init(0);
 pub var proxy_blocked_total = std.atomic.Value(u64).init(0);
@@ -74,10 +164,15 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
     const svc = State.svc orelse return next(ctx);
     const tid = auth_mw.authTenantId(ctx) orelse State.default_tenant_id;
 
-    const app_opt = svc.get(tid, slug) catch |err| {
-        std.log.warn("[app-proxy] 查 App 失败 slug={s} err={s}", .{ slug, @errorName(err) });
-        return next(ctx);
-    };
+    const now_ms = zigmodu.time.monotonicNowMilliseconds();
+    var app_opt = cacheLookupApp(svc.allocator, svc.io, tid, slug, now_ms);
+    if (app_opt == null) {
+        app_opt = svc.get(tid, slug) catch |err| {
+            std.log.warn("[app-proxy] 查 App 失败 slug={s} err={s}", .{ slug, @errorName(err) });
+            return next(ctx);
+        };
+        if (app_opt) |row| cacheStoreApp(svc.allocator, svc.io, row, now_ms);
+    }
     const app = app_opt orelse {
         try ctx.sendErrorResponse(404, 404, "App 不存在");
         return;

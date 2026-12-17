@@ -127,6 +127,8 @@ function Apps() {
   const [plans, setPlans] = createSignal<AppPlanItem[]>([]);
   const [cfg, setCfg] = createSignal<AppConfigResponse | null>(null);
   const [cfgDraft, setCfgDraft] = createSignal<Record<string, string>>({});
+  const [newCfgKey, setNewCfgKey] = createSignal('');
+  const [newCfgValue, setNewCfgValue] = createSignal('');
   const [runtime, setRuntime] = createSignal<AppRuntime | null>(null);
   const [logs, setLogs] = createSignal('');
   const [health, setHealth] = createSignal<AppHealth | null>(null);
@@ -275,6 +277,27 @@ function Apps() {
       await loadCfg(d.slug);
     } catch (err) {
       feedback.toast(errorText(err), 'error');
+    }
+  };
+
+  const doAddConfig = async () => {
+    const d = detail();
+    if (!d || busy())
+      return;
+    const key = newCfgKey().trim();
+    if (!key)
+      return;
+    setBusy(true);
+    try {
+      await setAppConfig(d.slug, key, newCfgValue());
+      feedback.toast(`已保存 ${key}`);
+      setNewCfgKey('');
+      setNewCfgValue('');
+      await loadCfg(d.slug);
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -590,6 +613,20 @@ function Apps() {
                       </div>
                     )}
                   </For>
+                  <div class="border-t border-base-200 pt-3">
+                    <p class="mb-1 text-xs text-base-content/60">新增自定义配置（manifest 未声明 settings 时可用）</p>
+                    <div class="flex items-end gap-2">
+                      <label class="form-control w-48">
+                        <span class="label-text mb-1">key</span>
+                        <input class="input input-bordered input-sm" value={newCfgKey()} onInput={(e) => setNewCfgKey(e.currentTarget.value)} />
+                      </label>
+                      <label class="form-control flex-1">
+                        <span class="label-text mb-1">value</span>
+                        <input class="input input-bordered input-sm" value={newCfgValue()} onInput={(e) => setNewCfgValue(e.currentTarget.value)} />
+                      </label>
+                      <button type="button" class="btn btn-primary btn-sm" disabled={busy()} onClick={() => void doAddConfig()}>添加</button>
+                    </div>
+                  </div>
                 </div>
               </Show>
             </Show>
