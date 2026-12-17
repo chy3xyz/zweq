@@ -529,6 +529,7 @@ pub fn main(init: std.process.Init) !void {
     var member_api = member.api.MemberApi(@TypeOf(member_svc), @TypeOf(user_svc)).init(&member_svc, &user_svc, &audit_svc, default_tenant_id);
     var message_api = message.api.MessageApi(@TypeOf(wechat_svc), @TypeOf(user_svc)).init(&wechat_svc, &user_svc, &audit_svc, default_tenant_id);
     var module_api = appmod.api.ModuleApi(@TypeOf(module_svc), @TypeOf(user_svc)).init(&module_svc, &user_svc, &audit_svc, default_tenant_id);
+    module_api.withApps(&apps_svc);
     var payment_api = payment.api.PaymentApi(@TypeOf(payment_svc), @TypeOf(user_svc)).init(&payment_svc, &user_svc, &audit_svc, default_tenant_id, &setting_store);
     var app_bff_api = app_bff.api.AppBffApi(@TypeOf(account_svc), @TypeOf(module_svc), @TypeOf(user_svc)).init(&account_svc, &module_svc, &user_svc, default_tenant_id);
     var fan_app_api = app_bff.fan_api.FanAppApi(@TypeOf(user_svc), @TypeOf(fan_store), @TypeOf(points_svc), @TypeOf(coupon_svc), @TypeOf(lucky_draw_svc), @TypeOf(module_svc), @TypeOf(payment_svc)).init(&user_svc, &fan_store, &points_svc, &coupon_svc, &lucky_draw_svc, &module_svc, &payment_svc, default_tenant_id);

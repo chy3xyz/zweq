@@ -87,8 +87,23 @@ AUTH="Authorization: Bearer $TOKEN"
 code() { curl -s -o "$TMP/out.json" -w '%{http_code}' -H "$AUTH" "$@"; }
 
 echo "== register app =="
-c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d "{\"slug\":\"sanyuan-healing\",\"name\":\"三源疗愈\",\"version\":\"1.0.0\",\"base_url\":\"http://127.0.0.1:$SIDE\",\"secret\":\"s3cret\",\"trial_days\":7}")
-[ "$c" = "200" ] && ok "POST /apps → 200" || bad "POST /apps → $c ($(cat "$TMP/out.json"))"
+python3 - "$SIDE" >"$TMP/app.json" <<'PY'
+import json, sys
+payload = {
+    "slug": "sanyuan-healing", "name": "三源疗愈", "version": "1.0.0",
+    "base_url": f"http://127.0.0.1:{sys.argv[1]}", "secret": "s3cret", "trial_days": 7,
+    "manifest": json.dumps({
+        "permissions": ["sanyuan:session:read"],
+        "menus": [{"group": "应用", "label": "三源疗愈", "href": "/apps/sanyuan-healing",
+                   "permission": "sanyuan:session:read"}],
+        "events": ["order.paid"],
+        "server": {"cmd": "bin/sanyuan-healing", "health": "/healthz"},
+    }),
+}
+print(json.dumps(payload, ensure_ascii=False))
+PY
+c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' --data-binary @"$TMP/app.json")
+[ "$c" = "200" ] && ok "POST /apps → 200（带 manifest）" || bad "POST /apps → $c ($(cat "$TMP/out.json"))"
 
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/plans" -H 'Content-Type: application/json' -d '{"code":"month","title":"月付","price_cents":9900,"days":30}')
 [ "$c" = "200" ] && ok "POST plans → 200" || bad "POST plans → $c"
@@ -97,6 +112,15 @@ echo "== 未订阅时调代理 → 402 =="
 c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping")
 [ "$c" = "402" ] && ok "未订阅代理 → 402" || bad "未订阅代理 → $c ($(cat "$TMP/out.json"))"
 
+echo "== 未订阅时导航里没有该 App 菜单 =="
+c=$(code "$BASE/api/v1/admin/nav")
+python3 - "$TMP/out.json" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+assert not any(i["label"] == "三源疗愈" for i in items)
+PY
+[ $? = 0 ] && ok "未订阅 → nav 无三源疗愈" || bad "未订阅 → nav 已出现三源疗愈"
+
 echo "== 无 token 调代理 → 401 =="
 c=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/apps/sanyuan-healing/x/ping")
 [ "$c" = "401" ] && ok "无 token → 401" || bad "无 token → $c"
@@ -104,6 +128,15 @@ c=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/apps/sanyuan-healing/x/
 echo "== trial → 代理 200 =="
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/trial")
 [ "$c" = "200" ] && ok "trial → 200" || bad "trial → $c ($(cat "$TMP/out.json"))"
+
+c=$(code "$BASE/api/v1/admin/nav")
+python3 - "$TMP/out.json" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+m = [i for i in items if i["label"] == "三源疗愈"]
+assert m and m[0]["href"] == "/apps/sanyuan-healing", m
+PY
+[ $? = 0 ] && ok "试用后 nav 出现三源疗愈菜单" || bad "试用后 nav 无三源疗愈菜单"
 
 c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping?a=1")
 [ "$c" = "200" ] && ok "代理 → 200" || bad "代理 → $c ($(cat "$TMP/out.json"))"

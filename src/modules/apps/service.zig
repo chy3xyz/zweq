@@ -3,6 +3,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+const manifest_mod = @import("manifest.zig");
 const db_mod = @import("../../db.zig");
 
 pub const AppRow = persist.AppRow;
@@ -14,6 +15,7 @@ pub const AppsError = error{
     InvalidSlug,
     InvalidName,
     InvalidPlan,
+    InvalidManifest,
     NotFound,
     AlreadySubscribed,
     NoTrial,
@@ -78,6 +80,12 @@ pub const AppsService = struct {
     pub fn register(self: *AppsService, tenant_id: i64, in: RegisterInput) AppsError!i64 {
         if (!validSlug(in.slug)) return error.InvalidSlug;
         if (std.mem.trim(u8, in.name, " \t").len == 0) return error.InvalidName;
+        // manifest 结构校验（类型化解析）：坏 manifest 在注册时就拒，别等到渲染菜单才炸。
+        var parsed = manifest_mod.parse(self.allocator, in.manifest) catch |e| switch (e) {
+            error.InvalidManifest => return error.InvalidManifest,
+            error.OutOfMemory => return error.Unexpected,
+        };
+        defer parsed.deinit();
         return self.store.upsertApp(
             tenant_id,
             in.slug,

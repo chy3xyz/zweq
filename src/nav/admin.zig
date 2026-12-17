@@ -8,6 +8,8 @@ const catalog_permissions = @import("../middleware/catalog_permissions.zig");
 const mw = @import("../middleware/auth.zig");
 const module_svc = @import("../modules/module/service.zig");
 const user_svc = @import("../modules/user/service.zig");
+const apps_service = @import("../modules/apps/service.zig");
+const apps_manifest = @import("../modules/apps/manifest.zig");
 const db_error = @import("../middleware/db_error.zig");
 
 const NavItemDto = struct {
@@ -46,6 +48,7 @@ pub fn buildAdminNav(
     tenant_id: i64,
     account_id: ?i64,
     mod_svc: *module_svc.ModuleService,
+    apps_svc: ?*apps_service.AppsService,
 ) ![]NavItemDto {
     const perms = try catalog_permissions.listCodes(allocator, user_id);
     defer {
@@ -87,7 +90,48 @@ pub fn buildAdminNav(
         });
     }
 
+    if (apps_svc) |asvc| {
+        try appendAppMenus(&out, allocator, perms, is_admin, tenant_id, asvc);
+    }
+
     return try out.toOwnedSlice(allocator);
+}
+
+/// 热插拔 App 的菜单（manifest.menus）：只列「租户有有效订阅」的 App；
+/// 菜单带 permission 时要求用户有该权限码（admin 超级用户放行）。
+fn appendAppMenus(
+    out: *std.ArrayList(NavItemDto),
+    allocator: std.mem.Allocator,
+    perms: []const []const u8,
+    is_admin: bool,
+    tenant_id: i64,
+    apps_svc: *apps_service.AppsService,
+) !void {
+    const rows = apps_svc.list(tenant_id) catch return;
+    defer {
+        for (rows) |r| r.free(apps_svc.allocator);
+        apps_svc.allocator.free(rows);
+    }
+    for (rows) |row| {
+        if (!std.mem.eql(u8, row.status, "active")) continue;
+        const active = apps_svc.isActive(tenant_id, row.slug) catch false;
+        if (!active) continue;
+        const parsed = apps_manifest.parse(allocator, row.manifest) catch continue;
+        defer parsed.deinit();
+        for (parsed.value.menus) |menu| {
+            if (!is_admin and menu.permission.len > 0 and !hasCode(perms, menu.permission)) continue;
+            // parsed 在循环末 deinit：DTO 里的字符串必须自己 dupe（arena 存活到响应写完）。
+            try out.append(allocator, .{
+                .module = "apps",
+                .group = try allocator.dupe(u8, menu.group),
+                .subgroup = try allocator.dupe(u8, menu.subgroup),
+                .href = try allocator.dupe(u8, menu.href),
+                .label = try allocator.dupe(u8, menu.label),
+                .permission = try allocator.dupe(u8, menu.permission),
+                .order = menu.order,
+            });
+        }
+    }
 }
 
 pub fn handleAdminNav(
@@ -95,6 +139,7 @@ pub fn handleAdminNav(
     mod_svc: *module_svc.ModuleService,
     default_tenant_id: i64,
     users: *user_svc.UserService,
+    apps_svc: ?*apps_service.AppsService,
 ) !void {
     const uid = ctx.userIdInt(i64) orelse {
         try ctx.sendErrorResponse(401, 401, "未登录");
@@ -117,6 +162,6 @@ pub fn handleAdminNav(
     else
         null;
 
-    const items = try buildAdminNav(ctx.allocator, uid, row.admin, tid, account_id, mod_svc);
+    const items = try buildAdminNav(ctx.allocator, uid, row.admin, tid, account_id, mod_svc, apps_svc);
     try ctx.okValue(.{ .items = items });
 }

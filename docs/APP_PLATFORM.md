@@ -103,9 +103,29 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 - sidecar 的**进程托管**还没做：今天由部署方用 systemd / docker compose / supervisor 拉起；
   宿主只认 `base_url`。下一步可按 manifest 里的 `server.cmd` 启停、探活、崩了重拉。
-- `manifest` 目前是原样存档的 JSON 字符串，**还没有 schema 校验**（下一版把它变成有类型的
-  `AppManifest`，校验 + 生成菜单/权限）。
-- 菜单：`nav/catalog.zig` 里的 App 菜单还没接（目前只能直接调接口/前端路由）。
+- manifest 已类型化并校验（`src/modules/apps/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
+- App 菜单已并入 `GET /api/v1/admin/nav`：只列「租户有有效订阅」的 App，按菜单 permission 过滤
+  （admin 超级用户放行）；未订阅时菜单不出现。
 - 小程序：unimp 的 web-view 容器页还没加（页面是构建期生成，无法运行期加页面）。
 - 支付：见上，`subscribe` 现为记账式。
 - 审计：`apps` 的 写操作暂未写 audit 日志。
+
+## 7. manifest 字段（类型化 + 校验）
+
+`src/modules/apps/manifest.zig` 把 manifest JSON 解析成 `Manifest` 并在 register 时校验：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `description` | string | 说明 |
+| `permissions` | string[] | `module:action` 权限码（每项必须含 `:`） |
+| `menus` | array | 管理端菜单：`{group, subgroup, label, href, permission, order}`。`label` 必填、`href` 必须以 `/` 开头 |
+| `settings` | array | `{key, label, type}` 配置项声明（`key` 必填），供后续设置界面 |
+| `events` | string[] | 订阅的宿主事件名 |
+| `server` | object | `{cmd, health}`：sidecar 启动命令与健康检查路径（`health` 必须以 `/` 开头） |
+
+- 未知字段忽略（向前兼容）；空字符串 manifest 视为 `{}`。
+- 校验失败 → `error.InvalidManifest` → HTTP **400**。
+- **App 菜单进侧栏**：`GET /api/v1/admin/nav` 在静态 catalog 之后追加
+  「租户有有效订阅」的 App 的 `manifest.menus`；菜单带 `permission` 时要求用户有该权限码
+  （admin 超级用户放行）；未订阅 / 已过期 → 菜单不出现。
+  （`ModuleApi.withApps(&apps_svc)` 注入；module → apps 的依赖边由 lint 强制。）

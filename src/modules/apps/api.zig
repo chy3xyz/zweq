@@ -437,6 +437,7 @@ pub fn AppsApi(comptime Service: type) type {
                 error.InvalidSlug => try ctx.sendErrorResponse(400, 400, "slug 只能包含小写字母、数字、-、_"),
                 error.InvalidName => try ctx.sendErrorResponse(400, 400, "name 不能为空"),
                 error.InvalidPlan => try ctx.sendErrorResponse(400, 400, "套餐不合法或不存在"),
+                error.InvalidManifest => try ctx.sendErrorResponse(400, 400, "manifest 不合法（menus.label/href、permissions 的 module:action 等）"),
                 error.NotFound => try ctx.sendErrorResponse(404, 404, "App 不存在"),
                 error.AlreadySubscribed => try ctx.sendErrorResponse(409, 409, "已有有效订阅"),
                 error.NoTrial => try ctx.sendErrorResponse(400, 400, "该 App 未提供试用"),

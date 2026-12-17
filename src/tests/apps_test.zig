@@ -127,3 +127,36 @@ test "apps: subscriptionValid —— 过期 / 取消 / 永久（expires_at=0）"
     try std.testing.expect(apps.service.subscriptionValid(forever, 999999999));
     _ = allocator;
 }
+
+test "apps: manifest 解析 + 校验（合法/坏 menus/坏 permission/坏 JSON）" {
+    const allocator = std.testing.allocator;
+    var p = try apps.manifest.parse(allocator, "{\"permissions\":[\"sanyuan:session:read\"],\"menus\":[{\"label\":\"三源疗愈\",\"href\":\"/apps/sanyuan-healing\",\"permission\":\"sanyuan:session:read\"}],\"server\":{\"cmd\":\"bin/x\",\"health\":\"/healthz\"}}");
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 1), p.value.menus.len);
+    try std.testing.expectEqualStrings("/apps/sanyuan-healing", p.value.menus[0].href);
+    try std.testing.expect(p.value.server != null);
+
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"permissions\":[\"bad\"]}"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "not json"));
+
+    var p2 = try apps.manifest.parse(allocator, "");
+    defer p2.deinit();
+    try std.testing.expectEqual(@as(usize, 0), p2.value.menus.len);
+}
+
+test "apps: register 校验 manifest（坏 manifest → InvalidManifest）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    try std.testing.expectError(error.InvalidManifest, svc.register(1, .{
+        .slug = "bad",
+        .name = "x",
+        .manifest = "{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}",
+    }));
+    const id = try svc.register(1, .{ .slug = "ok", .name = "ok", .manifest = "{\"menus\":[{\"label\":\"ok\",\"href\":\"/apps/ok\"}]}" });
+    try std.testing.expect(id > 0);
+}

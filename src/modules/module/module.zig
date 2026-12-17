@@ -4,7 +4,7 @@ const zigmodu = @import("zmodu");
 pub const info = zigmodu.api.Module{
     .name = "module",
     .description = "built-in module registry and per-account bindings",
-    .dependencies = &.{ "audit", "user" },
+    .dependencies = &.{ "audit", "user", "apps" },
     .is_internal = false,
 };
 

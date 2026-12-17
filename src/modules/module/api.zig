@@ -8,6 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
+const apps_service = @import("../apps/service.zig");
 const admin_nav = @import("../../nav/admin.zig");
 const db_error = @import("../../middleware/db_error.zig");
 
@@ -66,6 +67,8 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         user_svc: *UserService,
         audit: *audit_svc.AuditService,
         default_tenant_id: i64,
+        /// 热插拔 App 服务（可选）：admin/nav 会把已订阅 App 的 manifest.menus 并进侧栏。
+        apps_svc: ?*apps_service.AppsService = null,
 
         pub const module_name = "module";
         pub const nest: []const []const u8 = &.{};
@@ -87,10 +90,14 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
             return .{ .svc = svc, .user_svc = users, .audit = audit, .default_tenant_id = default_tenant_id };
         }
 
+        pub fn withApps(self: *Self, apps_svc: *apps_service.AppsService) void {
+            self.apps_svc = apps_svc;
+        }
+
         fn adminNav(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             try setAuditActor(ctx, self);
-            try admin_nav.handleAdminNav(ctx, self.svc, self.default_tenant_id, self.user_svc);
+            try admin_nav.handleAdminNav(ctx, self.svc, self.default_tenant_id, self.user_svc, self.apps_svc);
         }
 
         fn tenantScope(ctx: *http.Context, self: *Self) i64 {
