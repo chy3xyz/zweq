@@ -820,6 +820,8 @@ pub fn AppsApi(comptime Service: type) type {
 
             var manifest_ok = false;
             var cmd_ok = false;
+            var cmd_exec_ok = false;
+            var cmd_exec_detail: []const u8 = "manifest 未声明 server.cmd";
             var health_path: []const u8 = "/healthz";
             if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
                 defer parsed.deinit();
@@ -827,11 +829,29 @@ pub fn AppsApi(comptime Service: type) type {
                 if (parsed.value.server) |srv| {
                     cmd_ok = std.mem.trim(u8, srv.cmd, " \t").len > 0;
                     health_path = try ctx.allocator.dupe(u8, srv.health);
+                    if (cmd_ok) {
+                        var tok = std.mem.tokenizeScalar(u8, srv.cmd, ' ');
+                        if (tok.next()) |first| {
+                            if (std.mem.indexOfScalar(u8, first, '/') != null) {
+                                if (std.Io.Dir.cwd().statFile(self.svc.io, first, .{})) |st| {
+                                    cmd_exec_ok = st.kind == .file and (st.permissions.toMode() & 0o111) != 0;
+                                    cmd_exec_detail = if (cmd_exec_ok) first else "server.cmd 可执行文件不存在或无 x 位";
+                                } else |_| {
+                                    cmd_exec_detail = "server.cmd 可执行文件不存在";
+                                }
+                            } else {
+                                cmd_exec_ok = true;
+                                cmd_exec_detail = "server.cmd 首段无路径（按 PATH 查找）";
+                            }
+                        }
+                    }
                 }
             } else |_| {}
             try checks.append(ctx.allocator, .{ .name = "manifest", .ok = manifest_ok, .detail = if (manifest_ok) "manifest 可解析" else "manifest 解析失败" });
             try checks.append(ctx.allocator, .{ .name = "server.cmd", .ok = cmd_ok, .detail = if (cmd_ok) "已声明 server.cmd" else "manifest 未声明 server.cmd" });
+            try checks.append(ctx.allocator, .{ .name = "server.cmd.exec", .ok = cmd_exec_ok, .detail = cmd_exec_detail });
             if (!manifest_ok or !cmd_ok) all_ok = false;
+            if (!cmd_exec_ok) all_ok = false;
 
             const base_ok = app.base_url.len > 0 and (if (self.allow_private_base_url) url_guard.isHttpUrl(app.base_url) else url_guard.isAcceptableOutboundUrl(app.base_url));
             try checks.append(ctx.allocator, .{ .name = "base_url", .ok = base_ok, .detail = if (base_ok) app.base_url else "base_url 为空或被 SSRF 策略拒绝" });

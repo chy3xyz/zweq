@@ -139,6 +139,16 @@ assert names.get("manifest") is True and names.get("server.cmd") is True, names
 assert names.get("health") is False and d["ok"] is False, names
 PY2
 [ $? = 0 ] && ok "preflight 初态：manifest ok / health 未起 → ok=false" || bad "preflight 初态不对"
+
+c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"badcmd","name":"badcmd","manifest":"{\"server\":{\"cmd\":\"/nonexistent/xyz.py 1234\",\"health\":\"/healthz\"}}"}')
+c=$(code "$BASE/api/v1/apps/badcmd/preflight")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+names = {c["name"]: c["ok"] for c in d["checks"]}
+assert names.get("server.cmd.exec") is False and d["ok"] is False, names
+PY2
+[ $? = 0 ] && ok "preflight: 不存在的 server.cmd → server.cmd.exec=false" || bad "server.cmd.exec 检查不对"
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-manifest","name":"x","manifest":"{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}"}')
 [ "$c" = "400" ] && ok "坏 manifest → 400" || bad "坏 manifest → $c"
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-url","name":"x","base_url":"ftp://evil/x"}')
