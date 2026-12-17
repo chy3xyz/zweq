@@ -298,3 +298,45 @@ test "apps: manifest.events → subscribe 入队 apps.event.deliver（含 endpoi
     try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "/hooks/subscription.changed") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "s3") != null);
 }
+
+test "apps: remove 连带清除从属数据（订阅/凭证/配置/订单/套餐）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{
+        .slug = "rm",
+        .name = "rm",
+        .manifest = "{\"settings\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"text\"}]}",
+    });
+    _ = try svc.upsertPlan(1, "rm", "month", "月付", 9900, 30);
+    const res = try svc.subscribe(1, "rm", "month", "");
+    res.subscription.free(allocator);
+    res.receipt.free(allocator);
+    try svc.setConfig(1, "rm", "k", "v");
+    const ord = try svc.createOrder(1, "rm", "month", "");
+    ord.free(allocator);
+
+    try svc.remove(1, "rm");
+    try std.testing.expect((try svc.get(1, "rm")) == null);
+
+    const rs = try svc.receipts(1, "rm");
+    defer allocator.free(rs);
+    try std.testing.expectEqual(@as(usize, 0), rs.len);
+
+    try std.testing.expect((try svc.getSubscription(1, "rm")) == null);
+
+    const pl = try svc.listPlans(1, "rm");
+    defer allocator.free(pl);
+    try std.testing.expectEqual(@as(usize, 0), pl.len);
+
+    const os = try svc.listOrders(1, "rm");
+    defer allocator.free(os);
+    try std.testing.expectEqual(@as(usize, 0), os.len);
+
+    const cfg = try svc.configs(1, "rm");
+    defer allocator.free(cfg);
+    try std.testing.expectEqual(@as(usize, 0), cfg.len);
+}

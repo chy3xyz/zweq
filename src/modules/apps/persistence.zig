@@ -247,6 +247,30 @@ pub const AppsStore = struct {
         });
     }
 
+    /// 删 App 时连带清除地从属数据（套餐/订阅/凭证/配置/订单）。租户维度。
+    pub fn purgeAppData(self: *AppsStore, tenant_id: i64, slug: []const u8) !void {
+        {
+            const preds = self.client.app_plan.predicates;
+            _ = try crud.delete(self.client.app_plan, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+        {
+            const preds = self.client.app_subscription.predicates;
+            _ = try crud.delete(self.client.app_subscription, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+        {
+            const preds = self.client.app_receipt.predicates;
+            _ = try crud.delete(self.client.app_receipt, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+        {
+            const preds = self.client.app_config.predicates;
+            _ = try crud.delete(self.client.app_config, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+        {
+            const preds = self.client.app_order.predicates;
+            _ = try crud.delete(self.client.app_order, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+    }
+
     pub fn listApps(self: *AppsStore, tenant_id: i64) ![]AppRow {
         var q = self.client.app.Query();
         defer q.deinit();

@@ -126,6 +126,7 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "apps/{slug}/config", .handler = http.wrapHandler(Self, getConfig), .meta = .{ .permission = "apps:read" } },
             .{ .method = .PUT, .path = "apps/{slug}/config", .handler = http.wrapHandler(Self, setConfig), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}/health", .handler = http.wrapHandler(Self, health), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .GET, .path = "apps/{slug}/preflight", .handler = http.wrapHandler(Self, preflight), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "apps/{slug}/subscribe/v3", .handler = http.wrapHandler(Self, subscribeV3), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/orders/{order_no}/complete", .handler = http.wrapHandler(Self, completeOrder), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/orders/{order_no}/close", .handler = http.wrapHandler(Self, closeOrder), .meta = .{ .permission = "apps:write" } },
@@ -273,6 +274,7 @@ pub fn AppsApi(comptime Service: type) type {
                     }
                 } else |_| {}
             }
+            if (self.supervisor) |sup| sup.clearSuppression(req.slug);
             try ctx.okValue(.{ .id = id, .slug = req.slug });
             var abuf: [200]u8 = undefined;
             const adet = std.fmt.bufPrint(&abuf, "register app {s}", .{req.slug}) catch "";
@@ -346,6 +348,8 @@ pub fn AppsApi(comptime Service: type) type {
                 try sendErr(ctx, err);
                 return;
             };
+            // 卸载：把 sidecar 也停掉（否则删 App 后进程还在跑）。
+            if (self.supervisor) |sup| sup.stop(slug);
             try ctx.okValue(.{ .deleted = true });
             self.auditDo(ctx, "apps.remove", slug);
         }
@@ -363,6 +367,14 @@ pub fn AppsApi(comptime Service: type) type {
                 try sendErr(ctx, err);
                 return;
             };
+            // 停用 → 停 sidecar；重新启用 → 解除抑制，等 scheduled tick 自动拉起。
+            if (self.supervisor) |sup| {
+                if (std.mem.eql(u8, req.status, "active")) {
+                    sup.clearSuppression(slug);
+                } else {
+                    sup.stop(slug);
+                }
+            }
             try ctx.okValue(.{ .slug = slug, .status = req.status });
             self.auditDo(ctx, "apps.set_status", req.status);
         }
@@ -686,6 +698,74 @@ pub fn AppsApi(comptime Service: type) type {
             const det = std.fmt.bufPrint(&dbuf, "config {s}.{s}", .{ slug, req.key }) catch "";
             self.auditDo(ctx, "apps.config", det);
             try ctx.okValue(.{ .key = req.key, .saved = true });
+        }
+
+        const PreflightCheck = struct {
+            name: []const u8,
+            ok: bool,
+            detail: []const u8,
+        };
+
+        /// 安装前检查：manifest / server.cmd / base_url / health 探针 / 订阅。
+        fn preflight(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const app_opt = self.svc.get(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            const app = app_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "App 不存在");
+                return;
+            };
+            defer app.free(self.svc.allocator);
+
+            var checks = std.ArrayList(PreflightCheck).empty;
+            defer checks.deinit(ctx.allocator);
+            var all_ok = true;
+
+            var manifest_ok = false;
+            var cmd_ok = false;
+            var health_path: []const u8 = "/healthz";
+            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+                defer parsed.deinit();
+                manifest_ok = true;
+                if (parsed.value.server) |srv| {
+                    cmd_ok = std.mem.trim(u8, srv.cmd, " \t").len > 0;
+                    health_path = try ctx.allocator.dupe(u8, srv.health);
+                }
+            } else |_| {}
+            try checks.append(ctx.allocator, .{ .name = "manifest", .ok = manifest_ok, .detail = if (manifest_ok) "manifest 可解析" else "manifest 解析失败" });
+            try checks.append(ctx.allocator, .{ .name = "server.cmd", .ok = cmd_ok, .detail = if (cmd_ok) "已声明 server.cmd" else "manifest 未声明 server.cmd" });
+            if (!manifest_ok or !cmd_ok) all_ok = false;
+
+            const base_ok = app.base_url.len > 0 and (if (self.allow_private_base_url) url_guard.isHttpUrl(app.base_url) else url_guard.isAcceptableOutboundUrl(app.base_url));
+            try checks.append(ctx.allocator, .{ .name = "base_url", .ok = base_ok, .detail = if (base_ok) app.base_url else "base_url 为空或被 SSRF 策略拒绝" });
+            if (!base_ok) all_ok = false;
+
+            var health_ok = false;
+            if (base_ok) {
+                if (std.fmt.allocPrint(ctx.allocator, "{s}{s}", .{ std.mem.trimEnd(u8, app.base_url, "/"), health_path })) |u| {
+                    var client = zigmodu.http.HttpClient.init(self.svc.allocator, self.svc.io, 2, 2_000);
+                    defer client.deinit();
+                    var req = zigmodu.http.HttpClient.HttpRequest.init(ctx.allocator, "GET", u);
+                    defer req.deinit();
+                    if (client.request(req)) |rv| {
+                        var resp = rv;
+                        defer resp.deinit();
+                        health_ok = resp.status_code >= 200 and resp.status_code < 300;
+                    } else |_| {}
+                } else |_| {}
+            }
+            try checks.append(ctx.allocator, .{ .name = "health", .ok = health_ok, .detail = if (health_ok) "健康检查通过" else "健康检查未通过（sidecar 未启动或 health 路径不对）" });
+            if (!health_ok) all_ok = false;
+
+            const sub_ok = self.svc.isActive(tid, slug) catch false;
+            try checks.append(ctx.allocator, .{ .name = "subscription", .ok = sub_ok, .detail = if (sub_ok) "已订阅/试用中" else "未订阅（代理会 402）" });
+            if (!sub_ok) all_ok = false;
+
+            try ctx.okValue(.{ .ok = all_ok, .checks = checks.items });
         }
 
         fn health(ctx: *http.Context) !void {

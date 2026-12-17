@@ -7,6 +7,7 @@ import {
   getAppConfig,
   getAppHealth,
   getAppLogs,
+  getAppPreflight,
   getAppRuntime,
   listApps,
   registerApp,
@@ -22,6 +23,7 @@ import {
   type AppHealth,
   type AppItem,
   type AppPlanItem,
+  type AppPreflight,
   type AppRuntime,
 } from '#ui/api';
 import AdminCrudPage from '#ui/components/AdminCrudPage';
@@ -116,6 +118,7 @@ function Apps() {
   const [runtime, setRuntime] = createSignal<AppRuntime | null>(null);
   const [logs, setLogs] = createSignal('');
   const [health, setHealth] = createSignal<AppHealth | null>(null);
+  const [preflight, setPreflight] = createSignal<AppPreflight | null>(null);
   const [busy, setBusy] = createSignal(false);
 
   const refreshDetail = async (slugValue: string) => {
@@ -323,6 +326,17 @@ function Apps() {
       return;
     try {
       setHealth(await getAppHealth(d.slug));
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    }
+  };
+
+  const doPreflight = async () => {
+    const d = detail();
+    if (!d)
+      return;
+    try {
+      setPreflight(await getAppPreflight(d.slug));
     } catch (err) {
       feedback.toast(errorText(err), 'error');
     }
@@ -628,11 +642,26 @@ function Apps() {
                     <button type="button" class="btn btn-primary btn-sm" disabled={busy()} onClick={() => void doStart()}>启动</button>
                     <button type="button" class="btn btn-ghost btn-sm" disabled={busy()} onClick={() => void doStop()}>停止</button>
                     <button type="button" class="btn btn-outline btn-sm" onClick={() => void doHealth()}>健康检查</button>
+                    <button type="button" class="btn btn-outline btn-sm" onClick={() => void doPreflight()}>安装检查</button>
                   </div>
                 </Show>
                 <Show when={health()}>
                   <div class="rounded-lg border border-base-300 p-3 text-xs font-mono">
                     {health()!.ok ? 'OK' : 'FAIL'} · status={health()!.status} · {health()!.url}
+                  </div>
+                </Show>
+                <Show when={preflight()}>
+                  <div class="rounded-lg border border-base-300 p-3 text-xs">
+                    <div class="mb-1 font-bold">{preflight()!.ok ? '安装检查通过' : '安装检查未通过'}</div>
+                    <ul class="space-y-1">
+                      <For each={preflight()!.checks}>
+                        {(c) => (
+                          <li class={c.ok ? 'text-success' : 'text-error'}>
+                            {c.ok ? '✓' : '✗'} <span class="font-mono">{c.name}</span> — {c.detail}
+                          </li>
+                        )}
+                      </For>
+                    </ul>
                   </div>
                 </Show>
               </div>

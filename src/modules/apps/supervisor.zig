@@ -58,6 +58,13 @@ pub const Supervisor = struct {
         self.* = undefined;
     }
 
+    /// 解除「手动 stop 抑制」（status 改回 active / 重新注册时让 scheduled 自动拉起）。
+    pub fn clearSuppression(self: *Supervisor, slug: []const u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.clearSuppressedLocked(slug);
+    }
+
     fn clearSuppressedLocked(self: *Supervisor, slug: []const u8) void {
         var i: usize = 0;
         while (i < self.suppressed.items.len) {

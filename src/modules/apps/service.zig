@@ -119,6 +119,8 @@ pub const AppsService = struct {
 
     pub fn remove(self: *AppsService, tenant_id: i64, slug: []const u8) AppsError!void {
         self.store.deleteApp(tenant_id, slug) catch |e| return toAppsError(e);
+        // 连带清除从属数据（避免删 App 后订阅/凭证/配置/订单成孤儿）。
+        self.store.purgeAppData(tenant_id, slug) catch |e| return toAppsError(e);
     }
 
     pub fn listPlans(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppPlanRow {

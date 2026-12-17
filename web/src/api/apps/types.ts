@@ -104,3 +104,14 @@ export interface UpsertPlanRequest {
   price_cents: number
   days: number
 }
+
+export interface AppPreflightCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface AppPreflight {
+  ok: boolean;
+  checks: AppPreflightCheck[];
+}

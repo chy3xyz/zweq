@@ -128,6 +128,17 @@ for f in sys.argv[1:]:
 assert any(i.get("module") == "sanyuan" and i.get("action") == "session:read" for i in items), len(items)
 PY2
 [ $? = 0 ] && ok "manifest.permissions 进 RBAC 权限表" || bad "manifest.permissions 未进权限表"
+
+echo "== preflight（安装前检查） =="
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/preflight")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+names = {c["name"]: c["ok"] for c in d["checks"]}
+assert names.get("manifest") is True and names.get("server.cmd") is True, names
+assert names.get("health") is False and d["ok"] is False, names
+PY2
+[ $? = 0 ] && ok "preflight 初态：manifest ok / health 未起 → ok=false" || bad "preflight 初态不对"
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-manifest","name":"x","manifest":"{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}"}')
 [ "$c" = "400" ] && ok "坏 manifest → 400" || bad "坏 manifest → $c"
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-url","name":"x","base_url":"ftp://evil/x"}')
@@ -275,6 +286,15 @@ assert d["slug"] == "sanyuan-healing" and d["tenant"] == "1", d
 assert d["user"] and d["sig"], d
 PY
 
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/preflight")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+names = {c["name"]: c["ok"] for c in d["checks"]}
+assert d["ok"] is True and names.get("health") is True and names.get("subscription") is True, names
+PY2
+[ $? = 0 ] && ok "preflight 全绿（health + subscription）" || bad "preflight 未全绿"
+
 echo "== cancel → 402 =="
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/cancel")
 [ "$c" = "200" ] && ok "cancel → 200" || bad "cancel → $c"
@@ -360,6 +380,37 @@ c=$(code -X PUT "$BASE/api/v1/modules/$MOD_ID" -H 'Content-Type: application/jso
 c=$(code "$BASE/api/v1/coupons")
 [ "$c" = "200" ] && ok "重新启用后 /coupons → 200" || bad "重新启用后 /coupons → $c"
 
+
+echo "== 停用 → sidecar 停；删除 → 停进程 + 清从属数据 =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/status" -H 'Content-Type: application/json' -d '{"status":"disabled"}')
+[ "$c" = "200" ] && ok "status disabled → 200" || bad "status disabled → $c"
+sleep 1
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["running"] is False, d
+PY2
+[ $? = 0 ] && ok "disabled → sidecar 已停" || bad "disabled 后 sidecar 仍在跑"
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/status" -H 'Content-Type: application/json' -d '{"status":"active"}')
+[ "$c" = "200" ] && ok "status active → 200" || bad "status active → $c"
+c=$(code -X DELETE "$BASE/api/v1/apps/sanyuan-healing")
+[ "$c" = "200" ] && ok "DELETE app → 200" || bad "DELETE app → $c"
+sleep 1
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["running"] is False, d
+PY2
+[ $? = 0 ] && ok "DELETE → sidecar 已停" || bad "DELETE 后 sidecar 仍在跑"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/receipts")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert len(d.get("items", [])) == 0, d
+PY2
+[ $? = 0 ] && ok "DELETE → 从属数据已清（receipts 空）" || bad "DELETE 后 receipts 仍有数据"
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

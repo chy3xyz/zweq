@@ -6,6 +6,7 @@ import {
   appLogsPath,
   appPath,
   appPlansPath,
+  appPreflightPath,
   appRuntimePath,
   appStartPath,
   appSubscribePath,
@@ -20,6 +21,7 @@ describe('apps api paths', () => {
     expect(appSubscribePath('x').endsWith('/api/v1/apps/x/subscribe')).toBe(true);
     expect(appConfigPath('x').endsWith('/api/v1/apps/x/config')).toBe(true);
     expect(appHealthPath('x').endsWith('/api/v1/apps/x/health')).toBe(true);
+    expect(appPreflightPath('x').endsWith('/api/v1/apps/x/preflight')).toBe(true);
     expect(appStartPath('x').endsWith('/api/v1/apps/x/start')).toBe(true);
     expect(appRuntimePath('x').endsWith('/api/v1/apps/x/runtime')).toBe(true);
   });

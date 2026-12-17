@@ -6,6 +6,7 @@ import {
   appLogsPath,
   appPath,
   appPlansPath,
+  appPreflightPath,
   appReceiptsPath,
   appRuntimePath,
   appStartPath,
@@ -23,6 +24,7 @@ import type {
   AppHealth,
   AppItem,
   AppPlanItem,
+  AppPreflight,
   AppReceipt,
   AppRuntime,
   AppSubscription,
@@ -36,6 +38,10 @@ export async function listApps(page = 1, pageSize = 20): Promise<{ list: AppItem
   );
   const list = res.items ?? [];
   return { list, total: res.total ?? list.length, page: res.page ?? page };
+}
+
+export async function getAppPreflight(slug: string): Promise<AppPreflight> {
+  return getEnvelope<AppPreflight>(appPreflightPath(slug));
 }
 
 export async function getApp(slug: string): Promise<AppDetail> {

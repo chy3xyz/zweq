@@ -246,3 +246,21 @@ apps 的写操作（register / plan / subscribe / trial / cancel / set_status / 
 - sidecar 以进程组启动（`pgid=0` → `setpgid(0,0)`），stop 时 `kill(-pid, SIGTERM)` 连子进程一起收。
 - 日志简易轮转：`logs/apps/<slug>.log` 超过 4MB 在下次 spawn 前截断。
 - 健康探针：monitor 线程每 `ZWEQ_APPS_HEALTH_INTERVAL_MS`（默认 15000）GET `{base_url}{server.health}`；连续 3 次失败 → SIGTERM 杀 sidecar（进程组）→ threadMain 走正常重启（带退避）。
+
+
+## 16. 卸载 / 停用语义 + 安装前检查（preflight）
+
+**停用 / 卸载**
+
+- `POST /api/v1/apps/{slug}/status` `{status:"disabled"}` → **停 sidecar**（不再只是代理 404）。
+  改回 `active` → 解除「手动 stop 抑制」→ scheduled tick 自动拉起。
+- `DELETE /api/v1/apps/{slug}` → 停 sidecar + 连带清除从属数据（`app_plan` / `app_subscription` /
+  `app_receipt` / `app_config` / `app_order`，租户维度 `purgeAppData`）。
+- 重新注册同一 slug → `clearSuppression`（否则 scheduled autoStart 会一直跳过它）。
+
+**安装前检查（preflight）**
+
+- `GET /api/v1/apps/{slug}/preflight` → `{ok: bool, checks: [{name, ok, detail}]}`，5 项：
+  `manifest`、`server.cmd`、`base_url`（SSRF 策略）、`health`（2s 超时 GET `{base_url}{server.health}`）、
+  `subscription`（当前是否有效订阅）。
+- 管理端「运行」页加「安装检查」按钮，展示逐项 ✓/✗。
