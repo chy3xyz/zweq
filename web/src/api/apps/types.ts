@@ -142,6 +142,7 @@ export interface AppMarketItem {
   rating_sum: number
   rating_count: number
   rating: number
+  installed?: boolean
   created_at: number
   updated_at: number
 }

@@ -172,3 +172,31 @@ export async function getMarketApp(slug: string): Promise<AppMarketDetail> {
 export async function rateMarketApp(slug: string, stars: number, comment = ''): Promise<unknown> {
   return postEnvelope<unknown>(`${appMarketItemPath(slug)}/rate`, { stars, comment })
 }
+
+export async function installMarketApp(slug: string): Promise<AppInstallResult> {
+  return postEnvelope<AppInstallResult>(appMarketItemPath(slug) + '/install', {})
+}
+
+export async function uploadMarketPackage(slug: string, zip: Blob | ArrayBuffer): Promise<{ slug: string; size: number }> {
+  const { data } = await http.post<ApiEnvelope<{ slug: string; size: number }>>(appMarketItemPath(slug) + '/package', zip, {
+    headers: { 'Content-Type': 'application/zip' },
+    timeout: 120_000,
+  })
+  return unwrapEnvelope(data)
+}
+
+export interface MarketPublishPayload {
+  slug: string
+  name: string
+  summary?: string
+  description?: string
+  category?: string
+  author?: string
+  version?: string
+  homepage?: string
+  price_cents?: number
+}
+
+export async function publishMarketApp(body: MarketPublishPayload): Promise<{ id: number; slug: string }> {
+  return postEnvelope<{ id: number; slug: string }>(appMarketPath(), body)
+}

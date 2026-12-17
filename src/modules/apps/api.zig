@@ -116,6 +116,8 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .POST, .path = "app-market", .handler = http.wrapHandler(Self, marketPublish), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "app-market/{slug}", .handler = http.wrapHandler(Self, marketDetail), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "app-market/{slug}/rate", .handler = http.wrapHandler(Self, marketRate), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .POST, .path = "app-market/{slug}/package", .handler = http.wrapHandler(Self, marketUploadPackage), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "app-market/{slug}/install", .handler = http.wrapHandler(Self, marketInstall), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/upgrade", .handler = http.wrapHandler(Self, upgrade), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}", .handler = http.wrapHandler(Self, detail), .meta = .{ .permission = "apps:read" } },
             .{ .method = .PUT, .path = "apps/{slug}", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
@@ -444,6 +446,7 @@ pub fn AppsApi(comptime Service: type) type {
             rating_sum: i64,
             rating_count: i64,
             rating: f64,
+            installed: bool = false,
             created_at: i64,
             updated_at: i64,
         };
@@ -480,6 +483,7 @@ pub fn AppsApi(comptime Service: type) type {
 
         fn marketList(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const query = Service.MarketQuery{
                 .q = ctx.queryParam("q") orelse "",
@@ -498,7 +502,14 @@ pub fn AppsApi(comptime Service: type) type {
             }
             var dtos = std.ArrayList(MarketItemDto).empty;
             defer dtos.deinit(ctx.allocator);
-            for (page.items) |r| try dtos.append(ctx.allocator, marketItemDto(r));
+            for (page.items) |r| {
+                var d = marketItemDto(r);
+                if (self.svc.get(tid, r.slug) catch null) |app| {
+                    defer app.free(self.svc.allocator);
+                    d.installed = std.mem.eql(u8, app.install_state, "installed");
+                }
+                try dtos.append(ctx.allocator, d);
+            }
 
             // 分类全集（不受当前 category 过滤影响）供前端筛选下拉用。
             var cats = std.ArrayList([]const u8).empty;
@@ -555,7 +566,12 @@ pub fn AppsApi(comptime Service: type) type {
                 my_dto = .{ .stars = my.stars, .comment = my.comment, .created_at = my.created_at };
             }
 
-            try ctx.okValue(.{ .item = marketItemDto(item), .ratings = rdtos.items, .my_rating = my_dto });
+            var idto = marketItemDto(item);
+            if (self.svc.get(tid, slug) catch null) |app| {
+                defer app.free(self.svc.allocator);
+                idto.installed = std.mem.eql(u8, app.install_state, "installed");
+            }
+            try ctx.okValue(.{ .item = idto, .ratings = rdtos.items, .my_rating = my_dto });
         }
 
         const MarketPublishReq = struct {
@@ -649,6 +665,120 @@ pub fn AppsApi(comptime Service: type) type {
             };
             try ctx.okValue(.{ .slug = slug, .stars = req.stars });
             self.auditDo(ctx, "apps.market.rate", slug);
+        }
+
+        /// POST app-market/{slug}/package — 上架者上传安装包（zip body）。
+        fn marketUploadPackage(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const slug = slugOf(ctx) orelse return;
+            const body = ctx.body orelse {
+                try ctx.sendErrorResponse(400, 400, "缺少 zip 请求体（Content-Type: application/zip）");
+                return;
+            };
+            self.svc.saveMarketPackage(slug, body) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "市场上没有这个 App");
+                    return;
+                },
+                error.EmptyPackage => {
+                    try ctx.sendErrorResponse(400, 400, "zip 为空");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            try ctx.okValue(.{ .slug = slug, .size = body.len });
+            self.auditDo(ctx, "apps.market.package", slug);
+        }
+
+        /// POST app-market/{slug}/install — 从市场上该条目的安装包安装（读 .market/<slug>.zip → install）。
+        fn marketInstall(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const out = self.svc.installFromMarket(tid, slug) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "市场上没有这个 App");
+                    return;
+                },
+                error.PackageNotFound => {
+                    try ctx.sendErrorResponse(400, 400, "市场条目还没有安装包（先 POST /package 上传 zip）");
+                    return;
+                },
+                error.EmptyPackage => {
+                    try ctx.sendErrorResponse(400, 400, "zip 为空");
+                    return;
+                },
+                error.PackageBadZip => {
+                    try ctx.sendErrorResponse(400, 400, "zip 不合法");
+                    return;
+                },
+                error.PackageUnsafeEntry => {
+                    try ctx.sendErrorResponse(400, 400, "zip 含不安全路径（绝对路径 / .. / 反斜杠）");
+                    return;
+                },
+                error.PackageTooLarge => {
+                    try ctx.sendErrorResponse(413, 413, "zip 过大（解压后 >128MB 或 >20000 条目）");
+                    return;
+                },
+                error.PackageNoManifest => {
+                    try ctx.sendErrorResponse(400, 400, "包内缺 manifest.json");
+                    return;
+                },
+                error.PackageInvalidManifest => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.json 不合法");
+                    return;
+                },
+                error.InvalidSlug => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.slug 不合法（小写字母/数字/-/_，≤64）");
+                    return;
+                },
+                error.InvalidName => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.name 为空");
+                    return;
+                },
+                error.AlreadyInstalled => {
+                    try ctx.sendErrorResponse(409, 409, "该 App 已安装");
+                    return;
+                },
+                error.InstallFailed => {
+                    try ctx.sendErrorResponse(500, 500, "安装失败（迁移出错，install_state=failed）");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            defer self.svc.allocator.free(out.slug);
+
+            if (self.svc.get(tid, out.slug) catch null) |row| {
+                defer row.free(self.svc.allocator);
+                if (self.role_store) |rs| {
+                    if (manifest_mod.parse(ctx.allocator, row.manifest)) |parsed| {
+                        defer parsed.deinit();
+                        if (parsed.value.permissions.len > 0) {
+                            _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
+                                std.log.warn("[apps] market install 权限补种失败 slug={s} err={s}", .{ out.slug, @errorName(err) });
+                            };
+                        }
+                    } else |_| {}
+                }
+                if (self.supervisor) |sup| {
+                    sup.clearSuppression(out.slug);
+                    sup.start(out.slug, row.manifest, row.base_url) catch |err| switch (err) {
+                        error.NoServerCmd => {},
+                        error.InvalidManifest => {},
+                        error.ShuttingDown => {},
+                        else => std.log.warn("[apps] market install 后启动 sidecar 失败 slug={s} err={s}", .{ out.slug, @errorName(err) }),
+                    };
+                }
+            }
+
+            try ctx.okValue(.{ .slug = out.slug, .files = out.files, .migrations = out.migrations, .install_state = "installed" });
+            self.auditDo(ctx, "apps.market.install", out.slug);
         }
 
         fn register(ctx: *http.Context) !void {

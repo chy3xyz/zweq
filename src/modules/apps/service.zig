@@ -513,6 +513,26 @@ pub const AppsService = struct {
         return self.store.getMarketRating(tenant_id, slug) catch |e| db_mod.toServiceError(e);
     }
 
+    /// 市场上架者上传安装包（存 <install_dir>/.market/<slug>.zip）。
+    pub fn saveMarketPackage(self: *AppsService, slug: []const u8, zip_bytes: []const u8) !void {
+        const opt = self.store.getMarketItem(slug) catch |e| return db_mod.toServiceError(e);
+        const item = opt orelse return error.NotFound;
+        item.free(self.allocator);
+        return installer.saveMarketPackage(self.allocator, self.io, self.install_dir, slug, zip_bytes);
+    }
+
+    /// 从市场安装：读 .market/<slug>.zip → 走 install 流程 → installs +1。
+    pub fn installFromMarket(self: *AppsService, tenant_id: i64, slug: []const u8) !installer.Outcome {
+        const opt = self.store.getMarketItem(slug) catch |e| return db_mod.toServiceError(e);
+        const item = opt orelse return error.NotFound;
+        item.free(self.allocator);
+        const bytes = try installer.loadMarketPackage(self.allocator, self.io, self.install_dir, slug);
+        defer self.allocator.free(bytes);
+        const out = try installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, bytes, self.now());
+        self.bumpMarketInstall(slug);
+        return out;
+    }
+
     /// 安装成功后安装量 +1（市场里有该 slug 才计）；失败只 log。
     pub fn bumpMarketInstall(self: *AppsService, slug: []const u8) void {
         self.store.bumpMarketInstalls(slug, self.now()) catch |err| {
@@ -530,7 +550,6 @@ fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
     }
     return false;
 }
-
 
 fn toAppsError(e: anyerror) AppsError {
     return switch (e) {

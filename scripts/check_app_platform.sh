@@ -645,6 +645,63 @@ assert d["items"][0]["slug"] == "pkgapp" and d["items"][0]["installs"] == 1, d["
 PY2
 [ $? = 0 ] && ok "install 后 installs=1；sort=rating → pkgapp 第一" || bad "安装量/评分排序不对"
 
+echo "== 市场一键安装：上架→上传安装包→install→installed =="
+python3 - "$TMP" <<'PY'
+import json, zipfile, sys
+tmp = sys.argv[1]
+port = 38513
+install_dir = f"{tmp}/apps-install"
+manifest = {
+    "slug": "marketapp", "name": "市场安装 App", "version": "1.0.0",
+    "trial_days": 3, "base_url": f"http://127.0.0.1:{port}", "secret": "s5",
+    "server": {"cmd": f"python3 {install_dir}/marketapp/side.py {port}", "health": "/healthz"},
+}
+side = '''from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, sys
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True, "market": True}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_POST = do_GET
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+'''
+migration = "CREATE TABLE IF NOT EXISTS marketapp_demo (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);\nINSERT INTO marketapp_demo (name) VALUES ('mkt');\n"
+with zipfile.ZipFile(f"{tmp}/marketapp.zip", "w") as z:
+    z.writestr("manifest.json", json.dumps(manifest))
+    z.writestr("side.py", side)
+    z.writestr("migrations/001_init.sql", migration)
+PY
+c=$(code -X POST "$BASE/api/v1/app-market" -H 'Content-Type: application/json' -d '{"slug":"marketapp","name":"市场安装 App","summary":"一键安装测试","category":"工具"}')
+[ "$c" = "200" ] && ok "上架 marketapp → 200" || bad "上架 marketapp → $c"
+c=$(code -X POST "$BASE/api/v1/app-market/marketapp/install")
+[ "$c" = "400" ] && ok "未上传安装包 → 400" || bad "未上传安装包 → $c"
+c=$(code -X POST "$BASE/api/v1/app-market/marketapp/package" -H 'Content-Type: application/zip' --data-binary @"$TMP/marketapp.zip")
+[ "$c" = "200" ] && ok "上传市场安装包 → 200" || bad "上传市场安装包 → $c ($(cat "$TMP/out.json"))"
+c=$(code -X POST "$BASE/api/v1/app-market/marketapp/install")
+[ "$c" = "200" ] && ok "市场一键安装 → 200" || bad "市场一键安装 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/app-market/marketapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["item"]["installed"] is True and d["item"]["installs"] == 1, d["item"]
+PY2
+[ $? = 0 ] && ok "市场详情：installed=true / installs=1" || bad "市场详情 installed 不对"
+c=$(code "$BASE/api/v1/apps/marketapp/runtime")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["running"] is True, d
+PY2
+[ $? = 0 ] && ok "市场安装后 sidecar running" || bad "市场安装后 sidecar 没起"
+c=$(code -X POST "$BASE/api/v1/apps/marketapp/trial")
+c=$(code "$BASE/api/v1/apps/marketapp/x/ping")
+[ "$c" = "200" ] && ok "市场安装 App trial 后代理 → 200" || bad "市场安装 App 代理 → $c"
+c=$(code -X POST "$BASE/api/v1/app-market/marketapp/install")
+[ "$c" = "409" ] && ok "已安装再装 → 409" || bad "已安装再装 → $c"
+
+
 
 
 echo "== shutdown leak gate =="

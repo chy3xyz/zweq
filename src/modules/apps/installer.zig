@@ -316,3 +316,26 @@ fn runMigrations(
     }
     return applied;
 }
+
+/// 市场上架者上传的安装包：存到 <root>/.market/<slug>.zip。
+pub fn saveMarketPackage(allocator: std.mem.Allocator, io: std.Io, root: []const u8, slug: []const u8, zip_bytes: []const u8) !void {
+    if (zip_bytes.len == 0) return error.EmptyPackage;
+    const cwd = std.Io.Dir.cwd();
+    const dir = try std.fmt.allocPrint(allocator, "{s}/.market", .{root});
+    defer allocator.free(dir);
+    try cwd.createDirPath(io, dir);
+    const p = try std.fmt.allocPrint(allocator, "{s}/{s}.zip", .{ dir, slug });
+    defer allocator.free(p);
+    try cwd.writeFile(io, .{ .sub_path = p, .data = zip_bytes });
+}
+
+/// 读市场上该 slug 的安装包；没有 → PackageNotFound。
+pub fn loadMarketPackage(allocator: std.mem.Allocator, io: std.Io, root: []const u8, slug: []const u8) ![]u8 {
+    const cwd = std.Io.Dir.cwd();
+    const p = try std.fmt.allocPrint(allocator, "{s}/.market/{s}.zip", .{ root, slug });
+    defer allocator.free(p);
+    return cwd.readFileAlloc(io, p, allocator, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return error.PackageNotFound,
+        else => return err,
+    };
+}

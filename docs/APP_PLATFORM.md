@@ -328,3 +328,13 @@ side.py ...              # sidecar 文件
 **安装量**：`install` 成功后 `bumpMarketInstall(slug)`（市场里有该 slug 才计）→ `installs` +1。
 
 **管理端**：`/app-market` 页面 —— 搜索框 / 分类下拉 / 排序 / 真分页 / 「详情 · 评分」弹窗（我的评分 + 提交 + 最近评分）。
+
+
+## 20. 市场一键安装 + 上架
+
+- `POST /api/v1/app-market/{slug}/package`（zip body，apps:write）→ 上架者上传安装包，存 `<install_dir>/.market/<slug>.zip`。
+- `POST /api/v1/app-market/{slug}/install`（apps:write）→ 读该 zip → 走 `installer.install`（校验/解压/迁移/状态机）→ 权限补种 + 起 sidecar → `installs +1`。
+  未上传包 → 400；已安装 → 409；其余错误与 `/apps/install` 一致。
+- 市场列表/详情条目的 DTO 加 `installed`（当前租户是否已安装：`app.install_state == installed`）。
+- 管理端：市场页「上架 App」表单（slug/名称/分类/作者/版本/简介/描述 → POST app-market）；
+  详情弹窗加「安装」按钮 + 「上传 / 替换安装包（zip）」文件选择。

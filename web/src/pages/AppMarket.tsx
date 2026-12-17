@@ -2,13 +2,17 @@ import { For, Show, createSignal } from 'solid-js';
 
 import {
   getMarketApp,
+  installMarketApp,
   listMarketApps,
+  publishMarketApp,
   rateMarketApp,
+  uploadMarketPackage,
   type AppMarketDetail,
   type AppMarketItem,
 } from '#ui/api';
 import BaseModal from '#ui/components/BaseModal';
 import DataTable, { type Column } from '#ui/components/DataTable';
+import FormModal from '#ui/components/FormModal';
 import { useFeedback, usePaged } from '#ui/hooks';
 
 const SORTS = [
@@ -79,13 +83,99 @@ function AppMarket() {
     }
   };
 
+  // ── 上架 ─────────────────────────────────────────────
+  const [pubOpen, setPubOpen] = createSignal(false);
+  const [pubBusy, setPubBusy] = createSignal(false);
+  const [pubErr, setPubErr] = createSignal<string | null>(null);
+  const [pSlug, setPSlug] = createSignal('');
+  const [pName, setPName] = createSignal('');
+  const [pSummary, setPSummary] = createSignal('');
+  const [pCategory, setPCategory] = createSignal('general');
+  const [pAuthor, setPAuthor] = createSignal('');
+  const [pVersion, setPVersion] = createSignal('1.0.0');
+  const [pDesc, setPDesc] = createSignal('');
+
+  const openPublish = () => {
+    setPubErr(null);
+    setPubOpen(true);
+  };
+
+  const submitPublish = async (e: SubmitEvent) => {
+    e.preventDefault();
+    if (pubBusy())
+      return;
+    setPubBusy(true);
+    setPubErr(null);
+    try {
+      await publishMarketApp({
+        slug: pSlug().trim(),
+        name: pName().trim(),
+        summary: pSummary().trim(),
+        description: pDesc().trim(),
+        category: pCategory().trim() || 'general',
+        author: pAuthor().trim(),
+        version: pVersion().trim() || '1.0.0',
+      });
+      setPubOpen(false);
+      feedback.toast('已上架 ' + pSlug().trim());
+      await paged.reload();
+    } catch (err) {
+      setPubErr(errorText(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  // ── 市场安装 / 上传安装包 ──────────────────────────────
+  const [pkgBusy, setPkgBusy] = createSignal(false);
+
+  const doMarketInstall = async () => {
+    const d = detail();
+    if (!d || busy())
+      return;
+    setBusy(true);
+    try {
+      const res = await installMarketApp(d.item.slug);
+      feedback.toast('已安装 ' + res.slug);
+      setDetail(await getMarketApp(d.item.slug));
+      await paged.reload();
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onUploadMarketPackage = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const d = detail();
+    const f = e.currentTarget.files?.[0];
+    if (!d || !f)
+      return;
+    setPkgBusy(true);
+    try {
+      const res = await uploadMarketPackage(d.item.slug, f);
+      feedback.toast('安装包已上传（' + res.size + ' 字节）');
+      e.currentTarget.value = '';
+      setDetail(await getMarketApp(d.item.slug));
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      setPkgBusy(false);
+    }
+  };
+
   const columns: Column<AppMarketItem>[] = [
     {
       key: 'name',
       title: '名称',
       render: (a) => (
         <div>
-          <div class="font-medium">{a.name}</div>
+          <div class="font-medium">
+            {a.name}
+            <Show when={a.installed}>
+              <span class="badge badge-success badge-xs ml-1">已安装</span>
+            </Show>
+          </div>
           <div class="font-mono text-xs text-base-content/50">
             {a.slug} · v{a.version}
           </div>
@@ -153,6 +243,9 @@ function AppMarket() {
           刷新
         </button>
         <span class="text-xs text-base-content/50">共 {paged.total()} 条</span>
+        <button type="button" class="btn btn-primary btn-sm ml-auto" onClick={openPublish}>
+          上架 App
+        </button>
       </div>
 
       <DataTable
@@ -232,6 +325,26 @@ function AppMarket() {
               </button>
             </div>
 
+            <div class="flex flex-wrap items-center gap-2 border-t border-base-200 pt-3">
+              <Show when={detail()!.item.installed} fallback={
+                <button type="button" class="btn btn-primary btn-sm" disabled={busy()} onClick={() => void doMarketInstall()}>
+                  安装
+                </button>
+              }>
+                <span class="badge badge-success">已安装</span>
+              </Show>
+              <label class="form-control">
+                <span class="label-text mb-1 text-xs">上传 / 替换安装包（zip）</span>
+                <input
+                  type="file"
+                  accept=".zip,application/zip"
+                  class="file-input file-input-bordered file-input-sm"
+                  disabled={pkgBusy()}
+                  onChange={(e) => void onUploadMarketPackage(e)}
+                />
+              </label>
+            </div>
+
             <div>
               <div class="mb-1 text-xs text-base-content/60">最近评分</div>
               <Show
@@ -253,6 +366,47 @@ function AppMarket() {
           </div>
         </Show>
       </BaseModal>
+      <FormModal
+        open={pubOpen()}
+        title="上架 App"
+        onSubmit={(e) => void submitPublish(e)}
+        onClose={() => setPubOpen(false)}
+        submitting={pubBusy()}
+        error={pubErr()}
+        submitLabel="上架"
+        size="lg"
+      >
+        <div class="grid grid-cols-2 gap-3">
+          <label class="form-control">
+            <span class="label-text mb-1">slug</span>
+            <input class="input input-bordered input-sm" value={pSlug()} onInput={(e) => setPSlug(e.currentTarget.value)} required />
+          </label>
+          <label class="form-control">
+            <span class="label-text mb-1">名称</span>
+            <input class="input input-bordered input-sm" value={pName()} onInput={(e) => setPName(e.currentTarget.value)} required />
+          </label>
+          <label class="form-control">
+            <span class="label-text mb-1">分类</span>
+            <input class="input input-bordered input-sm" value={pCategory()} onInput={(e) => setPCategory(e.currentTarget.value)} />
+          </label>
+          <label class="form-control">
+            <span class="label-text mb-1">作者</span>
+            <input class="input input-bordered input-sm" value={pAuthor()} onInput={(e) => setPAuthor(e.currentTarget.value)} />
+          </label>
+          <label class="form-control">
+            <span class="label-text mb-1">版本</span>
+            <input class="input input-bordered input-sm" value={pVersion()} onInput={(e) => setPVersion(e.currentTarget.value)} />
+          </label>
+          <label class="form-control">
+            <span class="label-text mb-1">简介</span>
+            <input class="input input-bordered input-sm" value={pSummary()} onInput={(e) => setPSummary(e.currentTarget.value)} />
+          </label>
+        </div>
+        <label class="form-control">
+          <span class="label-text mb-1">描述</span>
+          <textarea class="textarea textarea-bordered textarea-sm" rows={4} value={pDesc()} onInput={(e) => setPDesc(e.currentTarget.value)} />
+        </label>
+      </FormModal>
     </div>
   );
 }
