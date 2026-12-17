@@ -238,6 +238,14 @@ PY
 
 c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping?a=1")
 [ "$c" = "200" ] && ok "代理 → 200" || bad "代理 → $c ($(cat "$TMP/out.json"))"
+curl -s "$BASE/metrics" -o "$TMP/metrics.txt"
+python3 - "$TMP/metrics.txt" <<'PY2'
+import re, sys
+text = open(sys.argv[1]).read()
+m = re.search(r"^zweq_app_proxy_requests_total (\d+)$", text, re.M)
+assert m and int(m.group(1)) >= 1, text[:200]
+PY2
+[ $? = 0 ] && ok "app proxy metrics 导出" || bad "app proxy metrics 缺失"
 python3 - "$TMP/out.json" <<'PY' && ok "代理透传身份头 + HMAC" || bad "代理响应缺字段"
 import json, sys
 d = json.load(open(sys.argv[1]))

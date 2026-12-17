@@ -28,6 +28,9 @@
 | `zweq_tasks_failed_total` | counter 语义 | 后台任务失败累计（处理成功为 `zweq_tasks_processed_total`） |
 | `zweq_rate_limit_rejections_total` | counter | 限流 429 拒绝累计 |
 | `zweq_db_errors_total{class="capacity|transient|constraint|statement|client|bug"}` | counter | DB 错误按 zent 六分类累计（handler 兜底 + 上抛闸门两条路径） |
+| `zweq_app_proxy_requests_total` | counter | App 反向代理成功转发到 sidecar 的请求数 |
+| `zweq_app_proxy_blocked_total` | counter | App 代理被闸门拦下（402 未订阅 / 403 无 apps:use / 429 限流） |
+| `zweq_app_proxy_upstream_errors_total` | counter | App 代理上游不可达（502） |
 | `zweq_uptime_seconds` | gauge | 进程运行时长 |
 
 注：`up` 不是应用导出的，是 Prometheus 抓取健康状态自带的指标。

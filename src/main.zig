@@ -118,6 +118,35 @@ const CleanupCtx = struct {
     audit_retention_seconds: i64,
 };
 
+/// App sidecar 托管的领导选举：cron_locks 租约 `apps.supervisor` 只让一个实例跑
+/// supervisor 自动拉起（多实例部署时避免同一 sidecar 被起两次）。
+const AppsSupervisorCtx = struct {
+    svc: *apps.service.AppsService,
+    sup: *apps.supervisor.Supervisor,
+    tenant_id: i64,
+};
+
+fn jobAppsSupervisor(ctx: ?*anyopaque) void {
+    const c: *AppsSupervisorCtx = @ptrCast(@alignCast(ctx orelse return));
+    const rows = c.svc.list(c.tenant_id) catch |err| {
+        std.log.warn("[apps] supervisor tick: 列 App 失败 {s}", .{@errorName(err)});
+        return;
+    };
+    defer {
+        for (rows) |r| r.free(c.svc.allocator);
+        c.svc.allocator.free(rows);
+    }
+    for (rows) |r| {
+        if (!std.mem.eql(u8, r.status, "active")) continue;
+        c.sup.autoStart(r.slug, r.manifest) catch |err| switch (err) {
+            error.NoServerCmd => {},
+            error.InvalidManifest => {},
+            error.ShuttingDown => {},
+            else => std.log.warn("[apps] sidecar 自动拉起失败 slug={s} err={s}", .{ r.slug, @errorName(err) }),
+        };
+    }
+}
+
 fn jobTokensCleanup(ctx: ?*anyopaque) void {
     const c: *CleanupCtx = @ptrCast(@alignCast(ctx orelse return));
     const now = zigmodu.time.wallClockSeconds(c.io);
@@ -441,6 +470,11 @@ pub fn main(init: std.process.Init) !void {
         .notification_max_age = 30 * 24 * 3600,
         .audit_retention_seconds = cfg.audit_retention_days * 24 * 3600,
     };
+    var apps_supervisor_ctx = AppsSupervisorCtx{
+        .svc = &apps_svc,
+        .sup = &apps_supervisor,
+        .tenant_id = default_tenant_id,
+    };
     var scheduled_jobs = [_]scheduled.ScheduledJob{
         .{
             .name = "tokens.cleanup",
@@ -459,6 +493,13 @@ pub fn main(init: std.process.Init) !void {
             .interval_seconds = 24 * 3600,
             .run = jobAuditPrune,
             .ctx = &cleanup_ctx,
+        },
+        .{
+            // 多实例领导选举：cron_locks 租约只让一个实例跑这个 job（见 jobAppsSupervisor）。
+            .name = "apps.supervisor",
+            .interval_seconds = 30,
+            .run = jobAppsSupervisor,
+            .ctx = &apps_supervisor_ctx,
         },
     };
     var scheduled_runner = scheduled.ScheduledRunner{
@@ -645,19 +686,7 @@ pub fn main(init: std.process.Init) !void {
     apps_api.withPayment(&payment_svc, &setting_store);
     apps_api.withBaseUrlPolicy(cfg.apps_allow_private_base_url);
     apps_api.withPermissionStore(&role_store);
-    // 启动期把「已启用 + manifest 声明 server.cmd」的 App sidecar 拉起来（default tenant）。
-    if (apps_svc.list(default_tenant_id)) |app_rows| {
-        for (app_rows) |r| {
-            if (!std.mem.eql(u8, r.status, "active")) continue;
-            apps_supervisor.start(r.slug, r.manifest) catch |err| switch (err) {
-                error.NoServerCmd => {},
-                error.InvalidManifest => {},
-                else => std.log.warn("[apps] 启动期 sidecar 启动失败 slug={s} err={s}", .{ r.slug, @errorName(err) }),
-            };
-        }
-        for (app_rows) |r| r.free(apps_svc.allocator);
-        apps_svc.allocator.free(app_rows);
-    } else |_| {}
+    // App sidecar 自动拉起已改由 scheduled job「apps.supervisor」负责（带 cron_locks 领导锁）。
     var audit_api = audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)).init(&audit_svc, &user_svc);
     var mail_template_api = mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)).init(&template_svc, &user_svc);
     var ai_api = ai.api.AiApi(@TypeOf(ai_svc), @TypeOf(user_svc)).init(&ai_svc, &user_svc);

@@ -19,6 +19,11 @@ const url_guard = @import("../http/url_guard.zig");
 
 const PREFIX = "/api/v1/apps/";
 
+/// /metrics 用的进程级计数器（与 rate_limit.rejections_total 同风格，只增）。
+pub var proxy_requests_total = std.atomic.Value(u64).init(0);
+pub var proxy_blocked_total = std.atomic.Value(u64).init(0);
+pub var proxy_upstream_errors_total = std.atomic.Value(u64).init(0);
+
 const State = struct {
     var svc: ?*apps.service.AppsService = null;
     var default_tenant_id: i64 = 1;
@@ -94,10 +99,12 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
         return next(ctx);
     };
     if (!active) {
+        _ = proxy_blocked_total.fetchAdd(1, .monotonic);
         try ctx.sendErrorResponse(402, 402, "未订阅该 App 或订阅已过期，请先开通");
         return;
     }
     if (!ctx.permissionMatches("apps:use")) {
+        _ = proxy_blocked_total.fetchAdd(1, .monotonic);
         try ctx.sendErrorResponse(403, 403, "无该 App 的调用权限（apps:use）");
         return;
     }
@@ -112,6 +119,7 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
     // 代理调用限流（per-IP）：proxy 是全局中间件、不走 v1 scope 的 limiter。
     if (State.limiter) |lim| {
         if (!allowByRate(ctx, lim)) {
+            _ = proxy_blocked_total.fetchAdd(1, .monotonic);
             try ctx.sendErrorResponse(429, 429, "Too Many Requests");
             return;
         }
@@ -153,11 +161,13 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
 
     var resp = client.request(req) catch |err| {
         std.log.warn("[app-proxy] 上游不可达 slug={s} url={s} err={s}", .{ slug, url, @errorName(err) });
+        _ = proxy_upstream_errors_total.fetchAdd(1, .monotonic);
         try ctx.sendErrorResponse(502, 502, "App 上游不可达");
         return;
     };
     defer resp.deinit();
 
+    _ = proxy_requests_total.fetchAdd(1, .monotonic);
     try ctx.text(resp.status_code, resp.body);
     if (resp.headers.get("content-type")) |ct| {
         ctx.setHeader("Content-Type", ct) catch {};

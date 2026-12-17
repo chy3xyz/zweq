@@ -10,6 +10,7 @@ const task_service = @import("../modules/task/service.zig");
 const db_mod = @import("../db.zig");
 const rate_limit = @import("rate_limit.zig");
 const db_error = @import("db_error.zig");
+const app_proxy = @import("app_proxy.zig");
 
 /// 请求耗时直方图桶边界（秒，Prometheus 惯例）。le 标签用 comptime 字符串
 /// 常量导出，保证格式稳定（`0.1` 而非 `0.100000`）。
@@ -182,6 +183,18 @@ pub const Metrics = struct {
         try buf.print(allocator, "# HELP zweq_rate_limit_rejections_total Requests rejected with HTTP 429 by the rate limiters.\n", .{});
         try buf.print(allocator, "# TYPE zweq_rate_limit_rejections_total counter\n", .{});
         try buf.print(allocator, "zweq_rate_limit_rejections_total {d}\n", .{rate_limit.rejections_total.load(.monotonic)});
+
+        // App 反向代理计数（app_proxy.zig 累加）：转发成功 / 被闸门拦（402/403/429）/
+        // 上游不可达（502）。
+        try buf.print(allocator, "# HELP zweq_app_proxy_requests_total App proxy requests forwarded to a sidecar.\n", .{});
+        try buf.print(allocator, "# TYPE zweq_app_proxy_requests_total counter\n", .{});
+        try buf.print(allocator, "zweq_app_proxy_requests_total {d}\n", .{app_proxy.proxy_requests_total.load(.monotonic)});
+        try buf.print(allocator, "# HELP zweq_app_proxy_blocked_total App proxy requests blocked by subscription/permission/rate gate.\n", .{});
+        try buf.print(allocator, "# TYPE zweq_app_proxy_blocked_total counter\n", .{});
+        try buf.print(allocator, "zweq_app_proxy_blocked_total {d}\n", .{app_proxy.proxy_blocked_total.load(.monotonic)});
+        try buf.print(allocator, "# HELP zweq_app_proxy_upstream_errors_total App proxy requests whose sidecar was unreachable.\n", .{});
+        try buf.print(allocator, "# TYPE zweq_app_proxy_upstream_errors_total counter\n", .{});
+        try buf.print(allocator, "zweq_app_proxy_upstream_errors_total {d}\n", .{app_proxy.proxy_upstream_errors_total.load(.monotonic)});
         // 数据库连接池指标:sqlite / postgres 都经 zent ConnPool(见 db.zig,
         // sqlite 非 :memory: 时 max=8),故两种驱动都导出;未注入来源时整段跳过。
         if (self.pool_stats_fn) |poolStats| {

@@ -19,6 +19,8 @@ pub const Supervisor = struct {
     stopping: std.atomic.Value(bool) = .init(false),
     /// sidecar stdout/stderr 日志目录（每次 spawn 追加到 <log_dir>/<slug>.log）。
     log_dir: []const u8 = "logs/apps",
+    /// 被手动 stop 的 slug：scheduled 自动拉起（autoStart）跳过，直到显式 start。
+    suppressed: std.ArrayList([]u8) = .empty,
 
     pub const Entry = struct {
         sup: *Supervisor,
@@ -44,8 +46,34 @@ pub const Supervisor = struct {
 
     pub fn deinit(self: *Supervisor) void {
         self.stopAll();
+        for (self.suppressed.items) |s| self.allocator.free(s);
+        self.suppressed.deinit(self.allocator);
         self.entries.deinit(self.allocator);
         self.* = undefined;
+    }
+
+    fn clearSuppressedLocked(self: *Supervisor, slug: []const u8) void {
+        var i: usize = 0;
+        while (i < self.suppressed.items.len) {
+            if (std.mem.eql(u8, self.suppressed.items[i], slug)) {
+                self.allocator.free(self.suppressed.items[i]);
+                _ = self.suppressed.swapRemove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// 自动拉起（scheduled 领导锁 tick）：被手动 stop 过的 slug 跳过，直到显式 start。
+    pub fn autoStart(self: *Supervisor, slug: []const u8, manifest_json: []const u8) !void {
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            for (self.suppressed.items) |s| {
+                if (std.mem.eql(u8, s, slug)) return;
+            }
+        }
+        return self.start(slug, manifest_json);
     }
 
     fn findLocked(self: *Supervisor, slug: []const u8) ?*Entry {
@@ -61,6 +89,8 @@ pub const Supervisor = struct {
 
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        // 显式 start：解除之前手动 stop 的抑制。
+        self.clearSuppressedLocked(slug);
         if (self.findLocked(slug) != null) return;
 
         var parsed = manifest_mod.parse(self.allocator, manifest_json) catch return error.InvalidManifest;
@@ -114,6 +144,18 @@ pub const Supervisor = struct {
             const e = self.entries.orderedRemove(i);
             self.mutex.unlock(self.io);
             self.stopAndFree(e);
+            // 记录手动 stop：scheduled 自动拉起跳过该 slug（直到显式 start）。
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            var exists = false;
+            for (self.suppressed.items) |s| {
+                if (std.mem.eql(u8, s, slug)) exists = true;
+            }
+            if (!exists) {
+                if (self.allocator.dupe(u8, slug)) |copy| {
+                    self.suppressed.append(self.allocator, copy) catch self.allocator.free(copy);
+                } else |_| {}
+            }
         } else {
             self.mutex.unlock(self.io);
         }
