@@ -26,6 +26,8 @@ const AppDto = struct {
     plan_code: []const u8,
     expires_at: i64,
     active: bool,
+    install_state: []const u8,
+    install_error: []const u8,
 };
 
 const PlanDto = struct {
@@ -109,6 +111,7 @@ pub fn AppsApi(comptime Service: type) type {
         pub const routes: []const http.RouteSpec(Self) = &.{
             .{ .method = .GET, .path = "apps", .handler = http.wrapHandler(Self, list), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "apps", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "apps/install", .handler = http.wrapHandler(Self, install), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}", .handler = http.wrapHandler(Self, detail), .meta = .{ .permission = "apps:read" } },
             .{ .method = .PUT, .path = "apps/{slug}", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
             .{ .method = .DELETE, .path = "apps/{slug}", .handler = http.wrapHandler(Self, remove), .meta = .{ .permission = "apps:write" } },
@@ -220,9 +223,97 @@ pub fn AppsApi(comptime Service: type) type {
                     .plan_code = plan_code,
                     .expires_at = expires_at,
                     .active = active,
+                    .install_state = r.install_state,
+                    .install_error = r.install_error,
                 });
             }
             try ctx.okValue(.{ .items = dtos.items, .total = paged.total, .page = params.page, .page_size = params.page_size });
+        }
+
+        /// POST /api/v1/apps/install — 上传 App 包（zip body）→ 解压 → 迁移 → 起 sidecar。
+        fn install(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const body = ctx.body orelse {
+                try ctx.sendErrorResponse(400, 400, "缺少 zip 请求体（Content-Type: application/zip）");
+                return;
+            };
+            const out = self.svc.installPackage(tid, body) catch |err| switch (err) {
+                error.EmptyPackage => {
+                    try ctx.sendErrorResponse(400, 400, "zip 为空");
+                    return;
+                },
+                error.PackageBadZip => {
+                    try ctx.sendErrorResponse(400, 400, "zip 不合法");
+                    return;
+                },
+                error.PackageUnsafeEntry => {
+                    try ctx.sendErrorResponse(400, 400, "zip 含不安全路径（绝对路径 / .. / 反斜杠）");
+                    return;
+                },
+                error.PackageTooLarge => {
+                    try ctx.sendErrorResponse(413, 413, "zip 过大（解压后 >128MB 或 >20000 条目）");
+                    return;
+                },
+                error.PackageNoManifest => {
+                    try ctx.sendErrorResponse(400, 400, "包内缺 manifest.json");
+                    return;
+                },
+                error.PackageInvalidManifest => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.json 不合法");
+                    return;
+                },
+                error.InvalidSlug => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.slug 不合法（小写字母/数字/-/_，≤64）");
+                    return;
+                },
+                error.InvalidName => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.name 为空");
+                    return;
+                },
+                error.AlreadyInstalled => {
+                    try ctx.sendErrorResponse(409, 409, "该 App 已安装");
+                    return;
+                },
+                error.InstallFailed => {
+                    try ctx.sendErrorResponse(500, 500, "安装失败（迁移出错，install_state=failed）");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            defer self.svc.allocator.free(out.slug);
+
+            // 安装完成：权限补种 + 起 sidecar。
+            if (self.svc.get(tid, out.slug) catch null) |row| {
+                defer row.free(self.svc.allocator);
+                if (self.role_store) |rs| {
+                    if (manifest_mod.parse(ctx.allocator, row.manifest)) |parsed| {
+                        defer parsed.deinit();
+                        if (parsed.value.permissions.len > 0) {
+                            _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
+                                std.log.warn("[apps] install 权限补种失败 slug={s} err={s}", .{ out.slug, @errorName(err) });
+                            };
+                        }
+                    } else |_| {}
+                }
+                if (self.supervisor) |sup| {
+                    sup.clearSuppression(out.slug);
+                    sup.start(out.slug, row.manifest, row.base_url) catch |err| switch (err) {
+                        error.NoServerCmd => {},
+                        error.InvalidManifest => {},
+                        error.ShuttingDown => {},
+                        else => std.log.warn("[apps] install 后启动 sidecar 失败 slug={s} err={s}", .{ out.slug, @errorName(err) }),
+                    };
+                }
+            }
+
+            var abuf: [200]u8 = undefined;
+            const adet = std.fmt.bufPrint(&abuf, "install app {s}", .{out.slug}) catch "";
+            try ctx.okValue(.{ .slug = out.slug, .files = out.files, .migrations = out.migrations, .install_state = "installed" });
+            self.auditDo(ctx, "apps.install", adet);
         }
 
         fn register(ctx: *http.Context) !void {
@@ -335,6 +426,8 @@ pub fn AppsApi(comptime Service: type) type {
                 .status = r.status,
                 .trial_days = r.trial_days,
                 .manifest = r.manifest,
+                .install_state = r.install_state,
+                .install_error = r.install_error,
                 .plans = plan_dtos.items,
                 .subscription = sub_dto,
             });

@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -22,6 +22,8 @@ pub const AppRow = struct {
     status: []const u8,
     trial_days: i64,
     manifest: []const u8,
+    install_state: []const u8,
+    install_error: []const u8,
     created_at: i64,
     updated_at: i64,
 
@@ -34,6 +36,8 @@ pub const AppRow = struct {
         allocator.free(self.secret);
         allocator.free(self.status);
         allocator.free(self.manifest);
+        allocator.free(self.install_state);
+        allocator.free(self.install_error);
     }
 };
 
@@ -167,6 +171,10 @@ pub const AppsStore = struct {
         errdefer self.allocator.free(status);
         const manifest = try self.allocator.dupe(u8, e.manifest);
         errdefer self.allocator.free(manifest);
+        const install_state = try self.allocator.dupe(u8, e.install_state);
+        errdefer self.allocator.free(install_state);
+        const install_error = try self.allocator.dupe(u8, e.install_error);
+        errdefer self.allocator.free(install_error);
         return .{
             .id = e.id,
             .tenant_id = e.tenant_id,
@@ -179,6 +187,8 @@ pub const AppsStore = struct {
             .status = status,
             .trial_days = e.trial_days,
             .manifest = manifest,
+            .install_state = install_state,
+            .install_error = install_error,
             .created_at = e.created_at orelse 0,
             .updated_at = e.updated_at orelse 0,
         };
@@ -237,6 +247,49 @@ pub const AppsStore = struct {
             preds.tenant_idEQ(.{ .int = tenant_id }),
             preds.slugEQ(.{ .string = slug }),
         });
+    }
+
+    /// 安装状态机：更新 install_state / install_error（同时可改 status）。
+    pub fn setInstallState(self: *AppsStore, tenant_id: i64, slug: []const u8, state: []const u8, err_msg: []const u8, now: i64) !usize {
+        const preds = self.client.app.predicates;
+        return crud.update(self.client.app, .{
+            .install_state = state,
+            .install_error = err_msg,
+            .updated_at = now,
+        }, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+    }
+
+    /// 该 App 的迁移文件名是否已执行过。
+    pub fn isMigrationApplied(self: *AppsStore, tenant_id: i64, slug: []const u8, name: []const u8) !bool {
+        const preds = self.client.app_migration.predicates;
+        var e = (try crud.first(self.client.app_migration, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.nameEQ(.{ .string = name }),
+        })) orelse return false;
+        self.client.app_migration.deinitRow(&e);
+        return true;
+    }
+
+    pub fn recordMigration(self: *AppsStore, tenant_id: i64, slug: []const u8, name: []const u8, now: i64) !i64 {
+        var row = try crud.create(self.client.app_migration, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .name = name,
+            .applied_at = now,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_migration.deinitRow(&row);
+        return row.id;
+    }
+
+    /// 直接执行一条 SQL（App 迁移脚本用；调用方负责拆分语句）。
+    pub fn execRaw(self: *AppsStore, sql_text: []const u8) !void {
+        _ = try self.client.driver.exec(sql_text, &.{});
     }
 
     pub fn deleteApp(self: *AppsStore, tenant_id: i64, slug: []const u8) !void {

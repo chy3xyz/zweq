@@ -58,3 +58,6 @@ uploads/
 
 # App sidecar 运行日志（运行时生成）
 /logs/
+
+# App 包安装目录（运行时解压）
+/data/apps/

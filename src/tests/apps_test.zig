@@ -340,3 +340,21 @@ test "apps: remove 连带清除从属数据（订阅/凭证/配置/订单/套餐
     defer allocator.free(cfg);
     try std.testing.expectEqual(@as(usize, 0), cfg.len);
 }
+
+test "apps: package 条目名安全校验 + SQL 迁移拆分" {
+    const pkg = @import("../modules/apps/package.zig");
+    try std.testing.expect(pkg.isSafeEntryName("manifest.json"));
+    try std.testing.expect(pkg.isSafeEntryName("migrations/001_init.sql"));
+    try std.testing.expect(!pkg.isSafeEntryName("../evil.txt"));
+    try std.testing.expect(!pkg.isSafeEntryName("a/../../evil"));
+    try std.testing.expect(!pkg.isSafeEntryName("/etc/passwd"));
+    try std.testing.expect(!pkg.isSafeEntryName("a\\b"));
+    try std.testing.expect(!pkg.isSafeEntryName(""));
+
+    const stmts = try pkg.splitStatements(std.testing.allocator, "CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('x;y'); -- c;\nUPDATE t SET a = 'z';\n");
+    defer std.testing.allocator.free(stmts);
+    try std.testing.expectEqual(@as(usize, 3), stmts.len);
+    try std.testing.expectEqualStrings("CREATE TABLE t (a TEXT)", stmts[0]);
+    try std.testing.expect(std.mem.indexOf(u8, stmts[1], "'x;y'") != null);
+    try std.testing.expect(std.mem.indexOf(u8, stmts[2], "UPDATE t SET a = 'z'") != null);
+}

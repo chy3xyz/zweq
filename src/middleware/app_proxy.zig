@@ -50,6 +50,10 @@ fn cloneAppRow(allocator: std.mem.Allocator, r: apps.service.AppRow) !apps.servi
     errdefer allocator.free(status);
     const manifest = try allocator.dupe(u8, r.manifest);
     errdefer allocator.free(manifest);
+    const install_state = try allocator.dupe(u8, r.install_state);
+    errdefer allocator.free(install_state);
+    const install_error = try allocator.dupe(u8, r.install_error);
+    errdefer allocator.free(install_error);
     return .{
         .id = r.id,
         .tenant_id = r.tenant_id,
@@ -62,6 +66,8 @@ fn cloneAppRow(allocator: std.mem.Allocator, r: apps.service.AppRow) !apps.servi
         .status = status,
         .trial_days = r.trial_days,
         .manifest = manifest,
+        .install_state = install_state,
+        .install_error = install_error,
         .created_at = r.created_at,
         .updated_at = r.updated_at,
     };

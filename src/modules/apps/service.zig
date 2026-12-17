@@ -6,6 +6,7 @@ const persist = @import("persistence.zig");
 const manifest_mod = @import("manifest.zig");
 const db_mod = @import("../../db.zig");
 const task_service = @import("../task/service.zig");
+const installer = @import("installer.zig");
 
 pub const AppRow = persist.AppRow;
 pub const AppPlanRow = persist.AppPlanRow;
@@ -58,6 +59,8 @@ pub const AppsService = struct {
     store: *persist.AppsStore,
     /// 任务队列（可选）：manifest.events 声明的宿主事件经它异步投递（apps.event.deliver）。
     task_svc: ?*task_service.TaskService = null,
+    /// 包安装根目录（zip 解压到 <install_dir>/<slug>/，默认 data/apps）。
+    install_dir: []const u8 = "data/apps",
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, store: *persist.AppsStore) AppsService {
         return .{ .allocator = allocator, .io = io, .store = store };
@@ -68,12 +71,7 @@ pub const AppsService = struct {
     }
 
     fn validSlug(slug: []const u8) bool {
-        if (slug.len == 0 or slug.len > 64) return false;
-        for (slug) |c| {
-            const ok = (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' or c == '_';
-            if (!ok) return false;
-        }
-        return true;
+        return @import("package.zig").isValidSlug(slug);
     }
 
     pub fn list(self: *AppsService, tenant_id: i64) ![]AppRow {
@@ -109,6 +107,11 @@ pub const AppsService = struct {
             in.manifest,
             self.now(),
         ) catch |e| toAppsError(e);
+    }
+
+    /// 从 zip 包安装 App（解压 → 迁移 → install_state 状态机）。
+    pub fn installPackage(self: *AppsService, tenant_id: i64, zip_bytes: []const u8) !installer.Outcome {
+        return installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, zip_bytes, self.now());
     }
 
     pub fn setStatus(self: *AppsService, tenant_id: i64, slug: []const u8, status: []const u8) AppsError!void {

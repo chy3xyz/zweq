@@ -314,6 +314,7 @@ pub fn main(init: std.process.Init) !void {
     var apps_store = apps.persistence.AppsStore.init(allocator, store_env.client);
     var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
     apps_svc.task_svc = &task_svc; // manifest.events → apps.event.deliver 任务
+    apps_svc.install_dir = cfg.apps_install_dir;
     var apps_supervisor = apps.supervisor.Supervisor.init(allocator, io);
     apps_supervisor.health_interval_ms = cfg.apps_health_interval_ms;
     defer apps_supervisor.deinit();

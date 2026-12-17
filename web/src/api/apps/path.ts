@@ -18,3 +18,4 @@ export const appRuntimePath = (slug: string) => `${appPath(slug)}/runtime`;
 export const appLogsPath = (slug: string, bytes = 4096) => `${appPath(slug)}/logs?bytes=${bytes}`;
 export const appStatusPath = (slug: string) => `${appPath(slug)}/status`;
 export const appPreflightPath = (slug: string) => `${appPath(slug)}/preflight`;
+export const appInstallPath = () => `${BASE}/install`;

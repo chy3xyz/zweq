@@ -1,8 +1,10 @@
-import { deleteEnvelope, getEnvelope, postEnvelope, putEnvelope } from '#ui/api/client';
+import { deleteEnvelope, getEnvelope, http, postEnvelope, putEnvelope } from '#ui/api/client';
+import { unwrapEnvelope, type ApiEnvelope } from '#ui/api/envelope';
 
 import {
   appConfigPath,
   appHealthPath,
+  appInstallPath,
   appLogsPath,
   appPath,
   appPlansPath,
@@ -22,6 +24,7 @@ import type {
   AppConfigResponse,
   AppDetail,
   AppHealth,
+  AppInstallResult,
   AppItem,
   AppPlanItem,
   AppPreflight,
@@ -38,6 +41,14 @@ export async function listApps(page = 1, pageSize = 20): Promise<{ list: AppItem
   );
   const list = res.items ?? [];
   return { list, total: res.total ?? list.length, page: res.page ?? page };
+}
+
+export async function installAppPackage(zip: Blob | ArrayBuffer): Promise<AppInstallResult> {
+  const { data } = await http.post<ApiEnvelope<AppInstallResult>>(appInstallPath(), zip, {
+    headers: { 'Content-Type': 'application/zip' },
+    timeout: 120_000,
+  });
+  return unwrapEnvelope(data);
 }
 
 export async function getAppPreflight(slug: string): Promise<AppPreflight> {

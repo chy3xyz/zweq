@@ -11,6 +11,8 @@ export interface AppItem {
   plan_code: string
   expires_at: number
   active: boolean
+  install_state?: string
+  install_error?: string
 }
 
 export interface AppPlanItem {
@@ -30,6 +32,8 @@ export interface AppSubscription {
   expires_at: number
   trial: boolean
   active: boolean
+  install_state?: string
+  install_error?: string
 }
 
 export interface AppDetail {
@@ -114,4 +118,11 @@ export interface AppPreflightCheck {
 export interface AppPreflight {
   ok: boolean;
   checks: AppPreflightCheck[];
+}
+
+export interface AppInstallResult {
+  slug: string
+  files: number
+  migrations: number
+  install_state: string
 }

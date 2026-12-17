@@ -264,3 +264,29 @@ apps 的写操作（register / plan / subscribe / trial / cancel / set_status / 
   `manifest`、`server.cmd`、`base_url`（SSRF 策略）、`health`（2s 超时 GET `{base_url}{server.health}`）、
   `subscription`（当前是否有效订阅）。
 - 管理端「运行」页加「安装检查」按钮，展示逐项 ✓/✗。
+
+
+## 17. App 包安装（zip → 解压 → 迁移 → install_state 状态机）
+
+**接口**：`POST /api/v1/apps/install`，body = zip 原始字节（`Content-Type: application/zip`），权限 `apps:write`。
+
+**包结构**
+
+```
+manifest.json            # 同 register 的 manifest，另加包级字段：slug / name / version / description / trial_days / base_url / secret
+migrations/001_init.sql  # 可选：按文件名序执行，已执行的记在 AppMigration，不重复跑
+side.py ...              # sidecar 文件
+```
+
+**流程**
+
+1. 校验 zip 条目名：绝对路径 / `..` / 反斜杠 → 400；解压后总大小 >128MB 或 >20000 条目 → 413。
+2. 解压到 `<install_dir>/.tmp/<rand>/` → 读 `manifest.json` → 校验 slug / name / manifest 结构。
+3. 已 installed 的 slug → 409（升级暂未支持）。失败状态（install_state=failed）可重新上传重试。
+4. 挪到 `<install_dir>/<slug>/` → upsert App 行（`install_state=installing`, `status=disabled`）。
+5. 按文件名序跑 `migrations/*.sql`（`;` 拆语句，跳过引号内 `;`；执行记录在 `AppMigration` 表）。
+6. 成功：`install_state=installed`, `status=active` → 权限补种 + 起 sidecar。
+   失败：`install_state=failed` + `install_error`（错误名），status 保持 disabled。
+
+**其他**：`ZWEQ_APPS_INSTALL_DIR`（默认 `data/apps`）；zip body 受 server `max_body_size`（默认 10MB）限制；
+管理端「应用」页顶部可上传 zip；「注册 App」弹窗可从 `manifest.json` 文件读取自动填表。

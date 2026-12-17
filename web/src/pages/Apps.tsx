@@ -9,6 +9,7 @@ import {
   getAppLogs,
   getAppPreflight,
   getAppRuntime,
+  installAppPackage,
   listApps,
   registerApp,
   setAppConfig,
@@ -52,6 +53,24 @@ function errorText(err: unknown) {
 function Apps() {
   const feedback = useFeedback();
   const paged = usePaged<AppItem>((page, pageSize) => listApps(page, pageSize), 20);
+
+  const [installBusy, setInstallBusy] = createSignal(false);
+  const onInstallPackage = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const f = e.currentTarget.files?.[0];
+    if (!f)
+      return;
+    setInstallBusy(true);
+    try {
+      const res = await installAppPackage(f);
+      feedback.toast(`已安装 ${res.slug}（${res.files} 文件 / ${res.migrations} 迁移）`);
+      e.currentTarget.value = '';
+      await paged.reload();
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      setInstallBusy(false);
+    }
+  };
 
   // ── 注册 App ─────────────────────────────────────────
   const [createOpen, setCreateOpen] = createSignal(false);
@@ -103,6 +122,40 @@ function Apps() {
       setFormError(errorText(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const onManifestFile = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const f = e.currentTarget.files?.[0];
+    if (!f)
+      return;
+    try {
+      const text = await f.text();
+      setManifest(text);
+      try {
+        const j = JSON.parse(text) as Record<string, unknown>;
+        if (typeof j.slug === 'string')
+          setSlug(j.slug);
+        if (typeof j.name === 'string')
+          setName(j.name);
+        if (typeof j.version === 'string')
+          setVersion(j.version);
+        if (typeof j.description === 'string')
+          setDescription(j.description);
+        if (typeof j.base_url === 'string')
+          setBaseUrl(j.base_url);
+        if (typeof j.secret === 'string')
+          setSecret(j.secret);
+        const td = j.trial_days;
+        if (typeof td === 'number')
+          setTrialDays(td);
+      } catch {
+        // 不是 JSON：留在 textarea 里，提交时由后端报错
+      }
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      e.currentTarget.value = '';
     }
   };
 
@@ -407,6 +460,17 @@ function Apps() {
       createLabel="注册 App"
       onRefresh={() => void paged.reload()}
     >
+      <div class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-base-300 p-2">
+        <span class="text-xs text-base-content/60">App 包（zip：manifest.json + migrations/*.sql + sidecar）</span>
+        <input
+          type="file"
+          accept=".zip,application/zip"
+          class="file-input file-input-bordered file-input-sm"
+          disabled={installBusy()}
+          onChange={(e) => void onInstallPackage(e)}
+        />
+        <span class="text-xs text-base-content/60">{installBusy() ? '安装中…' : '→ 解压到 data/apps/<slug>/ → 跑迁移 → 起 sidecar'}</span>
+      </div>
       <DataTable
         columns={columns}
         rows={paged.items()}
@@ -474,6 +538,10 @@ function Apps() {
         <label class="form-control">
           <span class="label-text mb-1">描述</span>
           <input class="input input-bordered input-sm" value={description()} onInput={(e) => setDescription(e.currentTarget.value)} />
+        </label>
+        <label class="form-control">
+          <span class="label-text mb-1">从 manifest.json 读取（自动填 slug/name/version/description/base_url/secret/trial_days）</span>
+          <input type="file" accept=".json,application/json" class="file-input file-input-bordered file-input-sm" onChange={(e) => void onManifestFile(e)} />
         </label>
         <label class="form-control">
           <span class="label-text mb-1">manifest（JSON：menus / settings / server / webview_url）</span>

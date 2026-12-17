@@ -1,0 +1,197 @@
+//! App 包（zip）安装：上传的 zip → 校验条目名 → 解压到 <root>/<slug>/ →
+//! 跑 migrations/*.sql → 写 App 行（install_state: installing → installed | failed）。
+
+const std = @import("std");
+const manifest_mod = @import("manifest.zig");
+const persist = @import("persistence.zig");
+const pkg = @import("package.zig");
+
+pub const Outcome = struct {
+    slug: []u8,
+    files: usize,
+    migrations: usize,
+};
+
+/// 单个包的解压后大小上限（防 zip bomb）。
+pub const max_uncompressed_bytes: u64 = 128 * 1024 * 1024;
+pub const max_entries: usize = 20_000;
+
+pub fn install(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    root: []const u8,
+    zip_bytes: []const u8,
+    now: i64,
+) !Outcome {
+    const cwd = std.Io.Dir.cwd();
+    if (zip_bytes.len == 0) return error.EmptyPackage;
+
+    var rid: [4]u8 = undefined;
+    io.random(&rid);
+    const base = try std.fmt.allocPrint(allocator, "{d}-{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ now, rid[0], rid[1], rid[2], rid[3] });
+    defer allocator.free(base);
+
+    const tmp_dir = try std.fmt.allocPrint(allocator, "{s}/.tmp", .{root});
+    defer allocator.free(tmp_dir);
+    try cwd.createDirPath(io, tmp_dir);
+
+    const zip_path = try std.fmt.allocPrint(allocator, "{s}/{s}.zip", .{ tmp_dir, base });
+    defer allocator.free(zip_path);
+    const extract_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ tmp_dir, base });
+    defer allocator.free(extract_path);
+
+    try cwd.writeFile(io, .{ .sub_path = zip_path, .data = zip_bytes });
+    defer cwd.deleteFile(io, zip_path) catch {};
+
+    // 1) 先只读中央目录：条目名安全校验（防 zip-slip）+ 大小上限（防 zip bomb）。
+    var files_count: usize = 0;
+    {
+        var zf = try cwd.openFile(io, zip_path, .{});
+        defer zf.close(io);
+        var rbuf: [8192]u8 = undefined;
+        var reader = zf.reader(io, &rbuf);
+        var iter = std.zip.Iterator.init(&reader) catch return error.PackageBadZip;
+        var nb: [std.fs.max_path_bytes]u8 = undefined;
+        var total: u64 = 0;
+        while (iter.next() catch return error.PackageBadZip) |entry| {
+            const nm = entry.getFilename(&reader, &nb, .{}) catch return error.PackageBadZip;
+            if (!pkg.isSafeEntryName(nm)) return error.PackageUnsafeEntry;
+            files_count += 1;
+            if (files_count > max_entries) return error.PackageTooLarge;
+            total += entry.uncompressed_size;
+            if (total > max_uncompressed_bytes) return error.PackageTooLarge;
+        }
+        if (files_count == 0) return error.PackageBadZip;
+    }
+
+    // 2) 解压到临时目录
+    try cwd.createDirPath(io, extract_path);
+    {
+        var dest = try cwd.openDir(io, extract_path, .{});
+        defer dest.close(io);
+        var zf = try cwd.openFile(io, zip_path, .{});
+        defer zf.close(io);
+        var rbuf: [8192]u8 = undefined;
+        var reader = zf.reader(io, &rbuf);
+        std.zip.extract(dest, &reader, .{}) catch return error.PackageBadZip;
+    }
+    errdefer cwd.deleteTree(io, extract_path) catch {};
+
+    // 3) manifest.json
+    const manifest_text = blk: {
+        var dest = try cwd.openDir(io, extract_path, .{});
+        defer dest.close(io);
+        break :blk dest.readFileAlloc(io, "manifest.json", allocator, .limited(1024 * 1024)) catch return error.PackageNoManifest;
+    };
+    defer allocator.free(manifest_text);
+
+    var meta = std.json.parseFromSlice(pkg.Meta, allocator, manifest_text, .{ .ignore_unknown_fields = true }) catch return error.PackageInvalidManifest;
+    defer meta.deinit();
+    const slug = meta.value.slug;
+    if (!pkg.isValidSlug(slug)) return error.InvalidSlug;
+    if (std.mem.trim(u8, meta.value.name, " \t").len == 0) return error.InvalidName;
+
+    var mp = manifest_mod.parse(allocator, manifest_text) catch return error.PackageInvalidManifest;
+    defer mp.deinit();
+
+    if (try store.getApp(tenant_id, slug)) |row| {
+        defer row.free(allocator);
+        if (std.mem.eql(u8, row.install_state, "installed")) return error.AlreadyInstalled;
+    }
+
+    // 4) 挪到最终目录 <root>/<slug>（失败重试：先清旧目录）
+    const final_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, slug });
+    defer allocator.free(final_path);
+    cwd.deleteTree(io, final_path) catch {};
+    try cwd.rename(extract_path, cwd, final_path, io);
+    errdefer cwd.deleteTree(io, final_path) catch {};
+
+    // 5) 写 App 行 → installing（先 disabled，装完才 active）
+    _ = try store.upsertApp(
+        tenant_id,
+        slug,
+        meta.value.name,
+        meta.value.version,
+        meta.value.description,
+        meta.value.base_url,
+        meta.value.secret,
+        meta.value.trial_days,
+        manifest_text,
+        now,
+    );
+    _ = try store.setAppStatus(tenant_id, slug, "disabled", now);
+    _ = try store.setInstallState(tenant_id, slug, "installing", "", now);
+
+    // 6) 迁移：migrations/*.sql 按文件名排序执行（已执行过的跳过）
+    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, now) catch |err| {
+        _ = store.setInstallState(tenant_id, slug, "failed", @errorName(err), now) catch {};
+        std.log.err("[apps] 安装迁移失败 slug={s} err={s}", .{ slug, @errorName(err) });
+        return error.InstallFailed;
+    };
+
+    _ = try store.setInstallState(tenant_id, slug, "installed", "", now);
+    _ = try store.setAppStatus(tenant_id, slug, "active", now);
+
+    return .{
+        .slug = try allocator.dupe(u8, slug),
+        .files = files_count,
+        .migrations = applied,
+    };
+}
+
+fn runMigrations(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    slug: []const u8,
+    app_dir: []const u8,
+    now: i64,
+) !usize {
+    const cwd = std.Io.Dir.cwd();
+    var dir = cwd.openDir(io, app_dir, .{ .iterate = true }) catch return 0;
+    defer dir.close(io);
+    var migdir = dir.openDir(io, "migrations", .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => return 0,
+        else => return err,
+    };
+    defer migdir.close(io);
+
+    var names = std.ArrayList([]u8).empty;
+    defer {
+        for (names.items) |n| allocator.free(n);
+        names.deinit(allocator);
+    }
+    var it = migdir.iterate();
+    while (try it.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        if (!std.mem.endsWith(u8, entry.name, ".sql")) continue;
+        try names.append(allocator, try allocator.dupe(u8, entry.name));
+    }
+    std.mem.sort([]u8, names.items, {}, struct {
+        fn lt(_: void, a: []u8, b: []u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lt);
+
+    var applied: usize = 0;
+    for (names.items) |name| {
+        if (try store.isMigrationApplied(tenant_id, slug, name)) continue;
+        const sql_text = try migdir.readFileAlloc(io, name, allocator, .limited(4 * 1024 * 1024));
+        defer allocator.free(sql_text);
+        const stmts = try pkg.splitStatements(allocator, sql_text);
+        defer allocator.free(stmts);
+        if (stmts.len == 0) continue;
+        for (stmts) |st| {
+            store.execRaw(st) catch |err| {
+                std.log.err("[apps] migration SQL 失败 slug={s} file={s} err={s}", .{ slug, name, @errorName(err) });
+                return err;
+            };
+        }
+        _ = try store.recordMigration(tenant_id, slug, name, now);
+        applied += 1;
+    }
+    return applied;
+}

@@ -24,6 +24,9 @@ pub const App = Schema("App", .{
         field.Int("trial_days").Default(0),
         // 原始 manifest JSON（原样存档，供审计/前端展示）。
         field.String("manifest").Default("{}"),
+        // 安装状态机：installing → installed | failed（手工 register 的 App 默认 installed）。
+        field.String("install_state").Default("installed"),
+        field.String("install_error").Default(""),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -95,6 +98,17 @@ pub const AppOrder = Schema("AppOrder", .{
         field.Int("paid_at").Default(0),
         // 订单有效期（Unix 秒；0 = 不过期）。默认 2h，与微信 JSAPI 订单默认有效期一致。
         field.Int("expires_at").Default(0),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
+
+/// 包安装时跑的 SQL 迁移记录（每个 App 的 migrations/*.sql 只跑一次）。
+pub const AppMigration = Schema("AppMigration", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("name"),
+        field.Int("applied_at").Default(0),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
