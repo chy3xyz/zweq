@@ -172,12 +172,16 @@ pub const MarketRatingRow = struct {
     slug: []const u8,
     stars: i64,
     comment: []const u8,
+    reply: []const u8,
+    reply_at: i64,
+    hidden: bool,
     created_at: i64,
     updated_at: i64,
 
     pub fn free(self: MarketRatingRow, allocator: std.mem.Allocator) void {
         allocator.free(self.slug);
         allocator.free(self.comment);
+        allocator.free(self.reply);
     }
 };
 
@@ -991,6 +995,9 @@ pub const AppsStore = struct {
             .slug = try self.allocator.dupe(u8, e.slug),
             .stars = e.stars,
             .comment = try self.allocator.dupe(u8, e.comment),
+            .reply = try self.allocator.dupe(u8, e.reply),
+            .reply_at = e.reply_at,
+            .hidden = e.hidden,
             .created_at = e.created_at orelse 0,
             .updated_at = e.updated_at orelse 0,
         };
@@ -1039,11 +1046,62 @@ pub const AppsStore = struct {
                 .slug = try self.allocator.dupe(u8, e.slug),
                 .stars = e.stars,
                 .comment = try self.allocator.dupe(u8, e.comment),
+                .reply = try self.allocator.dupe(u8, e.reply),
+                .reply_at = e.reply_at,
+                .hidden = e.hidden,
                 .created_at = e.created_at orelse 0,
                 .updated_at = e.updated_at orelse 0,
             };
             n += 1;
         }
         return out;
+    }
+
+    pub fn setMarketPublished(self: *AppsStore, slug: []const u8, published: bool, now: i64) !usize {
+        const preds = self.client.app_market_item.predicates;
+        return crud.update(self.client.app_market_item, .{
+            .published = published,
+            .updated_at = now,
+        }, .{preds.slugEQ(.{ .string = slug })});
+    }
+
+    pub fn getMarketRatingById(self: *AppsStore, id: i64) !?MarketRatingRow {
+        const preds = self.client.app_market_rating.predicates;
+        var e = (try crud.first(self.client.app_market_rating, .{preds.idEQ(.{ .int = id })})) orelse return null;
+        defer self.client.app_market_rating.deinitRow(&e);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = try self.allocator.dupe(u8, e.slug),
+            .stars = e.stars,
+            .comment = try self.allocator.dupe(u8, e.comment),
+            .reply = try self.allocator.dupe(u8, e.reply),
+            .reply_at = e.reply_at,
+            .hidden = e.hidden,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    pub fn setMarketRatingReply(self: *AppsStore, id: i64, reply: []const u8, now: i64) !void {
+        const preds = self.client.app_market_rating.predicates;
+        _ = try crud.update(self.client.app_market_rating, .{
+            .reply = reply,
+            .reply_at = now,
+            .updated_at = now,
+        }, .{preds.idEQ(.{ .int = id })});
+    }
+
+    pub fn setMarketRatingHidden(self: *AppsStore, id: i64, hidden: bool, now: i64) !void {
+        const preds = self.client.app_market_rating.predicates;
+        _ = try crud.update(self.client.app_market_rating, .{
+            .hidden = hidden,
+            .updated_at = now,
+        }, .{preds.idEQ(.{ .int = id })});
+    }
+
+    pub fn deleteMarketRating(self: *AppsStore, id: i64) !void {
+        const preds = self.client.app_market_rating.predicates;
+        _ = try crud.delete(self.client.app_market_rating, .{preds.idEQ(.{ .int = id })});
     }
 };

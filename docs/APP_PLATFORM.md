@@ -338,3 +338,15 @@ side.py ...              # sidecar 文件
 - 市场列表/详情条目的 DTO 加 `installed`（当前租户是否已安装：`app.install_state == installed`）。
 - 管理端：市场页「上架 App」表单（slug/名称/分类/作者/版本/简介/描述 → POST app-market）；
   详情弹窗加「安装」按钮 + 「上传 / 替换安装包（zip）」文件选择。
+
+
+## 21. 市场条目编辑/下架 + 评分审核/回复
+
+- `POST /api/v1/app-market/{slug}/status` `{published: bool}` → 上架 / 下架。
+  `GET /api/v1/app-market?include_unpublished=1`（需 apps:write）可看未上架条目。
+- 评分表加 `reply / reply_at / hidden` 字段：
+  - `DELETE /api/v1/app-market/{slug}/rate` → 删除「我的评分」（同步扣 rating_sum/rating_count）。
+  - `POST /api/v1/app-market/{slug}/ratings/{id}/reply` `{reply}` → 管理员回复。
+  - `POST /api/v1/app-market/{slug}/ratings/{id}/hidden` `{hidden}` → 审核屏蔽/恢复（屏蔽的分数不计入平均分）。
+- 管理端市场页：状态列 + 「上架/下架」「编辑」（复用上架表单，预填）按钮；
+  详情弹窗：删除我的评分、每条评分的回复输入框 + 「回复」「屏蔽/恢复」。

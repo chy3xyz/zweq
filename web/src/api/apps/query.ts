@@ -144,7 +144,7 @@ export async function getAppLogs(slug: string, bytes = 4096): Promise<string> {
   return res.log ?? '';
 }
 
-export async function listMarketApps(params: { q?: string; category?: string; sort?: string; page?: number; pageSize?: number } = {}): Promise<{
+export async function listMarketApps(params: { q?: string; category?: string; sort?: string; page?: number; pageSize?: number; includeUnpublished?: boolean } = {}): Promise<{
   list: AppMarketItem[]
   total: number
   page: number
@@ -157,6 +157,8 @@ export async function listMarketApps(params: { q?: string; category?: string; so
     sp.set('category', params.category)
   if (params.sort)
     sp.set('sort', params.sort)
+  if (params.includeUnpublished)
+    sp.set('include_unpublished', '1')
   sp.set('page', String(params.page ?? 1))
   sp.set('page_size', String(params.pageSize ?? 20))
   const res = await getEnvelope<{ items: AppMarketItem[]; total?: number; page?: number; categories?: string[] }>(
@@ -199,4 +201,20 @@ export interface MarketPublishPayload {
 
 export async function publishMarketApp(body: MarketPublishPayload): Promise<{ id: number; slug: string }> {
   return postEnvelope<{ id: number; slug: string }>(appMarketPath(), body)
+}
+
+export async function setMarketPublished(slug: string, published: boolean): Promise<unknown> {
+  return postEnvelope<unknown>(appMarketItemPath(slug) + '/status', { published })
+}
+
+export async function deleteMyMarketRating(slug: string): Promise<unknown> {
+  return deleteEnvelope<unknown>(appMarketItemPath(slug) + '/rate')
+}
+
+export async function replyMarketRating(slug: string, id: number, reply: string): Promise<unknown> {
+  return postEnvelope<unknown>(appMarketItemPath(slug) + '/ratings/' + id + '/reply', { reply })
+}
+
+export async function hideMarketRating(slug: string, id: number, hidden: boolean): Promise<unknown> {
+  return postEnvelope<unknown>(appMarketItemPath(slug) + '/ratings/' + id + '/hidden', { hidden })
 }

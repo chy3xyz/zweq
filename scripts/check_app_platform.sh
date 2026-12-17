@@ -701,6 +701,72 @@ c=$(code "$BASE/api/v1/apps/marketapp/x/ping")
 c=$(code -X POST "$BASE/api/v1/app-market/marketapp/install")
 [ "$c" = "409" ] && ok "已安装再装 → 409" || bad "已安装再装 → $c"
 
+echo "== 市场审核：下架/上架 + 评分回复/屏蔽/删除 =="
+c=$(code -X POST "$BASE/api/v1/app-market/chatbot/status" -H 'Content-Type: application/json' -d '{"published":false}')
+[ "$c" = "200" ] && ok "下架 chatbot → 200" || bad "下架 chatbot → $c"
+c=$(code "$BASE/api/v1/app-market?category=AI")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["total"] == 0, d["total"]
+PY2
+[ $? = 0 ] && ok "下架后默认列表看不到 chatbot" || bad "下架后仍可见"
+c=$(code "$BASE/api/v1/app-market?category=AI&include_unpublished=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["total"] == 1 and d["items"][0]["published"] is False, d["items"][0]
+PY2
+[ $? = 0 ] && ok "include_unpublished=1 → 能看到（published=false）" || bad "include_unpublished 不生效"
+c=$(code -X POST "$BASE/api/v1/app-market/chatbot/status" -H 'Content-Type: application/json' -d '{"published":true}')
+c=$(code "$BASE/api/v1/app-market?category=AI")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+assert json.load(open(sys.argv[1]))["data"]["total"] == 1
+PY2
+[ $? = 0 ] && ok "重新上架后列表恢复" || bad "重新上架失败"
+
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+RID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["ratings"][0]["id"])' "$TMP/out.json")
+c=$(code -X POST "$BASE/api/v1/app-market/pkgapp/ratings/$RID/reply" -H 'Content-Type: application/json' -d '{"reply":"感谢反馈"}')
+[ "$c" = "200" ] && ok "回复评分 → 200" || bad "回复评分 → $c"
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["ratings"][0]["reply"] == "感谢反馈", d["ratings"][0]
+PY2
+[ $? = 0 ] && ok "detail 里能看到回复" || bad "回复没保存"
+c=$(code -X POST "$BASE/api/v1/app-market/pkgapp/ratings/$RID/hidden" -H 'Content-Type: application/json' -d '{"hidden":true}')
+[ "$c" = "200" ] && ok "屏蔽评分 → 200" || bad "屏蔽评分 → $c"
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["item"]["rating_count"] == 0 and d["item"]["rating"] == 0, d["item"]
+assert d["ratings"][0]["hidden"] is True, d["ratings"][0]
+PY2
+[ $? = 0 ] && ok "屏蔽后 rating_count=0 / rating=0" || bad "屏蔽后评分统计没变"
+c=$(code -X POST "$BASE/api/v1/app-market/pkgapp/ratings/$RID/hidden" -H 'Content-Type: application/json' -d '{"hidden":false}')
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+assert json.load(open(sys.argv[1]))["data"]["item"]["rating_count"] == 1
+PY2
+[ $? = 0 ] && ok "恢复评分 → rating_count 回到 1" || bad "恢复评分失败"
+c=$(code -X DELETE "$BASE/api/v1/app-market/pkgapp/rate")
+[ "$c" = "200" ] && ok "删除我的评分 → 200" || bad "删除我的评分 → $c"
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["item"]["rating_count"] == 0 and d["my_rating"] is None, d
+PY2
+[ $? = 0 ] && ok "删除后 rating_count=0 / my_rating=null" || bad "删除评分后状态不对"
+c=$(code -X DELETE "$BASE/api/v1/app-market/pkgapp/rate")
+[ "$c" = "404" ] && ok "再次删除 → 404" || bad "再次删除 → $c"
+
+
 
 
 

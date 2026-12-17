@@ -1,14 +1,19 @@
 import { For, Show, createSignal } from 'solid-js';
 
 import {
+  deleteMyMarketRating,
   getMarketApp,
+  hideMarketRating,
   installMarketApp,
   listMarketApps,
   publishMarketApp,
   rateMarketApp,
+  replyMarketRating,
+  setMarketPublished,
   uploadMarketPackage,
   type AppMarketDetail,
   type AppMarketItem,
+  type AppMarketRating,
 } from '#ui/api';
 import BaseModal from '#ui/components/BaseModal';
 import DataTable, { type Column } from '#ui/components/DataTable';
@@ -40,7 +45,7 @@ function AppMarket() {
 
   const paged = usePaged<AppMarketItem>(
     async (page, pageSize) => {
-      const r = await listMarketApps({ q: q(), category: category(), sort: sort(), page, pageSize });
+      const r = await listMarketApps({ q: q(), category: category(), sort: sort(), page, pageSize, includeUnpublished: true });
       setCats(r.categories);
       return { list: r.list, total: r.total, page: r.page };
     },
@@ -164,6 +169,71 @@ function AppMarket() {
     }
   };
 
+  const [replyDrafts, setReplyDrafts] = createSignal<Record<number, string>>({});
+
+  const submitReply = async (id: number) => {
+    const d = detail();
+    if (!d)
+      return;
+    try {
+      await replyMarketRating(d.item.slug, id, replyDrafts()[id] ?? '');
+      feedback.toast('已回复');
+      setDetail(await getMarketApp(d.item.slug));
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    }
+  };
+
+  const toggleHidden = async (r: AppMarketRating) => {
+    const d = detail();
+    if (!d)
+      return;
+    try {
+      await hideMarketRating(d.item.slug, r.id, !r.hidden);
+      feedback.toast(r.hidden ? '已恢复评分' : '已屏蔽评分');
+      setDetail(await getMarketApp(d.item.slug));
+      await paged.reload();
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    }
+  };
+
+  const deleteMyRating = async () => {
+    const d = detail();
+    if (!d)
+      return;
+    try {
+      await deleteMyMarketRating(d.item.slug);
+      feedback.toast('已删除我的评分');
+      setDetail(await getMarketApp(d.item.slug));
+      await paged.reload();
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    }
+  };
+
+  const togglePublished = async (item: AppMarketItem) => {
+    try {
+      await setMarketPublished(item.slug, !item.published);
+      feedback.toast(item.published ? '已下架 ' + item.slug : '已上架 ' + item.slug);
+      await paged.reload();
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    }
+  };
+
+  const openEdit = (item: AppMarketItem) => {
+    setPubErr(null);
+    setPSlug(item.slug);
+    setPName(item.name);
+    setPSummary(item.summary);
+    setPCategory(item.category);
+    setPAuthor(item.author);
+    setPVersion(item.version);
+    setPDesc(item.description);
+    setPubOpen(true);
+  };
+
   const columns: Column<AppMarketItem>[] = [
     {
       key: 'name',
@@ -193,6 +263,15 @@ function AppMarket() {
       render: (a) => <span class="badge badge-ghost badge-sm">{a.category}</span>,
     },
     { key: 'author', title: '作者', render: (a) => <span class="text-xs">{a.author || '—'}</span> },
+    {
+      key: 'published',
+      title: '状态',
+      render: (a) => (
+        <span class={a.published === false ? 'badge badge-ghost badge-sm' : 'badge badge-success badge-sm'}>
+          {a.published === false ? '已下架' : '已上架'}
+        </span>
+      ),
+    },
     { key: 'installs', title: '安装量', render: (a) => <span class="font-mono">{a.installs}</span> },
     {
       key: 'rating',
@@ -262,9 +341,17 @@ function AppMarket() {
         onPageChange={(p) => void paged.reload(p)}
         onPageSizeChange={(size) => paged.setPageSize(size)}
         actions={(a) => (
-          <button type="button" class="btn btn-ghost btn-xs" onClick={() => void openDetail(a)}>
-            详情 / 评分
-          </button>
+          <div class="flex gap-1">
+            <button type="button" class="btn btn-ghost btn-xs" onClick={() => void openDetail(a)}>
+              详情 / 评分
+            </button>
+            <button type="button" class="btn btn-ghost btn-xs" onClick={() => openEdit(a)}>
+              编辑
+            </button>
+            <button type="button" class="btn btn-ghost btn-xs" onClick={() => void togglePublished(a)}>
+              {a.published === false ? '上架' : '下架'}
+            </button>
+          </div>
         )}
       />
 
@@ -323,6 +410,11 @@ function AppMarket() {
               <button type="button" class="btn btn-primary btn-sm" disabled={busy()} onClick={() => void submitRating()}>
                 提交评分
               </button>
+              <Show when={detail()!.my_rating}>
+                <button type="button" class="btn btn-ghost btn-sm text-error" disabled={busy()} onClick={() => void deleteMyRating()}>
+                  删除我的评分
+                </button>
+              </Show>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 border-t border-base-200 pt-3">
@@ -354,9 +446,31 @@ function AppMarket() {
                 <ul class="space-y-1 text-xs">
                   <For each={detail()!.ratings}>
                     {(r) => (
-                      <li>
-                        <span class="text-warning">{starsText(r.stars)}</span>{' '}
-                        <span class="text-base-content/70">{r.comment || '—'}</span>
+                      <li class={r.hidden ? 'opacity-50' : ''}>
+                        <div>
+                          <span class="text-warning">{starsText(r.stars)}</span>{' '}
+                          <span class="text-base-content/70">{r.comment || '—'}</span>
+                          <Show when={r.hidden}>
+                            <span class="badge badge-error badge-xs ml-1">已屏蔽</span>
+                          </Show>
+                        </div>
+                        <Show when={r.reply}>
+                          <div class="ml-2 text-[11px] text-base-content/60">回复：{r.reply}</div>
+                        </Show>
+                        <div class="mt-1 flex items-center gap-1">
+                          <input
+                            class="input input-bordered input-xs flex-1"
+                            placeholder="回复…"
+                            value={replyDrafts()[r.id] ?? ''}
+                            onInput={(e) => setReplyDrafts({ ...replyDrafts(), [r.id]: e.currentTarget.value })}
+                          />
+                          <button type="button" class="btn btn-ghost btn-xs" onClick={() => void submitReply(r.id)}>
+                            回复
+                          </button>
+                          <button type="button" class="btn btn-ghost btn-xs text-error" onClick={() => void toggleHidden(r)}>
+                            {r.hidden ? '恢复' : '屏蔽'}
+                          </button>
+                        </div>
                       </li>
                     )}
                   </For>

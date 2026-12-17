@@ -143,13 +143,18 @@ export interface AppMarketItem {
   rating_count: number
   rating: number
   installed?: boolean
+  published: boolean
   created_at: number
   updated_at: number
 }
 
 export interface AppMarketRating {
+  id: number
   stars: number
   comment: string
+  reply: string
+  reply_at: number
+  hidden: boolean
   created_at: number
 }
 

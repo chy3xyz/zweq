@@ -408,6 +408,8 @@ pub const AppsService = struct {
         sort: []const u8 = "installs",
         page: usize = 1,
         page_size: usize = 20,
+        /// 管理员视角：含未上架（published=false）的条目。
+        include_unpublished: bool = false,
     };
 
     pub const MarketPage = struct {
@@ -415,8 +417,8 @@ pub const AppsService = struct {
         total: usize,
     };
 
-    fn marketMatches(row: persist.MarketItemRow, q: []const u8, category: []const u8) bool {
-        if (!row.published) return false;
+    fn marketMatches(row: persist.MarketItemRow, q: []const u8, category: []const u8, include_unpublished: bool) bool {
+        if (!row.published and !include_unpublished) return false;
         if (category.len > 0 and !std.mem.eql(u8, row.category, category)) return false;
         if (q.len > 0) {
             return containsIgnoreCase(row.name, q) or containsIgnoreCase(row.summary, q) or
@@ -434,7 +436,7 @@ pub const AppsService = struct {
         var filtered = std.ArrayList(persist.MarketItemRow).empty;
         defer filtered.deinit(self.allocator);
         for (all) |row| {
-            if (marketMatches(row, query.q, query.category)) {
+            if (marketMatches(row, query.q, query.category, query.include_unpublished)) {
                 try filtered.append(self.allocator, row);
             } else {
                 row.free(self.allocator);
@@ -531,6 +533,41 @@ pub const AppsService = struct {
         const out = try installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, bytes, self.now());
         self.bumpMarketInstall(slug);
         return out;
+    }
+
+    /// 上架 / 下架（published）。
+    pub fn setMarketPublished(self: *AppsService, slug: []const u8, published: bool) !void {
+        const n = self.store.setMarketPublished(slug, published, self.now()) catch |e| return db_mod.toServiceError(e);
+        if (n == 0) return error.NotFound;
+    }
+
+    /// 删除「我的评分」：删行并把条目的 rating_sum/rating_count 减掉（hidden 的不算）。
+    pub fn deleteMyMarketRating(self: *AppsService, tenant_id: i64, slug: []const u8) !bool {
+        const ex_opt = self.store.getMarketRating(tenant_id, slug) catch |e| return db_mod.toServiceError(e);
+        const ex = ex_opt orelse return false;
+        defer ex.free(self.allocator);
+        self.store.deleteMarketRating(ex.id) catch |e| return db_mod.toServiceError(e);
+        if (!ex.hidden) {
+            self.store.addMarketRatingSum(slug, -ex.stars, -1, self.now()) catch |e| return db_mod.toServiceError(e);
+        }
+        return true;
+    }
+
+    /// 审核 / 回复：reply 改回复文本；hidden 切换屏蔽（同步调整 rating_sum / rating_count）。
+    pub fn moderateMarketRating(self: *AppsService, slug: []const u8, rating_id: i64, reply: ?[]const u8, hidden: ?bool) !void {
+        const ex_opt = self.store.getMarketRatingById(rating_id) catch |e| return db_mod.toServiceError(e);
+        const ex = ex_opt orelse return error.NotFound;
+        defer ex.free(self.allocator);
+        if (!std.mem.eql(u8, ex.slug, slug)) return error.NotFound;
+        if (reply) |r| {
+            self.store.setMarketRatingReply(rating_id, r, self.now()) catch |e| return db_mod.toServiceError(e);
+        }
+        if (hidden) |h| {
+            if (h != ex.hidden) {
+                self.store.setMarketRatingHidden(rating_id, h, self.now()) catch |e| return db_mod.toServiceError(e);
+                self.store.addMarketRatingSum(slug, if (h) -ex.stars else ex.stars, if (h) -1 else 1, self.now()) catch |e| return db_mod.toServiceError(e);
+            }
+        }
     }
 
     /// 安装成功后安装量 +1（市场里有该 slug 才计）；失败只 log。

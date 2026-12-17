@@ -12,6 +12,7 @@ const setting_store_mod = @import("../setting/persistence.zig");
 const permission_seed = @import("../permission/seed.zig");
 const permission_persist = @import("../permission/persistence.zig");
 const service = @import("service.zig");
+const market_dto = @import("market_dto.zig");
 
 const AppDto = struct {
     id: i64,
@@ -118,6 +119,10 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .POST, .path = "app-market/{slug}/rate", .handler = http.wrapHandler(Self, marketRate), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "app-market/{slug}/package", .handler = http.wrapHandler(Self, marketUploadPackage), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "app-market/{slug}/install", .handler = http.wrapHandler(Self, marketInstall), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "app-market/{slug}/status", .handler = http.wrapHandler(Self, marketStatus), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .DELETE, .path = "app-market/{slug}/rate", .handler = http.wrapHandler(Self, marketRateDelete), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .POST, .path = "app-market/{slug}/ratings/{id}/reply", .handler = http.wrapHandler(Self, marketRatingReply), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "app-market/{slug}/ratings/{id}/hidden", .handler = http.wrapHandler(Self, marketRatingHidden), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/upgrade", .handler = http.wrapHandler(Self, upgrade), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}", .handler = http.wrapHandler(Self, detail), .meta = .{ .permission = "apps:read" } },
             .{ .method = .PUT, .path = "apps/{slug}", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
@@ -431,66 +436,19 @@ pub fn AppsApi(comptime Service: type) type {
 
         // ── App 市场（列表 / 搜索 / 安装量 / 评分）──────────────
 
-        const MarketItemDto = struct {
-            slug: []const u8,
-            name: []const u8,
-            summary: []const u8,
-            description: []const u8,
-            category: []const u8,
-            author: []const u8,
-            version: []const u8,
-            icon: []const u8,
-            homepage: []const u8,
-            price_cents: i64,
-            installs: i64,
-            rating_sum: i64,
-            rating_count: i64,
-            rating: f64,
-            installed: bool = false,
-            created_at: i64,
-            updated_at: i64,
-        };
-
-        const MarketRatingDto = struct {
-            stars: i64,
-            comment: []const u8,
-            created_at: i64,
-        };
-
-        fn marketItemDto(r: anytype) MarketItemDto {
-            return .{
-                .slug = r.slug,
-                .name = r.name,
-                .summary = r.summary,
-                .description = r.description,
-                .category = r.category,
-                .author = r.author,
-                .version = r.version,
-                .icon = r.icon,
-                .homepage = r.homepage,
-                .price_cents = r.price_cents,
-                .installs = r.installs,
-                .rating_sum = r.rating_sum,
-                .rating_count = r.rating_count,
-                .rating = if (r.rating_count > 0)
-                    @as(f64, @floatFromInt(r.rating_sum)) / @as(f64, @floatFromInt(r.rating_count))
-                else
-                    0,
-                .created_at = r.created_at,
-                .updated_at = r.updated_at,
-            };
-        }
-
         fn marketList(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
+            const inc_raw = ctx.queryParam("include_unpublished") orelse "";
+            const include_unpublished = (std.mem.eql(u8, inc_raw, "1") or std.ascii.eqlIgnoreCase(inc_raw, "true")) and ctx.permissionMatches("apps:write");
             const query = Service.MarketQuery{
                 .q = ctx.queryParam("q") orelse "",
                 .category = ctx.queryParam("category") orelse "",
                 .sort = ctx.queryParam("sort") orelse "installs",
                 .page = params.page,
                 .page_size = params.page_size,
+                .include_unpublished = include_unpublished,
             };
             const page = self.svc.listMarket(query) catch |err| {
                 try sendErr(ctx, err);
@@ -500,10 +458,10 @@ pub fn AppsApi(comptime Service: type) type {
                 for (page.items) |r| r.free(self.svc.allocator);
                 self.svc.allocator.free(page.items);
             }
-            var dtos = std.ArrayList(MarketItemDto).empty;
+            var dtos = std.ArrayList(market_dto.MarketItemDto).empty;
             defer dtos.deinit(ctx.allocator);
             for (page.items) |r| {
-                var d = marketItemDto(r);
+                var d = market_dto.marketItemDto(r);
                 if (self.svc.get(tid, r.slug) catch null) |app| {
                     defer app.free(self.svc.allocator);
                     d.installed = std.mem.eql(u8, app.install_state, "installed");
@@ -556,17 +514,17 @@ pub fn AppsApi(comptime Service: type) type {
                 for (ratings) |r| r.free(self.svc.allocator);
                 self.svc.allocator.free(ratings);
             }
-            var rdtos = std.ArrayList(MarketRatingDto).empty;
+            var rdtos = std.ArrayList(market_dto.MarketRatingDto).empty;
             defer rdtos.deinit(ctx.allocator);
-            for (ratings) |r| try rdtos.append(ctx.allocator, .{ .stars = r.stars, .comment = r.comment, .created_at = r.created_at });
+            for (ratings) |r| try rdtos.append(ctx.allocator, .{ .id = r.id, .stars = r.stars, .comment = r.comment, .reply = r.reply, .reply_at = r.reply_at, .hidden = r.hidden, .created_at = r.created_at });
 
-            var my_dto: ?MarketRatingDto = null;
+            var my_dto: ?market_dto.MarketRatingDto = null;
             if (self.svc.myMarketRating(tid, slug) catch null) |my| {
                 defer my.free(self.svc.allocator);
-                my_dto = .{ .stars = my.stars, .comment = my.comment, .created_at = my.created_at };
+                my_dto = .{ .id = my.id, .stars = my.stars, .comment = my.comment, .reply = my.reply, .reply_at = my.reply_at, .hidden = my.hidden, .created_at = my.created_at };
             }
 
-            var idto = marketItemDto(item);
+            var idto = market_dto.marketItemDto(item);
             if (self.svc.get(tid, slug) catch null) |app| {
                 defer app.free(self.svc.allocator);
                 idto.installed = std.mem.eql(u8, app.install_state, "installed");
@@ -574,23 +532,9 @@ pub fn AppsApi(comptime Service: type) type {
             try ctx.okValue(.{ .item = idto, .ratings = rdtos.items, .my_rating = my_dto });
         }
 
-        const MarketPublishReq = struct {
-            slug: []const u8,
-            name: []const u8,
-            summary: []const u8 = "",
-            description: []const u8 = "",
-            category: []const u8 = "general",
-            author: []const u8 = "",
-            version: []const u8 = "1.0.0",
-            icon: []const u8 = "",
-            homepage: []const u8 = "",
-            price_cents: i64 = 0,
-            published: bool = true,
-        };
-
         fn marketPublish(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            const req = ctx.bindJson(MarketPublishReq) catch {
+            const req = ctx.bindJson(market_dto.MarketPublishReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -635,16 +579,11 @@ pub fn AppsApi(comptime Service: type) type {
             self.auditDo(ctx, "apps.market.publish", req.slug);
         }
 
-        const MarketRateReq = struct {
-            stars: i64 = 5,
-            comment: []const u8 = "",
-        };
-
         fn marketRate(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
-            const req = ctx.bindJson(MarketRateReq) catch {
+            const req = ctx.bindJson(market_dto.MarketRateReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -781,6 +720,98 @@ pub fn AppsApi(comptime Service: type) type {
             self.auditDo(ctx, "apps.market.install", out.slug);
         }
 
+        /// POST app-market/{slug}/status — 上架 / 下架。
+        fn marketStatus(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const slug = slugOf(ctx) orelse return;
+            const req = ctx.bindJson(market_dto.MarketStatusReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            self.svc.setMarketPublished(slug, req.published) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "市场上没有这个 App");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            try ctx.okValue(.{ .slug = slug, .published = req.published });
+            self.auditDo(ctx, if (req.published) "apps.market.publish_status" else "apps.market.unpublish", slug);
+        }
+
+        /// DELETE app-market/{slug}/rate — 删除「我的评分」。
+        fn marketRateDelete(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const deleted = self.svc.deleteMyMarketRating(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            if (!deleted) {
+                try ctx.sendErrorResponse(404, 404, "你还没有评过分");
+                return;
+            }
+            try ctx.okValue(.{ .slug = slug, .deleted = true });
+            self.auditDo(ctx, "apps.market.rate.delete", slug);
+        }
+
+        /// POST app-market/{slug}/ratings/{id}/reply — 管理员回复评论。
+        fn marketRatingReply(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const slug = slugOf(ctx) orelse return;
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "id 不合法");
+                return;
+            };
+            const req = ctx.bindJson(market_dto.MarketReplyReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.reply);
+            self.svc.moderateMarketRating(slug, id, req.reply, null) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "评分不存在");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            try ctx.okValue(.{ .id = id, .reply = req.reply });
+            self.auditDo(ctx, "apps.market.rating.reply", slug);
+        }
+
+        /// POST app-market/{slug}/ratings/{id}/hidden — 审核（屏蔽 / 恢复评分）。
+        fn marketRatingHidden(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const slug = slugOf(ctx) orelse return;
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "id 不合法");
+                return;
+            };
+            const req = ctx.bindJson(market_dto.MarketHiddenReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            self.svc.moderateMarketRating(slug, id, null, req.hidden) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "评分不存在");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            try ctx.okValue(.{ .id = id, .hidden = req.hidden });
+            self.auditDo(ctx, "apps.market.rating.hidden", slug);
+        }
+
         fn register(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
@@ -869,8 +900,11 @@ pub fn AppsApi(comptime Service: type) type {
             }
 
             var sub_dto: ?SubscriptionDto = null;
-            if (self.svc.getSubscription(tid, slug) catch null) |sub| {
-                defer sub.free(self.svc.allocator);
+            // 注意：defer 必须放在函数作用域——放在 if 块里会在 okValue 之前就把
+            // sub 的字符串释放掉（sub_dto 里是借用切片）→ 序列化时 use-after-free。
+            const sub_opt = self.svc.getSubscription(tid, slug) catch null;
+            defer if (sub_opt) |sub| sub.free(self.svc.allocator);
+            if (sub_opt) |sub| {
                 sub_dto = .{
                     .slug = sub.slug,
                     .plan_code = sub.plan_code,

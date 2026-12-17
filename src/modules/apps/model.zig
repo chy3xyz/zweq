@@ -142,6 +142,11 @@ pub const AppMarketRating = Schema("AppMarketRating", .{
         field.String("slug"),
         field.Int("stars").Default(5),
         field.String("comment").Default(""),
+        // 管理员回复 / 回复时间。
+        field.String("reply").Default(""),
+        field.Int("reply_at").Default(0),
+        // 审核：true = 被屏蔽（不计入平均分、列表里标 hidden）。
+        field.Bool("hidden").Default(false),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
