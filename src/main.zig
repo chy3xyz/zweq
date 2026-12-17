@@ -31,6 +31,8 @@ const envelope_mw = @import("middleware/envelope.zig");
 const request_budget = @import("middleware/request_budget.zig");
 const db_error = @import("middleware/db_error.zig");
 const tracing_mw = @import("middleware/tracing.zig");
+const module_gate_mw = @import("middleware/module_gate.zig");
+const app_proxy_mw = @import("middleware/app_proxy.zig");
 const permission_seed = @import("modules/permission/seed.zig");
 const mail = @import("services/mail.zig");
 const cache_svc = @import("services/cache.zig");
@@ -68,6 +70,7 @@ const distribution = @import("modules/distribution/root.zig");
 const shop = @import("modules/shop/root.zig");
 const menu = @import("modules/menu/root.zig");
 const points = @import("modules/points/root.zig");
+const apps = @import("modules/apps/root.zig");
 const panic_hook = @import("middleware/panic_hook.zig");
 
 /// 请求上下文感知的 panic 钩子：panic 前先把当事请求(METHOD /path)打到
@@ -205,6 +208,7 @@ pub fn main(init: std.process.Init) !void {
         shop.persistence.infos,
         menu.persistence.infos,
         points.persistence.infos,
+        apps.persistence.infos,
     }).openWith(allocator, kind, dsn, db_mod.PoolEnv.fromEnv(init.environ_map));
     defer store_env.deinit();
     std.log.info("[zent] migrated schema via {s} ({s})", .{ @tagName(kind), dsn });
@@ -278,6 +282,8 @@ pub fn main(init: std.process.Init) !void {
     var app_module_store = appmod.persistence.ModuleStore.init(allocator, store_env.client);
     var module_svc = appmod.service.ModuleService.init(allocator, io, &app_module_store);
     try module_svc.seedBuiltins(default_tenant_id);
+    var apps_store = apps.persistence.AppsStore.init(allocator, store_env.client);
+    var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
     std.log.info("[module] built-in modules seeded", .{});
     var payment_store = payment.persistence.PaymentStore.init(allocator, store_env.client);
     var payment_svc = payment.service.PaymentService.init(allocator, io, &payment_store);
@@ -406,6 +412,7 @@ pub fn main(init: std.process.Init) !void {
         shop.module,
         menu.module,
         points.module,
+        apps.module,
     }, .{});
     defer app.deinit();
     try app.start();
@@ -610,6 +617,7 @@ pub fn main(init: std.process.Init) !void {
     var shop_api = shop.api.ShopApi(@TypeOf(shop_svc), @TypeOf(user_svc)).init(&shop_svc, &user_svc, &audit_svc, default_tenant_id, &shop_limiter, &fan_store, &setting_store, cfg.shop_order_timeout);
     var menu_api = menu.api.MenuApi(@TypeOf(menu_svc), @TypeOf(user_svc)).init(&menu_svc, &user_svc, &audit_svc, default_tenant_id);
     var points_api = points.api.PointsApi(@TypeOf(points_svc), @TypeOf(user_svc)).init(&points_svc, &user_svc, &audit_svc, default_tenant_id);
+    var apps_api = apps.api.AppsApi(@TypeOf(apps_svc)).init(&apps_svc, default_tenant_id);
     var audit_api = audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)).init(&audit_svc, &user_svc);
     var mail_template_api = mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)).init(&template_svc, &user_svc);
     var ai_api = ai.api.AiApi(@TypeOf(ai_svc), @TypeOf(user_svc)).init(&ai_svc, &user_svc);
@@ -722,6 +730,11 @@ pub fn main(init: std.process.Init) !void {
     ));
     try server.addMiddleware(try zigmodu.http.http_middleware.permissionGateWith(&slot, .{ .mode = .rbac }));
     try server.addMiddleware(mw.tokenVersionGuard(&sec, &store));
+    // 租户级模块闸门（P0）：路由目录里的 module 归属 → 查 AppModule.status。
+    // 必须在 JWT 之后（tenant 来自 JWT 的 aud attr）。
+    try server.addMiddleware(module_gate_mw.moduleGate(&slot, &module_svc, default_tenant_id));
+    // App 反向代理：/api/v1/apps/{slug}/x/{rest} → sidecar（订阅闸门 + 身份头 + HMAC）。
+    try server.addMiddleware(app_proxy_mw.appProxy(&apps_svc, default_tenant_id));
 
     var app_state: void = {};
     var router = zigmodu.http.Router(void).init(io, allocator, &server, &app_state);
@@ -762,6 +775,7 @@ pub fn main(init: std.process.Init) !void {
     try shop_limited.mount(shop.api.ShopApi(@TypeOf(shop_svc), @TypeOf(user_svc)), &shop_api);
     try v1_scope.mount(menu.api.MenuApi(@TypeOf(menu_svc), @TypeOf(user_svc)), &menu_api);
     try v1_scope.mount(points.api.PointsApi(@TypeOf(points_svc), @TypeOf(user_svc)), &points_api);
+    try v1_scope.mount(apps.api.AppsApi(@TypeOf(apps_svc)), &apps_api);
     try v1_scope.mount(audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)), &audit_api);
     try v1_scope.mount(mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)), &mail_template_api);
     try v1_scope.mount(ai.api.AiApi(@TypeOf(ai_svc), @TypeOf(user_svc)), &ai_api);

@@ -1,0 +1,445 @@
+//! Persistence over the zent Client — App 注册表 + 订阅 + 凭证。
+
+const std = @import("std");
+const zent = @import("zent");
+const crud = zent.crud_helpers;
+const model = @import("model.zig");
+const schema = @import("../../schema.zig");
+
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt });
+pub const infos = graph.types;
+pub const Client = schema.Client;
+
+pub const AppRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    name: []const u8,
+    version: []const u8,
+    description: []const u8,
+    base_url: []const u8,
+    secret: []const u8,
+    status: []const u8,
+    trial_days: i64,
+    manifest: []const u8,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: AppRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.name);
+        allocator.free(self.version);
+        allocator.free(self.description);
+        allocator.free(self.base_url);
+        allocator.free(self.secret);
+        allocator.free(self.status);
+        allocator.free(self.manifest);
+    }
+};
+
+pub const AppPlanRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    code: []const u8,
+    title: []const u8,
+    price_cents: i64,
+    days: i64,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: AppPlanRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.code);
+        allocator.free(self.title);
+    }
+};
+
+pub const AppSubscriptionRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    plan_code: []const u8,
+    status: []const u8,
+    started_at: i64,
+    expires_at: i64,
+    trial: bool,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: AppSubscriptionRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.plan_code);
+        allocator.free(self.status);
+    }
+};
+
+pub const AppReceiptRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    plan_code: []const u8,
+    amount_cents: i64,
+    days: i64,
+    note: []const u8,
+    created_at: i64,
+
+    pub fn free(self: AppReceiptRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.plan_code);
+        allocator.free(self.note);
+    }
+};
+
+pub const AppsStore = struct {
+    allocator: std.mem.Allocator,
+    client: Client,
+
+    pub fn init(allocator: std.mem.Allocator, client: Client) AppsStore {
+        return .{ .allocator = allocator, .client = client };
+    }
+
+    // ── App registry ────────────────────────────────────────────
+
+    pub fn getApp(self: *AppsStore, tenant_id: i64, slug: []const u8) !?AppRow {
+        const preds = self.client.app.predicates;
+        var e = (try crud.first(self.client.app, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        })) orelse return null;
+        defer self.client.app.deinitRow(&e);
+        return try self.dupApp(e);
+    }
+
+    fn dupApp(self: *AppsStore, e: anytype) !AppRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const name = try self.allocator.dupe(u8, e.name);
+        errdefer self.allocator.free(name);
+        const version = try self.allocator.dupe(u8, e.version);
+        errdefer self.allocator.free(version);
+        const description = try self.allocator.dupe(u8, e.description);
+        errdefer self.allocator.free(description);
+        const base_url = try self.allocator.dupe(u8, e.base_url);
+        errdefer self.allocator.free(base_url);
+        const secret = try self.allocator.dupe(u8, e.secret);
+        errdefer self.allocator.free(secret);
+        const status = try self.allocator.dupe(u8, e.status);
+        errdefer self.allocator.free(status);
+        const manifest = try self.allocator.dupe(u8, e.manifest);
+        errdefer self.allocator.free(manifest);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = slug,
+            .name = name,
+            .version = version,
+            .description = description,
+            .base_url = base_url,
+            .secret = secret,
+            .status = status,
+            .trial_days = e.trial_days,
+            .manifest = manifest,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    /// Upsert by (tenant_id, slug). Returns the row id.
+    pub fn upsertApp(
+        self: *AppsStore,
+        tenant_id: i64,
+        slug: []const u8,
+        name: []const u8,
+        version: []const u8,
+        description: []const u8,
+        base_url: []const u8,
+        secret: []const u8,
+        trial_days: i64,
+        manifest: []const u8,
+        now: i64,
+    ) !i64 {
+        if (try self.getApp(tenant_id, slug)) |row| {
+            defer row.free(self.allocator);
+            const preds = self.client.app.predicates;
+            _ = try crud.update(self.client.app, .{
+                .name = name,
+                .version = version,
+                .description = description,
+                .base_url = base_url,
+                .secret = secret,
+                .trial_days = trial_days,
+                .manifest = manifest,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = row.id })});
+            return row.id;
+        }
+        var row = try crud.create(self.client.app, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .name = name,
+            .version = version,
+            .description = description,
+            .base_url = base_url,
+            .secret = secret,
+            .status = "active",
+            .trial_days = trial_days,
+            .manifest = manifest,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app.deinitRow(&row);
+        return row.id;
+    }
+
+    pub fn setAppStatus(self: *AppsStore, tenant_id: i64, slug: []const u8, status: []const u8, now: i64) !usize {
+        const preds = self.client.app.predicates;
+        return crud.update(self.client.app, .{ .status = status, .updated_at = now }, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+    }
+
+    pub fn deleteApp(self: *AppsStore, tenant_id: i64, slug: []const u8) !void {
+        const preds = self.client.app.predicates;
+        _ = try crud.delete(self.client.app, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+    }
+
+    pub fn listApps(self: *AppsStore, tenant_id: i64) ![]AppRow {
+        var q = self.client.app.Query();
+        defer q.deinit();
+        const preds = self.client.app.predicates;
+        _ = try q.Where(.{preds.tenant_idEQ(.{ .int = tenant_id })});
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderAsc("slug")});
+        var paged = try q.paged(1, 200);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(AppRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupApp(e);
+            n += 1;
+        }
+        return out;
+    }
+
+    // ── Plans ───────────────────────────────────────────────────
+
+    pub fn getPlan(self: *AppsStore, tenant_id: i64, slug: []const u8, code: []const u8) !?AppPlanRow {
+        const preds = self.client.app_plan.predicates;
+        var e = (try crud.first(self.client.app_plan, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.codeEQ(.{ .string = code }),
+        })) orelse return null;
+        defer self.client.app_plan.deinitRow(&e);
+        return try self.dupPlan(e);
+    }
+
+    fn dupPlan(self: *AppsStore, e: anytype) !AppPlanRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const code = try self.allocator.dupe(u8, e.code);
+        errdefer self.allocator.free(code);
+        const title = try self.allocator.dupe(u8, e.title);
+        errdefer self.allocator.free(title);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = slug,
+            .code = code,
+            .title = title,
+            .price_cents = e.price_cents,
+            .days = e.days,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    pub fn upsertPlan(self: *AppsStore, tenant_id: i64, slug: []const u8, code: []const u8, title: []const u8, price_cents: i64, days: i64, now: i64) !i64 {
+        if (try self.getPlan(tenant_id, slug, code)) |row| {
+            defer row.free(self.allocator);
+            const preds = self.client.app_plan.predicates;
+            _ = try crud.update(self.client.app_plan, .{
+                .title = title,
+                .price_cents = price_cents,
+                .days = days,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = row.id })});
+            return row.id;
+        }
+        var row = try crud.create(self.client.app_plan, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .code = code,
+            .title = title,
+            .price_cents = price_cents,
+            .days = days,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_plan.deinitRow(&row);
+        return row.id;
+    }
+
+    pub fn listPlans(self: *AppsStore, tenant_id: i64, slug: []const u8) ![]AppPlanRow {
+        var q = self.client.app_plan.Query();
+        defer q.deinit();
+        const preds = self.client.app_plan.predicates;
+        _ = try q.Where(.{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderAsc("price_cents")});
+        var paged = try q.paged(1, 100);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(AppPlanRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupPlan(e);
+            n += 1;
+        }
+        return out;
+    }
+
+    // ── Subscription ────────────────────────────────────────────
+
+    pub fn getSubscription(self: *AppsStore, tenant_id: i64, slug: []const u8) !?AppSubscriptionRow {
+        const preds = self.client.app_subscription.predicates;
+        var e = (try crud.first(self.client.app_subscription, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        })) orelse return null;
+        defer self.client.app_subscription.deinitRow(&e);
+        return try self.dupSubscription(e);
+    }
+
+    fn dupSubscription(self: *AppsStore, e: anytype) !AppSubscriptionRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const plan_code = try self.allocator.dupe(u8, e.plan_code);
+        errdefer self.allocator.free(plan_code);
+        const status = try self.allocator.dupe(u8, e.status);
+        errdefer self.allocator.free(status);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .status = status,
+            .started_at = e.started_at,
+            .expires_at = e.expires_at,
+            .trial = e.trial,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    pub fn upsertSubscription(
+        self: *AppsStore,
+        tenant_id: i64,
+        slug: []const u8,
+        plan_code: []const u8,
+        status: []const u8,
+        started_at: i64,
+        expires_at: i64,
+        trial: bool,
+        now: i64,
+    ) !i64 {
+        if (try self.getSubscription(tenant_id, slug)) |row| {
+            defer row.free(self.allocator);
+            const preds = self.client.app_subscription.predicates;
+            _ = try crud.update(self.client.app_subscription, .{
+                .plan_code = plan_code,
+                .status = status,
+                .started_at = started_at,
+                .expires_at = expires_at,
+                .trial = trial,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = row.id })});
+            return row.id;
+        }
+        var row = try crud.create(self.client.app_subscription, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .status = status,
+            .started_at = started_at,
+            .expires_at = expires_at,
+            .trial = trial,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_subscription.deinitRow(&row);
+        return row.id;
+    }
+
+    // ── Receipts ────────────────────────────────────────────────
+
+    pub fn insertReceipt(self: *AppsStore, tenant_id: i64, slug: []const u8, plan_code: []const u8, amount_cents: i64, days: i64, note: []const u8, now: i64) !i64 {
+        var row = try crud.create(self.client.app_receipt, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .amount_cents = amount_cents,
+            .days = days,
+            .note = note,
+            .created_at = now,
+        });
+        defer self.client.app_receipt.deinitRow(&row);
+        return row.id;
+    }
+
+    pub fn listReceipts(self: *AppsStore, tenant_id: i64, slug: []const u8) ![]AppReceiptRow {
+        var q = self.client.app_receipt.Query();
+        defer q.deinit();
+        const preds = self.client.app_receipt.predicates;
+        _ = try q.Where(.{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderDesc("id")});
+        var paged = try q.paged(1, 100);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(AppReceiptRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupReceipt(e);
+            n += 1;
+        }
+        return out;
+    }
+
+    fn dupReceipt(self: *AppsStore, e: anytype) !AppReceiptRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const plan_code = try self.allocator.dupe(u8, e.plan_code);
+        errdefer self.allocator.free(plan_code);
+        const note = try self.allocator.dupe(u8, e.note);
+        errdefer self.allocator.free(note);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .amount_cents = e.amount_cents,
+            .days = e.days,
+            .note = note,
+            .created_at = e.created_at orelse 0,
+        };
+    }
+};

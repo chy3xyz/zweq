@@ -1,0 +1,129 @@
+//! apps 模块服务层：注册 / 套餐 / 订阅续期 / 试用 / 取消 / 租户隔离。
+
+const std = @import("common.zig").std;
+const zigmodu = @import("common.zig").zigmodu;
+const apps = @import("common.zig").apps;
+const openMemory = @import("common.zig").openMemory;
+
+test "apps: 注册 → 套餐 → 订阅 → 续期累加到期时间 → 凭证两张" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    const id = try svc.register(1, .{ .slug = "sanyuan-healing", .name = "三源疗愈", .trial_days = 7 });
+    try std.testing.expect(id > 0);
+
+    const plan_id = try svc.upsertPlan(1, "sanyuan-healing", "month", "月付", 9900, 30);
+    try std.testing.expect(plan_id > 0);
+
+    try std.testing.expect(!try svc.isActive(1, "sanyuan-healing"));
+
+    const first = try svc.subscribe(1, "sanyuan-healing", "month", "first");
+    defer {
+        first.subscription.free(svc.allocator);
+        first.receipt.free(svc.allocator);
+    }
+    try std.testing.expectEqual(@as(i64, 9900), first.receipt.amount_cents);
+    try std.testing.expectEqual(@as(i64, 30), first.receipt.days);
+    try std.testing.expect(try svc.isActive(1, "sanyuan-healing"));
+    const first_expires = first.subscription.expires_at;
+
+    const second = try svc.subscribe(1, "sanyuan-healing", "month", "renew");
+    defer {
+        second.subscription.free(svc.allocator);
+        second.receipt.free(svc.allocator);
+    }
+    // 续期从旧 expires_at 累加：+30 天。
+    try std.testing.expectEqual(first_expires + 30 * 24 * 3600, second.subscription.expires_at);
+
+    const receipts = try svc.receipts(1, "sanyuan-healing");
+    defer {
+        for (receipts) |r| r.free(allocator);
+        allocator.free(receipts);
+    }
+    try std.testing.expectEqual(@as(usize, 2), receipts.len);
+}
+
+test "apps: 试用 7 天 / 不可重复试用 / 取消后失效" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "sanyuan-healing", .name = "三源疗愈", .trial_days = 7 });
+    const res = try svc.startTrial(1, "sanyuan-healing");
+    defer {
+        res.subscription.free(svc.allocator);
+        res.receipt.free(svc.allocator);
+    }
+    try std.testing.expect(res.subscription.trial);
+    try std.testing.expectEqualStrings("trial", res.subscription.plan_code);
+    try std.testing.expect(try svc.isActive(1, "sanyuan-healing"));
+
+    try std.testing.expectError(error.AlreadySubscribed, svc.startTrial(1, "sanyuan-healing"));
+
+    try svc.cancel(1, "sanyuan-healing");
+    try std.testing.expect(!try svc.isActive(1, "sanyuan-healing"));
+}
+
+test "apps: 无试用天数的 App 不能试用；非法 slug / 未知套餐被拒" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    try std.testing.expectError(error.InvalidSlug, svc.register(1, .{ .slug = "Bad Slug!", .name = "x" }));
+    _ = try svc.register(1, .{ .slug = "no-trial", .name = "无试用" });
+    try std.testing.expectError(error.NoTrial, svc.startTrial(1, "no-trial"));
+    try std.testing.expectError(error.InvalidPlan, svc.subscribe(1, "no-trial", "nope", ""));
+    try std.testing.expectError(error.NotFound, svc.subscribe(1, "ghost", "month", ""));
+}
+
+test "apps: 订阅按租户隔离" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "sanyuan-healing", .name = "三源疗愈" });
+    _ = try svc.upsertPlan(1, "sanyuan-healing", "month", "月付", 9900, 30);
+    const res = try svc.subscribe(1, "sanyuan-healing", "month", "");
+    defer {
+        res.subscription.free(svc.allocator);
+        res.receipt.free(svc.allocator);
+    }
+    try std.testing.expect(try svc.isActive(1, "sanyuan-healing"));
+    // 租户 2 没订阅，也看不到租户 1 的注册表。
+    try std.testing.expect(!try svc.isActive(2, "sanyuan-healing"));
+    try std.testing.expect((try svc.get(2, "sanyuan-healing")) == null);
+}
+
+test "apps: subscriptionValid —— 过期 / 取消 / 永久（expires_at=0）" {
+    const allocator = std.testing.allocator;
+    const base = apps.service.AppSubscriptionRow{
+        .id = 1,
+        .tenant_id = 1,
+        .slug = "a",
+        .plan_code = "m",
+        .status = "active",
+        .started_at = 0,
+        .expires_at = 100,
+        .trial = false,
+        .created_at = 0,
+        .updated_at = 0,
+    };
+    try std.testing.expect(apps.service.subscriptionValid(base, 99));
+    try std.testing.expect(!apps.service.subscriptionValid(base, 100));
+    var cancelled = base;
+    cancelled.status = "cancelled";
+    try std.testing.expect(!apps.service.subscriptionValid(cancelled, 1));
+    var forever = base;
+    forever.expires_at = 0;
+    try std.testing.expect(apps.service.subscriptionValid(forever, 999999999));
+    _ = allocator;
+}

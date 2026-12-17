@@ -34,6 +34,7 @@ const coupon_model = @import("modules/coupon/model.zig");
 const lucky_draw_model = @import("modules/lucky_draw/model.zig");
 const menu_model = @import("modules/menu/model.zig");
 const points_model = @import("modules/points/model.zig");
+const apps_model = @import("modules/apps/model.zig");
 
 // zent's `buildGraph` comptime edge-resolution has a per-call branch quota;
 // keeping the graph small avoids it, so the app schema and each domain
@@ -104,6 +105,7 @@ const lucky_draw_graph = zent.codegen.graph.buildGraph(&.{lucky_draw_model.DrawR
 const coupon_graph = zent.codegen.graph.buildGraph(&.{ coupon_model.Coupon, coupon_model.CouponUser });
 const menu_graph = zent.codegen.graph.buildGraph(&.{menu_model.WechatMenu});
 const points_graph = zent.codegen.graph.buildGraph(&.{ points_model.PointsProduct, points_model.PointsOrder });
+const apps_graph = zent.codegen.graph.buildGraph(&.{ apps_model.App, apps_model.AppPlan, apps_model.AppSubscription, apps_model.AppReceipt });
 
 pub const infos = graph.types ++
     template_graph.types ++
@@ -127,5 +129,6 @@ pub const infos = graph.types ++
     distribution_graph.types ++
     shop_graph.types ++
     menu_graph.types ++
-    points_graph.types;
+    points_graph.types ++
+    apps_graph.types;
 pub const Client = zent.codegen.client.Client(infos);

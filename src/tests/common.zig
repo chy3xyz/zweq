@@ -36,6 +36,7 @@ pub const distribution = @import("../modules/distribution/root.zig");
 pub const shop = @import("../modules/shop/root.zig");
 pub const menu = @import("../modules/menu/root.zig");
 pub const points = @import("../modules/points/root.zig");
+pub const apps = @import("../modules/apps/root.zig");
 pub const cache_svc = @import("../services/cache.zig");
 pub const mail = @import("../services/mail.zig");
 pub const mw_rate = @import("../middleware/rate_limit.zig");
@@ -76,6 +77,7 @@ pub const all_infos = .{
     shop.persistence.infos,
     menu.persistence.infos,
     points.persistence.infos,
+    apps.persistence.infos,
 };
 
 /// In-memory SQLite store with every schema group migrated.

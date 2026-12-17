@@ -1,0 +1,70 @@
+//! zent schema-as-code — 热插拔 App 注册表 + SaaS 订阅计费。
+//!
+//! App 是「编译期模块」之外的第二层：它由租户登记（slug 唯一），通过 base_url
+//! 指向一个 sidecar HTTP 服务，宿主做鉴权/订阅闸门/反向代理。订阅按 tenant
+//! 记账（AppSubscription），每次开通写一张 AppReceipt（金额 + 天数）。
+
+const zent = @import("zent");
+const field = zent.core.field;
+const Schema = zent.core.schema.Schema;
+
+/// 已登记的 App。slug 在租户内唯一（服务层 upsert 保证）。
+pub const App = Schema("App", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("name"),
+        field.String("version").Default("1.0.0"),
+        field.String("description").Default(""),
+        // sidecar 根地址（http://127.0.0.1:9100）。空 = 未接后端。
+        field.String("base_url").Default(""),
+        // 转发到 sidecar 时用于 HMAC 签名的共享密钥（空 = 不签）。
+        field.String("secret").Default(""),
+        field.String("status").Default("active"), // active | disabled
+        field.Int("trial_days").Default(0),
+        // 原始 manifest JSON（原样存档，供审计/前端展示）。
+        field.String("manifest").Default("{}"),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
+
+/// 订阅套餐：每个 App 可以有多个 plan（month/year…）。
+pub const AppPlan = Schema("AppPlan", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("code"),
+        field.String("title").Default(""),
+        field.Int("price_cents").Default(0),
+        field.Int("days").Default(30),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
+
+/// 租户 × App 的订阅（一租户一 App 一行，续期原地延长）。
+pub const AppSubscription = Schema("AppSubscription", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("plan_code").Default(""),
+        field.String("status").Default("active"), // active | cancelled
+        field.Int("started_at").Default(0),
+        // Unix 秒；0 = 永久。
+        field.Int("expires_at").Default(0),
+        field.Bool("trial").Default(false),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
+
+/// 开通/续费的记账凭证（金额、天数、备注）。
+pub const AppReceipt = Schema("AppReceipt", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("plan_code").Default(""),
+        field.Int("amount_cents").Default(0),
+        field.Int("days").Default(0),
+        field.String("note").Default(""),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});

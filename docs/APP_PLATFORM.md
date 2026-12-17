@@ -1,0 +1,111 @@
+# 热插拔 App 平台（热插拔的应用 + 租户订阅计费）
+
+> 对应「新增一个三源疗愈应用，对 SaaS 租户收费，包含 API / 后台 / 小程序」的方案落地。
+> 内建模块（src/modules 下 31 个）仍是**编译期**的；「App」是**运行期**可装可卸的一层。
+
+## 1. 两层模型
+
+| | 内建模块（module） | App（本文） |
+|---|---|---|
+| 形态 | Zig 源码，编译进二进制 | 登记在数据库里的 slug + 一个 sidecar HTTP 服务 |
+| 组合方式 | `module.zig` 的 dependencies + lint 强制 | `App` 表 + `base_url`（宿主反向代理） |
+| 启停 | `AppModule.status`（**租户级**，本轮的 module gate 真的会拦路由） | `App.status` + `AppSubscription`（**租户级**，过期/未订阅 → 402） |
+| 收费 | 无（站点自带） | `AppPlan` → `AppSubscription` → `AppReceipt` |
+| 迁移 | schema-as-code，启动时自动迁移 | 由 App 自己管理（宿主不碰它的表） |
+
+## 2. 生命周期
+
+```
+POST /api/v1/apps                登记 App（slug / name / base_url / secret / trial_days）
+POST /api/v1/apps/{slug}/plans   配置套餐（code / price_cents / days）
+POST /api/v1/apps/{slug}/trial   首开试用（trial_days 天，仅当前无有效订阅时）
+POST /api/v1/apps/{slug}/subscribe  开通/续费 {plan_code} → 写 AppSubscription + AppReceipt
+POST /api/v1/apps/{slug}/cancel  取消（订阅 status → cancelled，立即失效）
+POST /api/v1/apps/{slug}/status  停用 / 启用整个 App（active|disabled）
+DELETE /api/v1/apps/{slug}       删除注册表（凭证保留）
+GET  /api/v1/apps                列表（含各 App 的订阅状态）
+GET  /api/v1/apps/{slug}         详情（manifest / plans / subscription）
+GET  /api/v1/apps/{slug}/plans | /subscription | /receipts
+```
+
+## 3. 调用 App（反向代理）
+
+```
+ANY /api/v1/apps/{slug}/x/{rest}  →  {base_url}/{rest}
+```
+
+宿主用一个**全局中间件**（`src/middleware/app_proxy.zig`）兜住这条「任意尾巴」：
+ComptimeRouter 的 `{param}` 只匹配单段，无法表达尾路径，而未匹配路由同样会跑全局
+中间件链。
+
+中间件按顺序做四件事：
+
+1. 解析 slug → 查 `App`（不存在 → 404；disabled → 404；base_url 空 → 503）；
+2. **订阅闸门**：`AppSubscription` 有效（status=active 且 (expires_at=0 或未过期)），
+   否则 **402**「未订阅该 App 或订阅已过期，请先开通」；
+3. 权限：`ctx.permissionMatches("apps:use")`，无 → 403；
+4. 转发：附上身份头，把状态码 / body / content-type 透传回来；上游不可达 → 502。
+
+### 传给 sidecar 的头
+
+| 头 | 含义 |
+|---|---|
+| `X-Zweq-Tenant` | 租户 id（来自 JWT 的 aud） |
+| `X-Zweq-User` | 用户 id |
+| `X-Zweq-Slug` | App 的 slug |
+| `X-Zweq-Ts` | 当前 Unix 秒（防重放基准） |
+| `X-Zweq-Signature` | `HMAC-SHA256(app.secret, "{tenant}\\n{user}\\n{slug}\\n{ts}")` 的 hex（secret 为空则不签） |
+
+JWT 验签、限流、审计、错误分类都留在宿主；sidecar 只需要信任这几个头（并且**只监听
+127.0.0.1**）。
+
+### 写一个 sidecar（任何语言都行）
+
+```python
+# sanyuan_healing.py —— 三源疗愈的最小 sidecar（3500 端口）
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        tenant = self.headers.get("X-Zweq-Tenant")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(f'{{"ok":true,"app":"sanyuan-healing","tenant":"{tenant}"}}'.encode())
+
+HTTPServer(("127.0.0.1", 3500), H).serve_forever()
+```
+
+## 4. 收费模型
+
+- **单位**：`tenant × slug`（一租户一 App 一行订阅，续期原地延长 expires_at）。
+- `subscribe(plan_code)`：已有有效订阅则从旧 `expires_at` 起加 `plan.days` 天；
+  否则从 `now` 起算。写一张 `AppReceipt`（金额 / 天数 / 备注）作为记账凭证。
+- **试用**：`trial_days > 0` 且当前没有有效订阅 → 一次试用；重复试用返回 409。
+- **过期**：`expires_at <= now` 时 `isActive` 为 false → 代理 402（数据不动）。
+- **取消**：status 改 cancelled，立即失效。
+- **支付接入**：当前 `subscribe` 直接记账（管理员权限 `apps:write`）。接在线支付时，
+  在录 `AppReceipt` 之前走 `payment` 的微信支付 v3 下单/回调即可；数据模型不用动。
+
+## 5. 与 module gate 的关系
+
+本轮另补了**租户级 module gate**（`src/middleware/module_gate.zig`）：
+
+- 路由目录 `RouteCatalog.moduleFor(ctx.path)` 给出 module 名（`RouteMeta.module` 或
+  `module_name` 默认值）；
+- 查 `AppModule`（tenant × name）行：`disabled` → **403「模块未启用」**；
+  没有行 / active → 放行（未登记默认启用 → 向后兼容、老租户不会一夜全 403）；
+- **核心模块不能停用**（auth/user/permission/tenant/module/setting/audit/system →
+  `error.ModuleProtected` / HTTP 400）——否则管理员会被锁在门外；
+- 读库失败 fail-open（告警日志），真正的 DB 错误仍由后续 handler 分类 503。
+
+## 6. 已知边界 / 下一步
+
+- sidecar 的**进程托管**还没做：今天由部署方用 systemd / docker compose / supervisor 拉起；
+  宿主只认 `base_url`。下一步可按 manifest 里的 `server.cmd` 启停、探活、崩了重拉。
+- `manifest` 目前是原样存档的 JSON 字符串，**还没有 schema 校验**（下一版把它变成有类型的
+  `AppManifest`，校验 + 生成菜单/权限）。
+- 菜单：`nav/catalog.zig` 里的 App 菜单还没接（目前只能直接调接口/前端路由）。
+- 小程序：unimp 的 web-view 容器页还没加（页面是构建期生成，无法运行期加页面）。
+- 支付：见上，`subscribe` 现为记账式。
+- 审计：`apps` 的 写操作暂未写 audit 日志。

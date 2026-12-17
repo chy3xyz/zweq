@@ -27,6 +27,7 @@
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |
 | DB 错误分类 | `./scripts/check_db_error_mapping.sh`（可加 `ZWEQ_CHECK_PG_CONNINFO`） | 池饱和 → 503 + `Retry-After`，且不被抹成 500/`bug` |
+| App 平台 | `./scripts/check_app_platform.sh` | App 注册→试用→代理 200→取消 402→订阅 200；module gate 停用 coupon → 403；停机无泄漏 |
 | 混沌（池饥饿） | `python3 scripts/chaos_test.py --mode pool` | 故障期间除 503 外无 5xx、503 带 `Retry-After`、`bug` 不涨、故障解除后自愈、停机无泄漏 |
 | 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`DriverFailed` 必须归成 503（不能 500、也不能把用户踢成 401） |
 | 前端 | `cd web && npm run typecheck && npm run test -- --run` | TS 类型、纯函数（重试/权限/格式化） |

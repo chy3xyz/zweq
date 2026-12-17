@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# 端到端闸门：热插拔 App 平台
+#   register → plan → trial → proxy 200 → 未订阅 402 → subscribe → proxy 200
+# 同时验证：未带 token → 401；取消后立即 402；停机无泄漏。
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+PORT=${ZWEQ_CHECK_APP_PORT:-8497}
+SIDE=${ZWEQ_CHECK_APP_SIDE_PORT:-38511}
+EMAIL=app@e2e.test
+PASSWORD=secret123
+TMP=$(mktemp -d)
+DB="$TMP/apps.db"
+SRV_LOG="$TMP/srv.log"
+SIDE_LOG="$TMP/side.log"
+SRV_PID=""
+SIDE_PID=""
+BASE="http://127.0.0.1:${PORT}"
+
+cleanup() {
+  [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null
+  [ -n "$SIDE_PID" ] && kill "$SIDE_PID" 2>/dev/null
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+fail=0
+ok()   { echo "  PASS  $1"; }
+bad()  { echo "  FAIL  $1"; fail=1; }
+
+echo "== build =="
+zig build || exit 1
+
+echo "== fresh db =="
+ZWEQ_SQLITE_PATH="$DB" ./zig-out/bin/zweq >"$TMP/boot.log" 2>&1 &
+BOOT=$!
+sleep 4
+kill $BOOT 2>/dev/null; wait $BOOT 2>/dev/null
+
+ZWEQ_SQLITE_PATH="$DB" ./zig-out/bin/zweq-admin create-admin --email "$EMAIL" --password "$PASSWORD" --name App >/dev/null 2>&1 || { echo "create-admin failed"; exit 1; }
+
+echo "== start sidecar =="
+cat >"$TMP/side.py" <<'PY'
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, sys
+
+class H(BaseHTTPRequestHandler):
+    def _resp(self):
+        body = json.dumps({
+            "ok": True,
+            "method": self.command,
+            "path": self.path,
+            "tenant": self.headers.get("X-Zweq-Tenant"),
+            "user": self.headers.get("X-Zweq-User"),
+            "slug": self.headers.get("X-Zweq-Slug"),
+            "sig": self.headers.get("X-Zweq-Signature") or "",
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    do_GET = _resp
+    do_POST = _resp
+    def log_message(self, *a): pass
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+python3 "$TMP/side.py" "$SIDE" >"$SIDE_LOG" 2>&1 &
+SIDE_PID=$!
+sleep 1
+
+echo "== start server on $PORT =="
+ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
+SRV_PID=$!
+for _ in $(seq 1 60); do
+  curl -sf -o /dev/null "$BASE/health/live" && break
+  sleep 0.5
+done
+
+TOKEN=$(curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')
+[ -n "$TOKEN" ] || { echo "login failed"; tail -20 "$SRV_LOG"; exit 1; }
+AUTH="Authorization: Bearer $TOKEN"
+
+code() { curl -s -o "$TMP/out.json" -w '%{http_code}' -H "$AUTH" "$@"; }
+
+echo "== register app =="
+c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d "{\"slug\":\"sanyuan-healing\",\"name\":\"三源疗愈\",\"version\":\"1.0.0\",\"base_url\":\"http://127.0.0.1:$SIDE\",\"secret\":\"s3cret\",\"trial_days\":7}")
+[ "$c" = "200" ] && ok "POST /apps → 200" || bad "POST /apps → $c ($(cat "$TMP/out.json"))"
+
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/plans" -H 'Content-Type: application/json' -d '{"code":"month","title":"月付","price_cents":9900,"days":30}')
+[ "$c" = "200" ] && ok "POST plans → 200" || bad "POST plans → $c"
+
+echo "== 未订阅时调代理 → 402 =="
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping")
+[ "$c" = "402" ] && ok "未订阅代理 → 402" || bad "未订阅代理 → $c ($(cat "$TMP/out.json"))"
+
+echo "== 无 token 调代理 → 401 =="
+c=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/apps/sanyuan-healing/x/ping")
+[ "$c" = "401" ] && ok "无 token → 401" || bad "无 token → $c"
+
+echo "== trial → 代理 200 =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/trial")
+[ "$c" = "200" ] && ok "trial → 200" || bad "trial → $c ($(cat "$TMP/out.json"))"
+
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping?a=1")
+[ "$c" = "200" ] && ok "代理 → 200" || bad "代理 → $c ($(cat "$TMP/out.json"))"
+python3 - "$TMP/out.json" <<'PY' && ok "代理透传身份头 + HMAC" || bad "代理响应缺字段"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["ok"] is True and d["path"] == "/ping?a=1", d
+assert d["slug"] == "sanyuan-healing" and d["tenant"] == "1", d
+assert d["user"] and d["sig"], d
+PY
+
+echo "== cancel → 402 =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/cancel")
+[ "$c" = "200" ] && ok "cancel → 200" || bad "cancel → $c"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping")
+[ "$c" = "402" ] && ok "取消后代理 → 402" || bad "取消后代理 → $c"
+
+echo "== subscribe → 代理 200 + 两张凭证 =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"month","note":"e2e"}')
+[ "$c" = "200" ] && ok "subscribe → 200" || bad "subscribe → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/x/ping")
+[ "$c" = "200" ] && ok "订阅后代理 → 200" || bad "订阅后代理 → $c"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/receipts")
+python3 - "$TMP/out.json" <<'PY' && ok "receipts 有 trial + month" || bad "receipts 不符"
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+codes = sorted(r["plan_code"] for r in items)
+assert codes == ["month", "trial"], codes
+PY
+
+echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
+c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')
+[ "$c" = "200" ] && ok "注册 module 行 → 200" || bad "注册 module 行 → $c"
+MOD_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json")
+c=$(code -X PUT "$BASE/api/v1/modules/$MOD_ID" -H 'Content-Type: application/json' -d '{"title":"优惠券","version":"1.0.0","status":"disabled"}')
+[ "$c" = "200" ] && ok "停用 coupon → 200" || bad "停用 coupon → $c"
+c=$(code "$BASE/api/v1/coupons")
+[ "$c" = "403" ] && ok "停用后 /coupons → 403（module gate 生效）" || bad "停用后 /coupons → $c"
+c=$(code -X PUT "$BASE/api/v1/modules/$MOD_ID" -H 'Content-Type: application/json' -d '{"title":"优惠券","version":"1.0.0","status":"active"}')
+c=$(code "$BASE/api/v1/coupons")
+[ "$c" = "200" ] && ok "重新启用后 /coupons → 200" || bad "重新启用后 /coupons → $c"
+
+echo "== shutdown leak gate =="
+kill -TERM "$SRV_PID" 2>/dev/null
+for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done
+wait "$SRV_PID" 2>/dev/null; SRV_PID=""
+if grep -qi "leaked\|panic" "$SRV_LOG" 2>/dev/null; then
+  bad "停机日志有 leaked/panic"; grep -ni "leaked\|panic" "$SRV_LOG" | head -5
+else
+  ok "停机无泄漏 / panic"
+fi
+
+if [ "$fail" -eq 0 ]; then echo "APP PLATFORM OK"; else echo "APP PLATFORM FAILED"; fi
+exit "$fail"

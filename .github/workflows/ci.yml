@@ -146,6 +146,9 @@ jobs:
         # （曾因此让四分类改判静默失效），必须真进程端到端断言。
         run: ./scripts/check_db_error_mapping.sh
 
+      - name: App platform gate (register -> trial -> proxy 200 -> 402 -> subscribe -> 200, module gate 403)
+        run: ./scripts/check_app_platform.sh
+
       - name: Chaos gate (pool starvation -> no 5xx outside 503, 503 carries Retry-After, self-heals)
         # 故障期间「错误分类不把可重试故障当服务器缺陷」+「故障解除后自愈」+「停机
         # 无泄漏」。非阈值断言，慢机器也不会误报。
