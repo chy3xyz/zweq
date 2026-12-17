@@ -4,6 +4,8 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
+const audit_svc = @import("../audit/service.zig");
+const manifest_mod = @import("manifest.zig");
 const service = @import("service.zig");
 
 const AppDto = struct {
@@ -84,6 +86,7 @@ pub fn AppsApi(comptime Service: type) type {
         default_tenant_id: i64,
         /// sidecar 进程托管（可选）：不注入 → start/stop/runtime 返回 503。
         supervisor: ?*@import("supervisor.zig").Supervisor = null,
+        audit: ?*audit_svc.AuditService = null,
 
         pub const module_name = "apps";
         pub const nest: []const []const u8 = &.{};
@@ -106,6 +109,9 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .POST, .path = "apps/{slug}/start", .handler = http.wrapHandler(Self, startSidecar), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/stop", .handler = http.wrapHandler(Self, stopSidecar), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}/runtime", .handler = http.wrapHandler(Self, runtime), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .GET, .path = "apps/{slug}/config", .handler = http.wrapHandler(Self, getConfig), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .PUT, .path = "apps/{slug}/config", .handler = http.wrapHandler(Self, setConfig), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .GET, .path = "apps/{slug}/health", .handler = http.wrapHandler(Self, health), .meta = .{ .permission = "apps:read" } },
         };
 
         pub fn init(svc: *Service, default_tenant_id: i64) Self {
@@ -114,6 +120,16 @@ pub fn AppsApi(comptime Service: type) type {
 
         pub fn withSupervisor(self: *Self, sup: *@import("supervisor.zig").Supervisor) void {
             self.supervisor = sup;
+        }
+
+        pub fn withAudit(self: *Self, audit: *audit_svc.AuditService) void {
+            self.audit = audit;
+        }
+
+        fn auditDo(self: *Self, ctx: *http.Context, action: []const u8, det: []const u8) void {
+            const a = self.audit orelse return;
+            const uid = ctx.userIdInt(i64) orelse 0;
+            a.log(uid, ctx.getAttr("audit_actor") orelse "", action, "app", 0, det, zigmodu.http.RequestUtil.getRealIp(ctx), true, tenantScope(ctx, self));
         }
 
         fn tenantScope(ctx: *http.Context, self: *Self) i64 {
@@ -202,6 +218,9 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             try ctx.okValue(.{ .id = id, .slug = req.slug });
+            var abuf: [200]u8 = undefined;
+            const adet = std.fmt.bufPrint(&abuf, "register app {s}", .{req.slug}) catch "";
+            self.auditDo(ctx, "apps.register", adet);
         }
 
         fn detail(ctx: *http.Context) !void {
@@ -272,6 +291,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             try ctx.okValue(.{ .deleted = true });
+            self.auditDo(ctx, "apps.remove", slug);
         }
 
         fn setStatus(ctx: *http.Context) !void {
@@ -288,6 +308,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             try ctx.okValue(.{ .slug = slug, .status = req.status });
+            self.auditDo(ctx, "apps.set_status", req.status);
         }
 
         fn listPlans(ctx: *http.Context) !void {
@@ -327,6 +348,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             try ctx.okValue(.{ .id = id, .code = req.code });
+            self.auditDo(ctx, "apps.plan", req.code);
         }
 
         fn subscribe(ctx: *http.Context) !void {
@@ -361,6 +383,9 @@ pub fn AppsApi(comptime Service: type) type {
                 },
                 .receipt = .{ .amount_cents = res.receipt.amount_cents, .days = res.receipt.days, .plan_code = res.receipt.plan_code },
             });
+            var abuf: [200]u8 = undefined;
+            const adet = std.fmt.bufPrint(&abuf, "subscribe {s} plan {s}", .{ slug, req.plan_code }) catch "";
+            self.auditDo(ctx, "apps.subscribe", adet);
         }
 
         fn trial(ctx: *http.Context) !void {
@@ -384,6 +409,7 @@ pub fn AppsApi(comptime Service: type) type {
                 .trial = res.subscription.trial,
                 .active = true,
             } });
+            self.auditDo(ctx, "apps.trial", slug);
         }
 
         fn cancel(ctx: *http.Context) !void {
@@ -395,6 +421,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             try ctx.okValue(.{ .cancelled = true });
+            self.auditDo(ctx, "apps.cancel", slug);
         }
 
         fn subscription(ctx: *http.Context) !void {
@@ -477,6 +504,7 @@ pub fn AppsApi(comptime Service: type) type {
                 },
             };
             try ctx.okValue(.{ .slug = slug, .started = true });
+            self.auditDo(ctx, "apps.start", slug);
         }
 
         fn stopSidecar(ctx: *http.Context) !void {
@@ -484,6 +512,7 @@ pub fn AppsApi(comptime Service: type) type {
             const slug = slugOf(ctx) orelse return;
             if (self.supervisor) |sup| sup.stop(slug);
             try ctx.okValue(.{ .slug = slug, .stopped = true });
+            self.auditDo(ctx, "apps.stop", slug);
         }
 
         fn runtime(ctx: *http.Context) !void {
@@ -496,6 +525,137 @@ pub fn AppsApi(comptime Service: type) type {
             var buf: [256]u8 = undefined;
             const st = sup.status(slug, &buf);
             try ctx.okValue(.{ .slug = slug, .running = st.running, .pid = st.pid, .restarts = st.restarts, .cmd = st.cmd });
+        }
+
+        const ConfigReq = struct {
+            key: []const u8,
+            value: []const u8,
+        };
+
+        const ConfigDto = struct {
+            key: []const u8,
+            value: []const u8,
+        };
+
+        const SettingDto = struct {
+            key: []const u8,
+            label: []const u8,
+            type: []const u8,
+        };
+
+        fn getConfig(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+
+            const app_opt = self.svc.get(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            const app = app_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "App 不存在");
+                return;
+            };
+            defer app.free(self.svc.allocator);
+
+            var settings = std.ArrayList(SettingDto).empty;
+            defer settings.deinit(ctx.allocator);
+            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+                defer parsed.deinit();
+                for (parsed.value.settings) |st| {
+                    try settings.append(ctx.allocator, .{
+                        .key = try ctx.allocator.dupe(u8, st.key),
+                        .label = try ctx.allocator.dupe(u8, st.label),
+                        .type = try ctx.allocator.dupe(u8, st.type),
+                    });
+                }
+            } else |_| {}
+
+            const rows = self.svc.configs(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            defer {
+                for (rows) |r| r.free(self.svc.allocator);
+                self.svc.allocator.free(rows);
+            }
+            var vals = std.ArrayList(ConfigDto).empty;
+            defer vals.deinit(ctx.allocator);
+            for (rows) |r| {
+                try vals.append(ctx.allocator, .{ .key = r.config_key, .value = r.config_value });
+            }
+            try ctx.okValue(.{ .settings = settings.items, .values = vals.items });
+        }
+
+        fn setConfig(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const req = ctx.bindJson(ConfigReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer {
+                ctx.allocator.free(req.key);
+                ctx.allocator.free(req.value);
+            }
+            self.svc.setConfig(tid, slug, req.key, req.value) catch |err| switch (err) {
+                error.InvalidSetting => {
+                    try ctx.sendErrorResponse(400, 400, "配置项未在 manifest.settings 中声明");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            var dbuf: [160]u8 = undefined;
+            const det = std.fmt.bufPrint(&dbuf, "config {s}.{s}", .{ slug, req.key }) catch "";
+            self.auditDo(ctx, "apps.config", det);
+            try ctx.okValue(.{ .key = req.key, .saved = true });
+        }
+
+        fn health(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+
+            const app_opt = self.svc.get(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            const app = app_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "App 不存在");
+                return;
+            };
+            defer app.free(self.svc.allocator);
+            if (app.base_url.len == 0) {
+                try ctx.sendErrorResponse(503, 503, "App 未配置 base_url");
+                return;
+            }
+
+            var health_path: []const u8 = "/healthz";
+            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+                defer parsed.deinit();
+                if (parsed.value.server) |srv| {
+                    health_path = ctx.allocator.dupe(u8, srv.health) catch health_path;
+                }
+            } else |_| {}
+
+            const base = std.mem.trimEnd(u8, app.base_url, "/");
+            const url = std.fmt.allocPrint(ctx.allocator, "{s}{s}", .{ base, health_path }) catch return;
+
+            var client = zigmodu.http.HttpClient.init(self.svc.allocator, self.svc.io, 4, 5_000);
+            defer client.deinit();
+            var req = zigmodu.http.HttpClient.HttpRequest.init(ctx.allocator, "GET", url);
+            defer req.deinit();
+            if (client.request(req)) |resp_v| {
+                var resp = resp_v;
+                defer resp.deinit();
+                try ctx.okValue(.{ .ok = resp.status_code == 200, .status = resp.status_code, .url = url });
+            } else |err| {
+                try ctx.okValue(.{ .ok = false, .status = @as(u16, 0), .url = url, .err = @errorName(err) });
+            }
         }
 
         fn sendErr(ctx: *http.Context, err: anyerror) !void {

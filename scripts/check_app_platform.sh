@@ -94,6 +94,7 @@ payload = {
         "menus": [{"group": "应用", "label": "三源疗愈", "href": "/apps/sanyuan-healing",
                    "permission": "sanyuan:session:read"}],
         "events": ["order.paid"],
+        "settings": [{"key": "api_key", "label": "外部密钥", "type": "secret"}],
         "server": {"cmd": f"python3 {sys.argv[2]}/side.py {sys.argv[1]}", "health": "/healthz"},
     }),
 }
@@ -140,6 +141,35 @@ c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/start")
 [ "$c" = "200" ] && ok "再次 start → 200" || bad "再次 start → $c"
 for _ in $(seq 1 60); do curl -sf -o /dev/null "http://127.0.0.1:$SIDE/" && break; sleep 0.25; done
 
+
+echo "== config（manifest.settings 白名单） =="
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/config")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert any(s["key"] == "api_key" for s in d["settings"]), d
+PY2
+[ $? = 0 ] && ok "GET config 返回 settings 声明" || bad "GET config 无 settings"
+c=$(code -X PUT "$BASE/api/v1/apps/sanyuan-healing/config" -H 'Content-Type: application/json' -d '{"key":"api_key","value":"sk-123"}')
+[ "$c" = "200" ] && ok "PUT config 已声明 key → 200" || bad "PUT config → $c"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/config")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert any(v["key"] == "api_key" and v["value"] == "sk-123" for v in d["values"]), d
+PY2
+[ $? = 0 ] && ok "GET config 读到值" || bad "GET config 未读到"
+c=$(code -X PUT "$BASE/api/v1/apps/sanyuan-healing/config" -H 'Content-Type: application/json' -d '{"key":"not_declared","value":"x"}')
+[ "$c" = "400" ] && ok "未声明 key → 400" || bad "未声明 key → $c"
+
+echo "== health probe =="
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/health")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["ok"] is True and d["status"] == 200, d
+PY2
+[ $? = 0 ] && ok "health probe ok" || bad "health probe 失败"
 
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/plans" -H 'Content-Type: application/json' -d '{"code":"month","title":"月付","price_cents":9900,"days":30}')
 [ "$c" = "200" ] && ok "POST plans → 200" || bad "POST plans → $c"
@@ -202,6 +232,15 @@ items = json.load(open(sys.argv[1]))["data"]["items"]
 codes = sorted(r["plan_code"] for r in items)
 assert codes == ["month", "trial"], codes
 PY
+
+c=$(code "$BASE/api/v1/audit-logs?page=1&page_size=50")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+items = d.get("list") or d.get("items") or d.get("rows") or d
+assert any(i.get("action") == "apps.subscribe" for i in items), [i.get("action") for i in items][:20]
+PY2
+[ $? = 0 ] && ok "audit 日志有 apps.subscribe" || bad "audit 日志无 apps.subscribe"
 
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')

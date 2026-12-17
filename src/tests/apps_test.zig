@@ -160,3 +160,26 @@ test "apps: register 校验 manifest（坏 manifest → InvalidManifest）" {
     const id = try svc.register(1, .{ .slug = "ok", .name = "ok", .manifest = "{\"menus\":[{\"label\":\"ok\",\"href\":\"/apps/ok\"}]}" });
     try std.testing.expect(id > 0);
 }
+
+test "apps: config —— manifest.settings 白名单 + upsert" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "cfg", .name = "cfg", .manifest = "{\"settings\":[{\"key\":\"api_key\"}]}" });
+    try svc.setConfig(1, "cfg", "api_key", "sk-1");
+    try svc.setConfig(1, "cfg", "api_key", "sk-2");
+
+    const rows = try svc.configs(1, "cfg");
+    defer {
+        for (rows) |r| r.free(allocator);
+        allocator.free(rows);
+    }
+    try std.testing.expectEqual(@as(usize, 1), rows.len);
+    try std.testing.expectEqualStrings("api_key", rows[0].config_key);
+    try std.testing.expectEqualStrings("sk-2", rows[0].config_value);
+
+    try std.testing.expectError(error.InvalidSetting, svc.setConfig(1, "cfg", "nope", "x"));
+}

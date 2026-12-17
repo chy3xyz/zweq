@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -88,6 +88,21 @@ pub const AppReceiptRow = struct {
         allocator.free(self.slug);
         allocator.free(self.plan_code);
         allocator.free(self.note);
+    }
+};
+
+pub const AppConfigRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    config_key: []const u8,
+    config_value: []const u8,
+    updated_at: i64,
+
+    pub fn free(self: AppConfigRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.config_key);
+        allocator.free(self.config_value);
     }
 };
 
@@ -441,5 +456,76 @@ pub const AppsStore = struct {
             .note = note,
             .created_at = e.created_at orelse 0,
         };
+    }
+
+    // ── Config（manifest.settings 的租户级取值）───────────────
+
+    pub fn listConfigs(self: *AppsStore, tenant_id: i64, slug: []const u8) ![]AppConfigRow {
+        var q = self.client.app_config.Query();
+        defer q.deinit();
+        const preds = self.client.app_config.predicates;
+        _ = try q.Where(.{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderAsc("config_key")});
+        var paged = try q.paged(1, 200);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(AppConfigRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupConfig(e);
+            n += 1;
+        }
+        return out;
+    }
+
+    fn dupConfig(self: *AppsStore, e: anytype) !AppConfigRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const k = try self.allocator.dupe(u8, e.config_key);
+        errdefer self.allocator.free(k);
+        const v = try self.allocator.dupe(u8, e.config_value);
+        errdefer self.allocator.free(v);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = slug,
+            .config_key = k,
+            .config_value = v,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    /// Upsert by (tenant_id, slug, config_key). Returns the row id.
+    pub fn setConfig(self: *AppsStore, tenant_id: i64, slug: []const u8, config_key: []const u8, value: []const u8, now: i64) !i64 {
+        const preds = self.client.app_config.predicates;
+        if (try crud.first(self.client.app_config, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.config_keyEQ(.{ .string = config_key }),
+        })) |found| {
+            var e = found;
+            defer self.client.app_config.deinitRow(&e);
+            _ = try crud.update(self.client.app_config, .{
+                .config_value = value,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = e.id })});
+            return e.id;
+        }
+        var row = try crud.create(self.client.app_config, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .config_key = config_key,
+            .config_value = value,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_config.deinitRow(&row);
+        return row.id;
     }
 };

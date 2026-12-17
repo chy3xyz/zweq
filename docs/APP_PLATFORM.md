@@ -102,13 +102,13 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 ## 6. 已知边界 / 下一步
 
 - sidecar 的**进程托管**已接：`server.cmd` 起停 / 崩了重拉 / 停机清理（见 §8）。
-  仍缺的是**健康探针**（`server.health` 只解析未使用）与日志捕获（子进程 inherit 宿主 stdout）。
+  还缺：子进程 stdout 日志采集（当前 inherit 宿主 stdout）、重启退避上限。
+- 配置 / 健康探针 / 审计已接：见 §9。
 - manifest 已类型化并校验（`src/modules/apps/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
 - App 菜单已并入 `GET /api/v1/admin/nav`：只列「租户有有效订阅」的 App，按菜单 permission 过滤
   （admin 超级用户放行）；未订阅时菜单不出现。
 - 小程序：unimp 的 web-view 容器页还没加（页面是构建期生成，无法运行期加页面）。
 - 支付：见上，`subscribe` 现为记账式。
-- 审计：`apps` 的 写操作暂未写 audit 日志。
 
 ## 7. manifest 字段（类型化 + 校验）
 
@@ -157,3 +157,22 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 端到端闸门新增（`scripts/check_app_platform.sh`）：host `start` → `runtime.running=true`
 → `kill -9 <pid>` → 5s 后 `runtime.running=true` 且 `restarts >= 1` → `stop` →
 `running=false` → 再 `start` → 代理 200。
+
+## 9. 配置 / 健康探针 / 审计
+
+**配置**（`AppConfig` 表：tenant × slug × config_key → config_value）
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET  /api/v1/apps/{slug}/config` | `{settings: manifest.settings 声明, values: [{key, value}]}` |
+| `PUT  /api/v1/apps/{slug}/config` | `{key, value}`；key 必须在 manifest.settings 白名单里（未声明 → 400），否则可任意 key |
+
+**健康探针**
+
+`GET /api/v1/apps/{slug}/health` → 宿主去探 `{base_url}{manifest.server.health}`（默认 `/healthz`）
+→ `{ok, status, url}`；网络错误 → `{ok:false, status:0, err}`。
+
+**审计**
+
+apps 的写操作（register / plan / subscribe / trial / cancel / set_status / remove / start / stop / config）
+都写 `audit_logs`（action = `apps.*`，target_type = `app`），可在 `/api/v1/audit-logs` 查到。

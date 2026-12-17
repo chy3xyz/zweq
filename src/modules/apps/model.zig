@@ -68,3 +68,14 @@ pub const AppReceipt = Schema("AppReceipt", .{
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
+
+/// 租户 × App 的配置项（manifest.settings 声明的 key 落库，这里存值）。
+pub const AppConfig = Schema("AppConfig", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("config_key"),
+        field.String("config_value").Default(""),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});

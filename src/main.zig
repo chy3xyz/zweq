@@ -622,6 +622,7 @@ pub fn main(init: std.process.Init) !void {
     var points_api = points.api.PointsApi(@TypeOf(points_svc), @TypeOf(user_svc)).init(&points_svc, &user_svc, &audit_svc, default_tenant_id);
     var apps_api = apps.api.AppsApi(@TypeOf(apps_svc)).init(&apps_svc, default_tenant_id);
     apps_api.withSupervisor(&apps_supervisor);
+    apps_api.withAudit(&audit_svc);
     // 启动期把「已启用 + manifest 声明 server.cmd」的 App sidecar 拉起来（default tenant）。
     if (apps_svc.list(default_tenant_id)) |app_rows| {
         for (app_rows) |r| {

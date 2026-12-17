@@ -10,12 +10,14 @@ pub const AppRow = persist.AppRow;
 pub const AppPlanRow = persist.AppPlanRow;
 pub const AppSubscriptionRow = persist.AppSubscriptionRow;
 pub const AppReceiptRow = persist.AppReceiptRow;
+pub const AppConfigRow = persist.AppConfigRow;
 
 pub const AppsError = error{
     InvalidSlug,
     InvalidName,
     InvalidPlan,
     InvalidManifest,
+    InvalidSetting,
     NotFound,
     AlreadySubscribed,
     NoTrial,
@@ -216,6 +218,37 @@ pub const AppsService = struct {
             .note = note,
             .created_at = r.created_at,
         };
+    }
+
+    // ── Config（manifest.settings 的租户级取值）───────────────
+
+    pub fn configs(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppConfigRow {
+        return self.store.listConfigs(tenant_id, slug) catch |e| db_mod.toServiceError(e);
+    }
+
+    /// 写一个配置项。若 manifest 声明了 settings，则 key 必须在其白名单内。
+    pub fn setConfig(self: *AppsService, tenant_id: i64, slug: []const u8, key: []const u8, value: []const u8) AppsError!void {
+        if (std.mem.trim(u8, key, " \t").len == 0) return error.InvalidSetting;
+        const app_opt = self.store.getApp(tenant_id, slug) catch |e| return toAppsError(e);
+        const app = app_opt orelse return error.NotFound;
+        defer app.free(self.allocator);
+
+        var parsed = manifest_mod.parse(self.allocator, app.manifest) catch |e| switch (e) {
+            error.InvalidManifest => return error.InvalidManifest,
+            error.OutOfMemory => return error.Unexpected,
+        };
+        defer parsed.deinit();
+        if (parsed.value.settings.len > 0) {
+            var ok = false;
+            for (parsed.value.settings) |st| {
+                if (std.mem.eql(u8, st.key, key)) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) return error.InvalidSetting;
+        }
+        _ = self.store.setConfig(tenant_id, slug, key, value, self.now()) catch |e| return toAppsError(e);
     }
 };
 
