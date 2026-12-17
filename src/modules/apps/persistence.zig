@@ -268,6 +268,33 @@ pub const AppsStore = struct {
         return out;
     }
 
+    pub const AppPage = struct {
+        items: []AppRow,
+        total: usize,
+    };
+
+    /// 分页版 listApps（total = 满足条件的总数）。
+    pub fn listAppsPaged(self: *AppsStore, tenant_id: i64, page: usize, page_size: usize) !AppPage {
+        var q = self.client.app.Query();
+        defer q.deinit();
+        const preds = self.client.app.predicates;
+        _ = try q.Where(.{preds.tenant_idEQ(.{ .int = tenant_id })});
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderAsc("slug")});
+        var paged = try q.paged(page, page_size);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(AppRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupApp(e);
+            n += 1;
+        }
+        return .{ .items = out, .total = @intCast(paged.total) };
+    }
+
     // ── Plans ───────────────────────────────────────────────────
 
     pub fn getPlan(self: *AppsStore, tenant_id: i64, slug: []const u8, code: []const u8) !?AppPlanRow {

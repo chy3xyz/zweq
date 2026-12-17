@@ -30,9 +30,12 @@ import type {
   UpsertPlanRequest,
 } from './types';
 
-export async function listApps(): Promise<AppItem[]> {
-  const res = await getEnvelope<{ items: AppItem[] }>(appsPath());
-  return res.items ?? [];
+export async function listApps(page = 1, pageSize = 20): Promise<{ list: AppItem[]; total: number; page: number }> {
+  const res = await getEnvelope<{ items: AppItem[]; total?: number; page?: number }>(
+    `${appsPath()}?page=${page}&page_size=${pageSize}`,
+  );
+  const list = res.items ?? [];
+  return { list, total: res.total ?? list.length, page: res.page ?? page };
 }
 
 export async function getApp(slug: string): Promise<AppDetail> {

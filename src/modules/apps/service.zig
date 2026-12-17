@@ -80,6 +80,10 @@ pub const AppsService = struct {
         return self.store.listApps(tenant_id) catch |e| db_mod.toServiceError(e);
     }
 
+    pub fn listPaged(self: *AppsService, tenant_id: i64, page: usize, page_size: usize) !persist.AppsStore.AppPage {
+        return self.store.listAppsPaged(tenant_id, page, page_size) catch |e| db_mod.toServiceError(e);
+    }
+
     pub fn get(self: *AppsService, tenant_id: i64, slug: []const u8) !?AppRow {
         return self.store.getApp(tenant_id, slug) catch |e| db_mod.toServiceError(e);
     }

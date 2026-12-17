@@ -177,10 +177,12 @@ pub fn AppsApi(comptime Service: type) type {
         fn list(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
-            const rows = self.svc.list(tid) catch |err| {
+            const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
+            const paged = self.svc.listPaged(tid, params.page, params.page_size) catch |err| {
                 try sendErr(ctx, err);
                 return;
             };
+            const rows = paged.items;
             defer {
                 for (rows) |r| r.free(self.svc.allocator);
                 self.svc.allocator.free(rows);
@@ -219,7 +221,7 @@ pub fn AppsApi(comptime Service: type) type {
                     .active = active,
                 });
             }
-            try ctx.okValue(.{ .items = dtos.items });
+            try ctx.okValue(.{ .items = dtos.items, .total = paged.total, .page = params.page, .page_size = params.page_size });
         }
 
         fn register(ctx: *http.Context) !void {

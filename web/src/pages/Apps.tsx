@@ -29,7 +29,7 @@ import BaseModal from '#ui/components/BaseModal';
 import DataTable, { type Column } from '#ui/components/DataTable';
 import FormModal from '#ui/components/FormModal';
 import Tabs from '#ui/components/Tabs';
-import { useFeedback } from '#ui/hooks';
+import { useFeedback, usePaged } from '#ui/hooks';
 import { formatDateTime } from '#ui/utils';
 
 const DETAIL_TABS = ['订阅', '套餐', '配置', '运行', '日志'] as const;
@@ -49,23 +49,7 @@ function errorText(err: unknown) {
 
 function Apps() {
   const feedback = useFeedback();
-  const [apps, setApps] = createSignal<AppItem[]>([]);
-  const [loading, setLoading] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setApps(await listApps());
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  void load();
+  const paged = usePaged<AppItem>((page, pageSize) => listApps(page, pageSize), 20);
 
   // ── 注册 App ─────────────────────────────────────────
   const [createOpen, setCreateOpen] = createSignal(false);
@@ -112,7 +96,7 @@ function Apps() {
       });
       setCreateOpen(false);
       feedback.toast('App 已注册');
-      void load();
+      void paged.refresh();
     } catch (err) {
       setFormError(errorText(err));
     } finally {
@@ -354,7 +338,7 @@ function Apps() {
       },
       action: () => setAppStatus(item.slug, disabling ? 'disabled' : 'active'),
       success: `App「${item.name}」已${disabling ? '停用' : '启用'}`,
-      onDone: () => void load(),
+      onDone: () => void paged.refresh(),
     });
   };
 
@@ -367,7 +351,7 @@ function Apps() {
       },
       action: () => deleteApp(item.slug),
       success: `App「${item.name}」已删除`,
-      onDone: () => void load(),
+      onDone: () => void paged.refresh(),
     });
   };
 
@@ -404,23 +388,24 @@ function Apps() {
     <AdminCrudPage
       title="应用（热插拔 App）"
       description="注册 App、配置套餐与订阅、查看运行状态与日志"
-      total={apps().length}
+      total={paged.total()}
       onCreate={openCreate}
       createLabel="注册 App"
-      onRefresh={() => void load()}
+      onRefresh={() => void paged.reload()}
     >
       <DataTable
         columns={columns}
-        rows={apps()}
+        rows={paged.items()}
         rowKey={(a) => a.id}
-        total={apps().length}
-        page={1}
-        totalPages={1}
-        pageSize={Math.max(apps().length, 20)}
-        loading={loading()}
-        error={error()}
+        total={paged.total()}
+        page={paged.page()}
+        totalPages={paged.totalPages()}
+        pageSize={paged.pageSize()}
+        loading={paged.loading()}
+        error={paged.error()}
         emptyText="暂无 App"
-        onPageChange={() => {}}
+        onPageChange={(p) => void paged.reload(p)}
+        onPageSizeChange={(size) => paged.setPageSize(size)}
         actions={(a) => (
           <div class="flex gap-1">
             <button type="button" class="btn btn-ghost btn-xs" onClick={() => void openDetail(a)}>
