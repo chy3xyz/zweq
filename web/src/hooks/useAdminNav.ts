@@ -33,9 +33,11 @@ function groupNavItems(items: AdminNavItem[]): NavGroup[] {
 
 export function useAdminNav() {
   const [accountState] = useAccount();
-  const accountId = createMemo(() => accountState.selectedId);
+  // 没选公众号（如全新实例还没有账号）时 createResource 不会触发 fetcher → 侧栏空。
+  // 用 0 兜底让它照常拉「非 account-scoped」菜单（后端缺省 account_id 时也返回这些）。
+  const accountId = createMemo(() => accountState.selectedId ?? 0);
 
-  const [nav] = createResource(accountId, (id) => getAdminNav(id));
+  const [nav] = createResource(accountId, (id) => getAdminNav(id > 0 ? id : null));
 
   const groups = createMemo(() =>
     groupNavItems((nav() ?? []).slice().sort((a: AdminNavItem, b: AdminNavItem) => a.order - b.order)),

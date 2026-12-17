@@ -8,7 +8,8 @@
     "dev": "rsbuild dev",
     "preview": "rsbuild preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e:browser": "node e2e/browser-smoke.mjs"
   },
   "dependencies": {
     "@solidjs/router": "^1.0.0",
@@ -21,6 +22,7 @@
     "@rsbuild/plugin-solid": "^1.2.2",
     "@tailwindcss/postcss": "^4.3.3",
     "daisyui": "^5.7.13",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11"

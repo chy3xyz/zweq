@@ -7,11 +7,12 @@
 
 | 层 | 命令 | 跑什么 | 典型耗时 |
 | --- | --- | --- | --- |
-| 单元 / 集成 | `zig build test` | 159 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
+| 单元 / 集成 | `zig build test` | 178 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
 | 进程级 e2e | `./scripts/run_e2e.sh` | 真二进制 + 真库 + 真 HTTP：管理员套件 **71** 条、C 端套件 **16** 条，收尾做停机泄漏门禁 | 2–3 min |
 | 故障注入 | `python3 scripts/chaos_test.py --mode pool\|pg` | 池饥饿 / 掐断 PG 连接时的错误分类、自愈、停机泄漏 | 30 s |
+| 浏览器 e2e | `cd web && npm run e2e:browser` | 真后端 + rsbuild dev + Playwright：登录 → 侧栏 → /apps → 注册弹窗，pageerror 门禁 | 1–2 min |
 | 负载基线 | `python3 scripts/load_test.py` | 分阶段并发、延迟分位、池/DB 指标增量（数字见 [LOAD_BASELINE.md](LOAD_BASELINE.md)） | 30–60 s |
-| 外围 | `web/` vitest **27**、`unimp/` 四门禁、`zweq-cloud/` **5** | 前端纯函数、小程序 type-check/lint/build、独立云服务 | 各 1–3 min |
+| 外围 | `web/` vitest **30**、`unimp/` 四门禁、`zweq-cloud/` **5** | 前端纯函数、小程序 type-check/lint/build、独立云服务 | 各 1–3 min |
 
 ## 门禁清单
 
@@ -62,7 +63,6 @@ ZWEQ_CHECK_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/chec
 
 ## 已知盲点
 
-- **没有浏览器级前端 e2e**：管理端只有 vitest 纯函数断言，页面回归靠人工。
 - **负载数字是同机可比，不是绝对容量**：客户端与服务端同机、无 TLS、单机单进程；口径与实测见 [LOAD_BASELINE.md](LOAD_BASELINE.md)。
 - **混沌只覆盖数据库**：Redis、微信外呼、磁盘满等故障还没有注入。
 - **微信侧全是 mock**：`MockTransport`、mock 支付回调；真号联调不在仓库里。

@@ -8,6 +8,9 @@ const srcDir = fileURLToPath(new URL('./src', import.meta.url));
 
 const { publicVars } = loadEnv();
 
+const apiTarget = process.env.ZWEQ_API_PROXY || 'http://127.0.0.1:8000';
+const webPort = Number(process.env.ZWEQ_WEB_PORT || 3001);
+
 export default defineConfig({
   html: {
     title: 'Zweq Admin',
@@ -17,10 +20,10 @@ export default defineConfig({
     define: publicVars,
   },
   server: {
-    port: 3001,
+    port: webPort,
     proxy: {
-      '/api': 'http://127.0.0.1:8000',
-      '/uploads': 'http://127.0.0.1:8000',
+      '/api': apiTarget,
+      '/uploads': apiTarget,
     },
   },
   resolve: {

@@ -329,3 +329,37 @@ jobs:
 
       - name: Unit tests (vitest)
         run: npm run test
+
+  e2e-browser:
+    # 浏览器级 e2e（Playwright）：真后端 + rsbuild dev 前端。覆盖：登录 → 侧栏「应用管理」
+    # → /apps 渲染 → 注册 App 弹窗 → 无 pageerror。首个用例顺带发现并修了「全新实例无账号时
+    # 侧栏菜单空」的 bug。
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Zig 0.17.1
+        working-directory: .
+        run: |
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
+          echo /opt/zig >> "$GITHUB_PATH"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium (playwright-core)
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Browser e2e (login → /apps → 注册弹窗)
+        run: npm run e2e:browser
