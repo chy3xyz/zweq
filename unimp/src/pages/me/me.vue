@@ -117,6 +117,10 @@ function goMarketing(url: string) {
   uni.navigateTo({ url })
 }
 
+function goApps() {
+  uni.navigateTo({ url: '/pages-sub/app/list' })
+}
+
 function handleLogout() {
   uni.showModal({
     title: '提示',
@@ -216,6 +220,10 @@ onShow(() => {
         <view class="func-item" @click="goInvite">
           <text class="func-emoji">🎁</text>
           <text class="func-name">{{ $t('app.invite') }}</text>
+        </view>
+        <view class="func-item" @click="goApps">
+          <text class="func-emoji">🧩</text>
+          <text class="func-name">我的应用</text>
         </view>
       </view>
     </view>

@@ -64,6 +64,7 @@ class H(BaseHTTPRequestHandler):
     do_POST = _resp
     def log_message(self, *a): pass
 
+print("sidecar up", flush=True)
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 
@@ -118,6 +119,13 @@ print(d["pid"])
 PY2
 )
 [ -n "$PID" ] && ok "runtime running pid=$PID" || bad "runtime 未 running"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/logs")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert "sidecar up" in d["log"], d
+PY2
+[ $? = 0 ] && ok "sidecar stdout 日志采集（logs 含 sidecar up）" || bad "sidecar 日志为空"
 kill -9 "$PID" 2>/dev/null
 sleep 5
 c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
@@ -241,6 +249,38 @@ items = d.get("list") or d.get("items") or d.get("rows") or d
 assert any(i.get("action") == "apps.subscribe" for i in items), [i.get("action") for i in items][:20]
 PY2
 [ $? = 0 ] && ok "audit 日志有 apps.subscribe" || bad "audit 日志无 apps.subscribe"
+
+echo "== 在线订阅 v3（未配微信支付 → mock 订单） =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/subscribe/v3" -H 'Content-Type: application/json' -d '{"plan_code":"month","openid":"o_test"}')
+[ "$c" = "200" ] && ok "subscribe/v3 → 200" || bad "subscribe/v3 → $c ($(cat "$TMP/out.json"))"
+ORDER_NO=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"].get("order_no",""))' "$TMP/out.json")
+MODE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"].get("mode",""))' "$TMP/out.json")
+[ -n "$ORDER_NO" ] && [ "$MODE" = "mock" ] && ok "mock 订单 order_no=$ORDER_NO" || bad "subscribe/v3 返回异常 mode=$MODE"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/orders")
+python3 - "$TMP/out.json" "$ORDER_NO" <<'PY2'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+assert any(i["order_no"] == sys.argv[2] and i["status"] == "pending" for i in items), items
+PY2
+[ $? = 0 ] && ok "orders 列出 pending 订单" || bad "orders 无 pending 订单"
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/orders/$ORDER_NO/complete")
+[ "$c" = "200" ] && ok "complete → 200（mock 支付完成）" || bad "complete → $c"
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/orders/$ORDER_NO/complete")
+[ "$c" = "409" ] && ok "重复 complete → 409（幂等）" || bad "重复 complete → $c"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/subscription")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+sub = json.load(open(sys.argv[1]))["data"]["subscription"]
+assert sub["active"] is True and sub["expires_at"] > 0, sub
+PY2
+[ $? = 0 ] && ok "订阅激活" || bad "订阅未激活"
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/receipts")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+assert any(r["note"].startswith("online:") for r in items), [r["note"] for r in items]
+PY2
+[ $? = 0 ] && ok "receipt 记录 online:<order_no>" || bad "receipt 无 online 记录"
 
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')

@@ -10,6 +10,7 @@ export const ROUTE_PERMISSIONS: Record<string, string> = {
   '/modules': 'module:read',
   '/settings': 'setting:read',
   '/cloud': 'cloud:read',
+  '/apps': 'apps:read',
   '/logs': 'message:read',
   '/materials': 'material:read',
   '/points': 'points:read',

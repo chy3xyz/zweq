@@ -27,6 +27,7 @@ export * from './seckill';
 export * from './member_card';
 export * from './distribution';
 export * from './shop';
+export * from './apps';
 export { setAuthToken, setUnauthorizedHandler } from './client';
 export { ApiError, unwrapEnvelope } from './envelope';
 export type { ApiEnvelope } from './envelope';

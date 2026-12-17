@@ -119,6 +119,14 @@ pub const PaymentService = struct {
     /// NotifyVerifier 非线程安全（证书缓存 refresh 整体替换）→ 自旋锁串行化。
     /// 临界区含一次可能的证书拉取（网络），正确性优先于并发度：回调本身低频。
     v3_guard: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// 非充值订单的支付回调钩子：processV3Plaintext 找不到充值订单时调用
+    /// （例如 App 订阅订单 AppOrder）。返回 true = 已处理。
+    extra_order_hook: ?ExtraOrderHook = null,
+
+    pub const ExtraOrderHook = struct {
+        ctx: *anyopaque,
+        on_plaintext: *const fn (ctx: *anyopaque, allocator: std.mem.Allocator, plain: []const u8) bool,
+    };
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, store: *persist.PaymentStore) PaymentService {
         return .{ .allocator = allocator, .io = io, .store = store };
@@ -555,9 +563,15 @@ pub const PaymentService = struct {
 
         // Resolve tenant from the order (notify carries no tenant id).
         const row_opt = self.store.getOrderByNoAny(out_trade_no) catch return false;
-        const row = row_opt orelse return false;
-        defer row.free(self.allocator);
-        return self.completeRecharge(row.tenant_id, out_trade_no) catch false;
+        if (row_opt) |row| {
+            defer row.free(self.allocator);
+            return self.completeRecharge(row.tenant_id, out_trade_no) catch false;
+        }
+        // 不是充值订单 → 交给注册的其它订单处理器（App 订阅订单等）。
+        if (self.extra_order_hook) |h| {
+            return h.on_plaintext(h.ctx, allocator, plain);
+        }
+        return false;
     }
 
     /// 验签 + 解密一体化（zwechat `NotifyVerifier`，推荐回调入口）。

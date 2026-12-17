@@ -176,3 +176,42 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 apps 的写操作（register / plan / subscribe / trial / cancel / set_status / remove / start / stop / config）
 都写 `audit_logs`（action = `apps.*`，target_type = `app`），可在 `/api/v1/audit-logs` 查到。
+
+## 10. 在线订阅收款（微信支付 v3 JSAPI）
+
+`subscribe` 仍是管理员记账式（写 AppReceipt）。在线收款用 AppOrder：
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/v1/apps/{slug}/subscribe/v3` `{plan_code, openid}` | 创建 AppOrder（pending）。配了 `wechat_pay_mchid` 等 v3 配置 → 调 `fetchJsapiPayParams` 返回 `{mode:"wxpay_v3", order_no, amount_cents, payment:{timeStamp,nonceStr,package,signType,paySign}}`；未配 → `{mode:"mock", order_no}` |
+| `POST /api/v1/apps/{slug}/orders/{order_no}/complete` | mock 完成支付（权限 apps:write）→ pending → paid → 激活订阅 + 写 receipt（`note=online:<order_no>`）。重复 → 409 |
+| `GET  /api/v1/apps/{slug}/orders` | 订单列表 |
+
+真实回调：`/api/pay/v3/notify` 解密后 `PaymentService.processV3Plaintext` 先查充值订单，
+查不到则调用 `extra_order_hook`（main 里注入 `apps_svc.completeOrderFromNotify`）——按
+`out_trade_no` 找到 AppOrder → `completeOrder`（CAS pending→paid，幂等）→ `subscribe()`。
+订单号前缀 `A<unix>_<hex>`（充值订单是 `R…`），不会互相撞。
+
+## 11. 小程序 web-view 容器
+
+- `manifest.webview_url`（http(s) 开头）声明 App 的 H5 地址。
+- `GET /api/v1/apps/{slug}/webview`（`.auth = .optional`）：返回 `{slug,name,title,url}`；
+  未订阅 → 402；未配 webview_url → 400。
+- `GET /api/v1/app-webviews`（`.auth = .optional`）：当前租户已订阅且有 webview_url 的 App 列表。
+- unimp：`src/pages-sub/app/webview.vue`（web-view 容器，接受 `slug` 或 `url` 参数）、
+  `src/pages-sub/app/list.vue`（我的应用列表）、`src/api/app-webview.ts`；
+  「我的」页新增「我的应用」入口。
+
+## 12. sidecar 日志与重启退避
+
+- 子进程 stdout/stderr 追加到 `logs/apps/<slug>.log`（每次 spawn 以 O_APPEND 打开）。
+- `GET /api/v1/apps/{slug}/logs?bytes=4096` 读日志尾部（最多 64KB）。
+- 重启退避：1s → 2s → 4s … 封顶 60s；稳定运行 ≥60s 后重置为 1s。
+
+## 13. 管理端界面
+
+- 新增页面 `/apps`（`web/src/pages/Apps.tsx`，侧栏「平台 → 应用 → 应用管理」）。
+- 列表：slug / 名称 / 版本 / 状态 / 订阅 / 到期时间；注册 App（含 manifest 文本）。
+- 详情（五个页签）：订阅（试用 / 订阅 / 取消）、套餐（列表 + 新增）、配置
+  （manifest.settings 输入框 + 保存）、运行（启动 / 停止 / 健康检查）、日志（尾部日志）。
+- API 封装：`web/src/api/apps/{types,path,query}.ts`（`#ui/api` 导出）。

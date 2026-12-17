@@ -289,6 +289,14 @@ pub fn main(init: std.process.Init) !void {
     std.log.info("[module] built-in modules seeded", .{});
     var payment_store = payment.persistence.PaymentStore.init(allocator, store_env.client);
     var payment_svc = payment.service.PaymentService.init(allocator, io, &payment_store);
+    // App 订阅订单的 v3 回调钩子：payment 的 processV3Plaintext 找不到充值订单时
+    // 交给 apps_svc.completeOrderFromNotify（按 out_trade_no 定位 AppOrder）。
+    payment_svc.extra_order_hook = .{ .ctx = &apps_svc, .on_plaintext = struct {
+        fn on(ctx: *anyopaque, alloc: std.mem.Allocator, plain: []const u8) bool {
+            const asvc: *apps.service.AppsService = @ptrCast(@alignCast(ctx));
+            return asvc.completeOrderFromNotify(alloc, plain);
+        }
+    }.on };
     var cloud_store = cloud.persistence.CloudStore.init(allocator, store_env.client);
     var cloud_svc = cloud.service.CloudService.init(allocator, io, &cloud_store, &module_svc, cfg.cloud_remote_url);
     // 动态表元数据存储（manifest tables 注册 + 通用查询网关）。
@@ -623,6 +631,7 @@ pub fn main(init: std.process.Init) !void {
     var apps_api = apps.api.AppsApi(@TypeOf(apps_svc)).init(&apps_svc, default_tenant_id);
     apps_api.withSupervisor(&apps_supervisor);
     apps_api.withAudit(&audit_svc);
+    apps_api.withPayment(&payment_svc, &setting_store);
     // 启动期把「已启用 + manifest 声明 server.cmd」的 App sidecar 拉起来（default tenant）。
     if (apps_svc.list(default_tenant_id)) |app_rows| {
         for (app_rows) |r| {

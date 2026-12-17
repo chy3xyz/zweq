@@ -1,0 +1,106 @@
+export interface AppItem {
+  id: number
+  slug: string
+  name: string
+  version: string
+  description: string
+  base_url: string
+  status: string
+  trial_days: number
+  subscription_status: string
+  plan_code: string
+  expires_at: number
+  active: boolean
+}
+
+export interface AppPlanItem {
+  id: number
+  slug: string
+  code: string
+  title: string
+  price_cents: number
+  days: number
+}
+
+export interface AppSubscription {
+  slug: string
+  plan_code: string
+  status: string
+  started_at: number
+  expires_at: number
+  trial: boolean
+  active: boolean
+}
+
+export interface AppDetail {
+  id: number
+  slug: string
+  name: string
+  version: string
+  description: string
+  base_url: string
+  status: string
+  trial_days: number
+  manifest: string
+  plans: AppPlanItem[]
+  subscription: AppSubscription | null
+}
+
+export interface AppReceipt {
+  id: number
+  slug: string
+  plan_code: string
+  amount_cents: number
+  days: number
+  note: string
+  created_at: number
+}
+
+export interface AppConfigSetting {
+  key: string
+  label: string
+  type: string
+}
+
+export interface AppConfigValue {
+  key: string
+  value: string
+}
+
+export interface AppConfigResponse {
+  settings: AppConfigSetting[]
+  values: AppConfigValue[]
+}
+
+export interface AppRuntime {
+  slug: string
+  running: boolean
+  pid: number
+  restarts: number
+  cmd: string
+}
+
+export interface AppHealth {
+  ok: boolean
+  status: number
+  url: string
+  err?: string
+}
+
+export interface RegisterAppRequest {
+  slug: string
+  name: string
+  version?: string
+  description?: string
+  base_url?: string
+  secret?: string
+  trial_days?: number
+  manifest?: string
+}
+
+export interface UpsertPlanRequest {
+  code: string
+  title?: string
+  price_cents: number
+  days: number
+}

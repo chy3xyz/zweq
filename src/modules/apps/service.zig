@@ -11,6 +11,7 @@ pub const AppPlanRow = persist.AppPlanRow;
 pub const AppSubscriptionRow = persist.AppSubscriptionRow;
 pub const AppReceiptRow = persist.AppReceiptRow;
 pub const AppConfigRow = persist.AppConfigRow;
+pub const AppOrderRow = persist.AppOrderRow;
 
 pub const AppsError = error{
     InvalidSlug,
@@ -250,9 +251,74 @@ pub const AppsService = struct {
         }
         _ = self.store.setConfig(tenant_id, slug, key, value, self.now()) catch |e| return toAppsError(e);
     }
+    // ── AppOrder（在线订阅订单）─────────────────────────────
+
+    fn genOrderNo(self: *AppsService, allocator: std.mem.Allocator) ![]const u8 {
+        var b: [4]u8 = undefined;
+        self.io.random(&b);
+        return std.fmt.allocPrint(allocator, "A{d}_{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ self.now(), b[0], b[1], b[2], b[3] });
+    }
+
+    /// 创建一张待支付的订阅订单（status=pending）。价格取 plan.price_cents。
+    pub fn createOrder(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, openid: []const u8) AppsError!AppOrderRow {
+        const app_opt = self.store.getApp(tenant_id, slug) catch |e| return toAppsError(e);
+        const app = app_opt orelse return error.NotFound;
+        defer app.free(self.allocator);
+        const plan_opt = self.store.getPlan(tenant_id, slug, plan_code) catch |e| return toAppsError(e);
+        const plan = plan_opt orelse return error.InvalidPlan;
+        defer plan.free(self.allocator);
+        if (plan.price_cents <= 0) return error.InvalidPlan;
+
+        const order_no = self.genOrderNo(self.allocator) catch return error.Unexpected;
+        defer self.allocator.free(order_no);
+        _ = self.store.createAppOrder(tenant_id, slug, plan_code, order_no, plan.price_cents, plan.days, openid, self.now()) catch |e| return toAppsError(e);
+        const row_opt = self.store.getAppOrderByNo(tenant_id, order_no) catch |e| return toAppsError(e);
+        return row_opt orelse error.Unexpected;
+    }
+
+    pub fn listOrders(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppOrderRow {
+        return self.store.listAppOrders(tenant_id, slug) catch |e| db_mod.toServiceError(e);
+    }
+
+    /// 支付成功：pending → paid（CAS，幂等）→ 激活订阅 + 写凭证。
+    /// 已处理过 / 非 pending → 返回 false（回调幂等）。
+    pub fn completeOrder(self: *AppsService, tenant_id: i64, order_no: []const u8) AppsError!bool {
+        const row_opt = self.store.getAppOrderByNo(tenant_id, order_no) catch |e| return toAppsError(e);
+        const row = row_opt orelse return error.NotFound;
+        defer row.free(self.allocator);
+        if (!std.mem.eql(u8, row.status, "pending")) return false;
+
+        const paid = self.store.markAppOrderPaid(tenant_id, order_no, self.now()) catch |e| return toAppsError(e);
+        if (!paid) return false;
+
+        const note = std.fmt.allocPrint(self.allocator, "online:{s}", .{order_no}) catch return error.Unexpected;
+        defer self.allocator.free(note);
+        const res = self.subscribe(tenant_id, row.slug, row.plan_code, note) catch |e| return toAppsError(e);
+        defer {
+            res.subscription.free(self.allocator);
+            res.receipt.free(self.allocator);
+        }
+        return true;
+    }
+
+    /// 微信 v3 回调明文 → 如果是 App 订阅订单则完成它。非 App 订单返回 false。
+    pub fn completeOrderFromNotify(self: *AppsService, allocator: std.mem.Allocator, plain: []const u8) bool {
+        var parsed = std.json.parseFromSlice(std.json.Value, allocator, plain, .{}) catch return false;
+        defer parsed.deinit();
+        if (parsed.value != .object) return false;
+        const ts = parsed.value.object.get("trade_state") orelse return false;
+        if (ts != .string or !std.mem.eql(u8, ts.string, "SUCCESS")) return false;
+        const no = parsed.value.object.get("out_trade_no") orelse return false;
+        if (no != .string) return false;
+        const row_opt = self.store.getAppOrderByNoAny(no.string) catch return false;
+        const row = row_opt orelse return false;
+        defer row.free(self.allocator);
+        return self.completeOrder(row.tenant_id, no.string) catch false;
+    }
 };
 
 fn toAppsError(e: anyerror) AppsError {
+
     return switch (e) {
         error.InvalidSlug => error.InvalidSlug,
         error.InvalidName => error.InvalidName,

@@ -15,6 +15,7 @@ export const ROUTE_PATH = {
   modules: '/modules',
   settings: '/settings',
   cloud: '/cloud',
+  apps: '/apps',
   logs: '/logs',
   materials: '/materials',
   points: '/points',

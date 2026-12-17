@@ -183,3 +183,64 @@ test "apps: config —— manifest.settings 白名单 + upsert" {
 
     try std.testing.expectError(error.InvalidSetting, svc.setConfig(1, "cfg", "nope", "x"));
 }
+
+test "apps: AppOrder —— createOrder → completeOrder 幂等 → 订阅激活 + 凭证" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "ord", .name = "ord" });
+    _ = try svc.upsertPlan(1, "ord", "month", "月付", 9900, 30);
+    const order = try svc.createOrder(1, "ord", "month", "o_1");
+    defer order.free(allocator);
+    try std.testing.expectEqualStrings("pending", order.status);
+    try std.testing.expectEqual(@as(i64, 9900), order.amount_cents);
+    try std.testing.expect(!try svc.isActive(1, "ord"));
+
+    try std.testing.expect(try svc.completeOrder(1, order.order_no));
+    try std.testing.expect(!try svc.completeOrder(1, order.order_no)); // 幂等
+    try std.testing.expect(try svc.isActive(1, "ord"));
+
+    const orders = try svc.listOrders(1, "ord");
+    defer {
+        for (orders) |r| r.free(allocator);
+        allocator.free(orders);
+    }
+    try std.testing.expectEqual(@as(usize, 1), orders.len);
+    try std.testing.expectEqualStrings("paid", orders[0].status);
+
+    const receipts = try svc.receipts(1, "ord");
+    defer {
+        for (receipts) |r| r.free(allocator);
+        allocator.free(receipts);
+    }
+    try std.testing.expectEqual(@as(usize, 1), receipts.len);
+    try std.testing.expect(std.mem.startsWith(u8, receipts[0].note, "online:"));
+}
+
+test "apps: AppOrder —— 微信 v3 回调明文按 out_trade_no 完成订单" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "ord2", .name = "ord2" });
+    _ = try svc.upsertPlan(1, "ord2", "year", "年付", 99000, 365);
+    const order = try svc.createOrder(1, "ord2", "year", "o_2");
+    defer order.free(allocator);
+
+    const plain = try std.fmt.allocPrint(allocator, "{{\"trade_state\":\"SUCCESS\",\"out_trade_no\":\"{s}\"}}", .{order.order_no});
+    defer allocator.free(plain);
+    try std.testing.expect(svc.completeOrderFromNotify(allocator, plain));
+    try std.testing.expect(try svc.isActive(1, "ord2"));
+    // 再投一次 → false（幂等），订阅不重复延长。
+    const sub1 = (try svc.getSubscription(1, "ord2")).?;
+    defer sub1.free(allocator);
+    try std.testing.expect(!svc.completeOrderFromNotify(allocator, plain));
+    const sub2 = (try svc.getSubscription(1, "ord2")).?;
+    defer sub2.free(allocator);
+    try std.testing.expectEqual(sub1.expires_at, sub2.expires_at);
+}

@@ -28,6 +28,8 @@ pub const Server = struct {
 
 pub const Manifest = struct {
     description: []const u8 = "",
+    /// H5 page url for the miniapp web-view container. Empty = not supported.
+    webview_url: []const u8 = "",
     permissions: []const []const u8 = &.{},
     menus: []const Menu = &.{},
     settings: []const Setting = &.{},
@@ -51,6 +53,9 @@ pub fn parse(allocator: std.mem.Allocator, json_text: []const u8) ManifestError!
 }
 
 pub fn validate(m: Manifest) ManifestError!void {
+    if (m.webview_url.len > 0) {
+        if (!std.mem.startsWith(u8, m.webview_url, "http://") and !std.mem.startsWith(u8, m.webview_url, "https://")) return error.InvalidManifest;
+    }
     for (m.permissions) |code| {
         const t = std.mem.trim(u8, code, " \t");
         if (t.len == 0 or std.mem.indexOfScalar(u8, t, ':') == null) return error.InvalidManifest;

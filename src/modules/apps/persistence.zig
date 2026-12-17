@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -103,6 +103,30 @@ pub const AppConfigRow = struct {
         allocator.free(self.slug);
         allocator.free(self.config_key);
         allocator.free(self.config_value);
+    }
+};
+
+
+pub const AppOrderRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    plan_code: []const u8,
+    order_no: []const u8,
+    amount_cents: i64,
+    days: i64,
+    status: []const u8,
+    openid: []const u8,
+    paid_at: i64,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: AppOrderRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.plan_code);
+        allocator.free(self.order_no);
+        allocator.free(self.status);
+        allocator.free(self.openid);
     }
 };
 
@@ -527,5 +551,109 @@ pub const AppsStore = struct {
         });
         defer self.client.app_config.deinitRow(&row);
         return row.id;
+    }
+
+    // ── AppOrder（在线订阅订单）─────────────────────────────
+
+    fn dupOrder(self: *AppsStore, e: anytype) !AppOrderRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const plan_code = try self.allocator.dupe(u8, e.plan_code);
+        errdefer self.allocator.free(plan_code);
+        const order_no = try self.allocator.dupe(u8, e.order_no);
+        errdefer self.allocator.free(order_no);
+        const status = try self.allocator.dupe(u8, e.status);
+        errdefer self.allocator.free(status);
+        const openid = try self.allocator.dupe(u8, e.openid);
+        errdefer self.allocator.free(openid);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .order_no = order_no,
+            .amount_cents = e.amount_cents,
+            .days = e.days,
+            .status = status,
+            .openid = openid,
+            .paid_at = e.paid_at,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    pub fn createAppOrder(self: *AppsStore, tenant_id: i64, slug: []const u8, plan_code: []const u8, order_no: []const u8, amount_cents: i64, days: i64, openid: []const u8, now: i64) !i64 {
+        var row = try crud.create(self.client.app_order, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .order_no = order_no,
+            .amount_cents = amount_cents,
+            .days = days,
+            .status = "pending",
+            .openid = openid,
+            .paid_at = 0,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_order.deinitRow(&row);
+        return row.id;
+    }
+
+    /// 按订单号查（跨租户）：微信回调里没有 tenant，先按单号定位。
+    pub fn getAppOrderByNoAny(self: *AppsStore, order_no: []const u8) !?AppOrderRow {
+        const preds = self.client.app_order.predicates;
+        var e = (try crud.first(self.client.app_order, .{preds.order_noEQ(.{ .string = order_no })})) orelse return null;
+        defer self.client.app_order.deinitRow(&e);
+        return try self.dupOrder(e);
+    }
+
+    pub fn getAppOrderByNo(self: *AppsStore, tenant_id: i64, order_no: []const u8) !?AppOrderRow {
+        const preds = self.client.app_order.predicates;
+        var e = (try crud.first(self.client.app_order, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.order_noEQ(.{ .string = order_no }),
+        })) orelse return null;
+        defer self.client.app_order.deinitRow(&e);
+        return try self.dupOrder(e);
+    }
+
+    /// pending → paid 的 CAS；返回 true 表示本次真正完成了状态迁移（幂等）。
+    pub fn markAppOrderPaid(self: *AppsStore, tenant_id: i64, order_no: []const u8, now: i64) !bool {
+        const preds = self.client.app_order.predicates;
+        const n = try crud.update(self.client.app_order, .{
+            .status = "paid",
+            .paid_at = now,
+            .updated_at = now,
+        }, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.order_noEQ(.{ .string = order_no }),
+            preds.statusEQ(.{ .string = "pending" }),
+        });
+        return n > 0;
+    }
+
+    pub fn listAppOrders(self: *AppsStore, tenant_id: i64, slug: []const u8) ![]AppOrderRow {
+        var q = self.client.app_order.Query();
+        defer q.deinit();
+        const preds = self.client.app_order.predicates;
+        _ = try q.Where(.{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderDesc("id")});
+        var paged = try q.paged(1, 100);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(AppOrderRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupOrder(e);
+            n += 1;
+        }
+        return out;
     }
 };

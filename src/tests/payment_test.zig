@@ -392,3 +392,29 @@ test "payment: v3 notify verifier — 签名回调验签+解密成功，篡改/�
     h_unknown.serial = "DEADBEEF00000000000000000000000000000000";
     try std.testing.expectError(error.SerialNotFound, payment_svc.verifyAndDecryptV3Notify(allocator, cfg, h_unknown, body));
 }
+
+test "payment: extra_order_hook invoked when out_trade_no is not a recharge order" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var payment_store = payment.persistence.PaymentStore.init(allocator, env.client);
+    var payment_svc = payment.service.PaymentService.init(allocator, std.testing.io, &payment_store);
+
+    const S = struct {
+        var calls: usize = 0;
+        fn on(_: *anyopaque, _: std.mem.Allocator, plain: []const u8) bool {
+            if (std.mem.indexOf(u8, plain, "A123_abcd") != null) {
+                calls += 1;
+                return true;
+            }
+            return false;
+        }
+    };
+    S.calls = 0;
+    var dummy: u8 = 0;
+    payment_svc.extra_order_hook = .{ .ctx = &dummy, .on_plaintext = S.on };
+
+    const plain = "{\"trade_state\":\"SUCCESS\",\"out_trade_no\":\"A123_abcd\"}";
+    try std.testing.expect(try payment_svc.processV3Plaintext(allocator, plain));
+    try std.testing.expectEqual(@as(usize, 1), S.calls);
+}

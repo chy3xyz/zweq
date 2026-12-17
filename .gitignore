@@ -55,3 +55,6 @@ uploads/
 # pnpm store (shared cache)
 .pnpm-store/
 
+
+# App sidecar 运行日志（运行时生成）
+/logs/

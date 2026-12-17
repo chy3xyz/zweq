@@ -17,6 +17,8 @@ pub const Supervisor = struct {
     entries: std.ArrayList(*Entry) = .empty,
     mutex: std.Io.Mutex = .init,
     stopping: std.atomic.Value(bool) = .init(false),
+    /// sidecar stdout/stderr 日志目录（每次 spawn 追加到 <log_dir>/<slug>.log）。
+    log_dir: []const u8 = "logs/apps",
 
     pub const Entry = struct {
         sup: *Supervisor,
@@ -160,17 +162,61 @@ pub const Supervisor = struct {
         }
         return .{ .running = false, .pid = 0, .restarts = 0, .cmd = "" };
     }
+    /// 读 sidecar 日志尾部（最多 max_bytes 字节）。文件不存在 → 空串。
+    pub fn readLog(self: *Supervisor, allocator: std.mem.Allocator, slug: []const u8, max_bytes: usize) ![]u8 {
+        const path = try std.fmt.allocPrint(allocator, "{s}/{s}.log", .{ self.log_dir, slug });
+        defer allocator.free(path);
+        var f = std.Io.Dir.cwd().openFile(self.io, path, .{}) catch return allocator.dupe(u8, "");
+        defer f.close(self.io);
+        const st = f.stat(self.io) catch return allocator.dupe(u8, "");
+        const size = st.size;
+        const off = if (size > max_bytes) size - max_bytes else 0;
+        const want: usize = @intCast(size - off);
+        if (want == 0) return allocator.dupe(u8, "");
+        const buf = try allocator.alloc(u8, want);
+        errdefer allocator.free(buf);
+        _ = f.readPositionalAll(self.io, buf, off) catch return allocator.dupe(u8, "");
+        return buf;
+    }
 };
+
+fn openAppendFile(path: []const u8) ?std.Io.File {
+    const fd = std.posix.openat(std.posix.AT.FDCWD, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch return null;
+    return .{ .handle = fd, .flags = .{ .nonblocking = false } };
+}
 
 fn threadMain(entry: *Supervisor.Entry) void {
     const sup = entry.sup;
+    const max_backoff_ms: u64 = 60_000;
+    const stable_ms: i64 = 60_000;
+    var backoff_ms: u64 = 1_000;
     while (true) {
         if (entry.stop.load(.monotonic) or sup.stopping.load(.monotonic)) break;
-        var child = std.process.spawn(sup.io, .{ .argv = entry.argv }) catch |err| {
-            std.log.err("[apps] sidecar spawn 失败 slug={s} err={s} → 1s 后重试", .{ entry.slug, @errorName(err) });
-            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(1_000), .real) catch {};
+
+        // 日志：stdout/stderr 追加到 <log_dir>/<slug>.log（每次 spawn 重新 open，APPEND）。
+        std.Io.Dir.cwd().createDirPath(sup.io, sup.log_dir) catch {};
+        const log_path = std.fmt.allocPrint(sup.allocator, "{s}/{s}.log", .{ sup.log_dir, entry.slug }) catch null;
+        var log_file: ?std.Io.File = null;
+        if (log_path) |p| {
+            defer sup.allocator.free(p);
+            log_file = openAppendFile(p);
+        }
+
+        const spawned_at = zigmodu.time.monotonicNowMilliseconds();
+        var child = std.process.spawn(sup.io, .{
+            .argv = entry.argv,
+            .stdout = if (log_file) |f| .{ .file = f } else .inherit,
+            .stderr = if (log_file) |f| .{ .file = f } else .inherit,
+        }) catch |err| {
+            if (log_file) |f| f.close(sup.io);
+            std.log.err("[apps] sidecar spawn 失败 slug={s} err={s} → {d}ms 后重试", .{ entry.slug, @errorName(err), backoff_ms });
+            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(@intCast(backoff_ms)), .real) catch {};
+            backoff_ms = @min(backoff_ms * 2, max_backoff_ms);
             continue;
         };
+        // 子进程已拿到 fd 的副本，父侧关闭。
+        if (log_file) |f| f.close(sup.io);
+
         const pid: i32 = if (child.id) |id| @intCast(id) else 0;
         entry.pid.store(pid, .monotonic);
         std.log.info("[apps] sidecar pid={d} slug={s}", .{ pid, entry.slug });
@@ -182,9 +228,14 @@ fn threadMain(entry: *Supervisor.Entry) void {
         entry.pid.store(0, .monotonic);
         if (entry.stop.load(.monotonic) or sup.stopping.load(.monotonic)) break;
 
+        // 退避：稳定运行 ≥60s 就重置；否则 1s → 2s → 4s … 封顶 60s。
+        const ran_ms = zigmodu.time.monotonicNowMilliseconds() - spawned_at;
+        if (ran_ms >= stable_ms) backoff_ms = 1_000;
+        const wait_ms = backoff_ms;
+        backoff_ms = @min(backoff_ms * 2, max_backoff_ms);
         const n = entry.restarts.fetchAdd(1, .monotonic) + 1;
-        std.log.warn("[apps] sidecar 退出 slug={s} term={s} → 3s 后重启（第 {d} 次）", .{ entry.slug, @tagName(term), n });
-        std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(3_000), .real) catch {};
+        std.log.warn("[apps] sidecar 退出 slug={s} term={s} ran={d}ms → {d}ms 后重启（第 {d} 次）", .{ entry.slug, @tagName(term), ran_ms, wait_ms, n });
+        std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(@intCast(wait_ms)), .real) catch {};
     }
     std.log.info("[apps] sidecar 线程结束 slug={s}", .{entry.slug});
 }

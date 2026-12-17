@@ -105,7 +105,7 @@ const lucky_draw_graph = zent.codegen.graph.buildGraph(&.{lucky_draw_model.DrawR
 const coupon_graph = zent.codegen.graph.buildGraph(&.{ coupon_model.Coupon, coupon_model.CouponUser });
 const menu_graph = zent.codegen.graph.buildGraph(&.{menu_model.WechatMenu});
 const points_graph = zent.codegen.graph.buildGraph(&.{ points_model.PointsProduct, points_model.PointsOrder });
-const apps_graph = zent.codegen.graph.buildGraph(&.{ apps_model.App, apps_model.AppPlan, apps_model.AppSubscription, apps_model.AppReceipt, apps_model.AppConfig });
+const apps_graph = zent.codegen.graph.buildGraph(&.{ apps_model.App, apps_model.AppPlan, apps_model.AppSubscription, apps_model.AppReceipt, apps_model.AppConfig, apps_model.AppOrder });
 
 pub const infos = graph.types ++
     template_graph.types ++

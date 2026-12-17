@@ -79,3 +79,20 @@ pub const AppConfig = Schema("AppConfig", .{
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
+
+/// 在线订阅订单（微信支付 v3 JSAPI / mock 支付）。
+/// 状态机：pending → paid（回调 / mock complete）→ 触发 subscribe() 写订阅 + 凭证。
+pub const AppOrder = Schema("AppOrder", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("plan_code"),
+        field.String("order_no"),
+        field.Int("amount_cents").Default(0),
+        field.Int("days").Default(0),
+        field.String("status").Default("pending"), // pending | paid | closed
+        field.String("openid").Default(""),
+        field.Int("paid_at").Default(0),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
