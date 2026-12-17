@@ -19,6 +19,7 @@ pub const ModuleError = error{
     ServiceUnavailable,
     Conflict,
     InvalidRequest,
+    ModuleProtected,
 };
 
 /// The built-in modules every site ships with (compile-time set).
@@ -29,6 +30,19 @@ pub const builtin_modules = [_][]const u8{
 
 pub fn validStatus(status: []const u8) bool {
     return std.mem.eql(u8, status, "active") or std.mem.eql(u8, status, "disabled");
+}
+
+/// 核心模块：不允许被“按租户停用”，否则会把管理员自己锁在门外（auth 停用 →
+/// 无法登录；module 停用 → 无法再启回去）。moduleGate 生效之后这条是硬约束。
+pub const core_modules = [_][]const u8{
+    "auth", "user", "permission", "tenant", "module", "setting", "audit", "system",
+};
+
+pub fn isCoreModule(name: []const u8) bool {
+    for (core_modules) |c| {
+        if (std.mem.eql(u8, c, name)) return true;
+    }
+    return false;
 }
 
 pub const ModuleService = struct {
@@ -73,7 +87,17 @@ pub const ModuleService = struct {
         const row_opt = self.store.getModuleById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.NotFound;
         defer row.free(self.allocator);
+        if (std.mem.eql(u8, status, "disabled") and isCoreModule(row.name)) return error.ModuleProtected;
         _ = self.store.updateModuleById(id, title, version, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+    }
+
+    /// 租户级启停：有登记行且 status != active → false；无登记行 → true
+    /// （向后兼容：没登记过的模块默认启用，与导航过滤的 has_bindings 语义一致）。
+    pub fn isEnabled(self: *ModuleService, tenant_id: i64, module: []const u8) ModuleError!bool {
+        const row_opt = self.store.getModuleByName(tenant_id, module) catch |db_err| return db_mod.toServiceError(db_err);
+        const row = row_opt orelse return true;
+        defer row.free(self.allocator);
+        return std.mem.eql(u8, row.status, "active");
     }
 
     pub fn bind(self: *ModuleService, tenant_id: i64, account_id: i64, module: []const u8, status: []const u8) ModuleError!i64 {

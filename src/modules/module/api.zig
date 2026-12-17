@@ -179,6 +179,10 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
                     try ctx.sendErrorResponse(400, 400, "状态仅支持 active/disabled");
                     return;
                 },
+                error.ModuleProtected => {
+                    try ctx.sendErrorResponse(400, 400, "核心模块不能停用");
+                    return;
+                },
                 else => {
                     try db_error.sendDbError(ctx, err);
                     return;
