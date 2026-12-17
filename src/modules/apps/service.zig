@@ -399,7 +399,138 @@ pub const AppsService = struct {
         defer row.free(self.allocator);
         return self.completeOrder(row.tenant_id, no.string) catch false;
     }
+
+    // ── App 市场（列表 / 搜索 / 安装量 / 评分）──────────────────
+
+    pub const MarketQuery = struct {
+        q: []const u8 = "",
+        category: []const u8 = "",
+        sort: []const u8 = "installs",
+        page: usize = 1,
+        page_size: usize = 20,
+    };
+
+    pub const MarketPage = struct {
+        items: []persist.MarketItemRow,
+        total: usize,
+    };
+
+    fn marketMatches(row: persist.MarketItemRow, q: []const u8, category: []const u8) bool {
+        if (!row.published) return false;
+        if (category.len > 0 and !std.mem.eql(u8, row.category, category)) return false;
+        if (q.len > 0) {
+            return containsIgnoreCase(row.name, q) or containsIgnoreCase(row.summary, q) or
+                containsIgnoreCase(row.description, q) or containsIgnoreCase(row.slug, q);
+        }
+        return true;
+    }
+
+    /// 市场列表：q（name/summary/description/slug 子串，忽略大小写）、category、sort
+    /// （installs | rating | newest | name）、page/page_size；只在 in-memory 排（市场条目小）。
+    pub fn listMarket(self: *AppsService, query: MarketQuery) !MarketPage {
+        const all = self.store.listMarketItems() catch |e| return db_mod.toServiceError(e);
+        defer self.allocator.free(all);
+
+        var filtered = std.ArrayList(persist.MarketItemRow).empty;
+        defer filtered.deinit(self.allocator);
+        for (all) |row| {
+            if (marketMatches(row, query.q, query.category)) {
+                try filtered.append(self.allocator, row);
+            } else {
+                row.free(self.allocator);
+            }
+        }
+
+        const SortCtx = struct { sort: []const u8 };
+        const sort_name = query.sort;
+        std.mem.sort(persist.MarketItemRow, filtered.items, SortCtx{ .sort = sort_name }, struct {
+            fn lessThan(ctx: SortCtx, a: persist.MarketItemRow, b: persist.MarketItemRow) bool {
+                if (std.mem.eql(u8, ctx.sort, "rating")) {
+                    const left = @as(i64, a.rating_sum) * @as(i64, b.rating_count);
+                    const right = @as(i64, b.rating_sum) * @as(i64, a.rating_count);
+                    if (left != right) return left > right;
+                    return a.installs > b.installs;
+                }
+                if (std.mem.eql(u8, ctx.sort, "newest")) return a.created_at > b.created_at;
+                if (std.mem.eql(u8, ctx.sort, "name")) return std.mem.lessThan(u8, a.name, b.name);
+                return a.installs > b.installs;
+            }
+        }.lessThan);
+
+        const page_size = if (query.page_size == 0) 20 else @min(query.page_size, 100);
+        const page = if (query.page == 0) 1 else query.page;
+        const start = (page - 1) * page_size;
+        if (start >= filtered.items.len) {
+            for (filtered.items) |r| r.free(self.allocator);
+            return .{ .items = try self.allocator.alloc(persist.MarketItemRow, 0), .total = filtered.items.len };
+        }
+        const end = @min(start + page_size, filtered.items.len);
+        var out = try self.allocator.alloc(persist.MarketItemRow, end - start);
+        for (filtered.items, 0..) |row, i| {
+            if (i >= start and i < end) {
+                out[i - start] = row;
+            } else {
+                row.free(self.allocator);
+            }
+        }
+        return .{ .items = out, .total = filtered.items.len };
+    }
+
+    pub fn getMarketItem(self: *AppsService, slug: []const u8) !?persist.MarketItemRow {
+        return self.store.getMarketItem(slug) catch |e| db_mod.toServiceError(e);
+    }
+
+    /// 上架 / 改条目（按 slug upsert；installs/rating 不受影响）。
+    pub fn publishMarketItem(self: *AppsService, in: persist.MarketItemInput) !i64 {
+        if (!@import("package.zig").isValidSlug(in.slug)) return error.InvalidSlug;
+        if (std.mem.trim(u8, in.name, " \t").len == 0) return error.InvalidName;
+        return self.store.upsertMarketItem(in, self.now()) catch |e| toAppsError(e);
+    }
+
+    /// 评分：1–5 星，一租户一 App 一条（可改）→ 维护条目上的 rating_sum / rating_count。
+    pub fn rateMarket(self: *AppsService, tenant_id: i64, slug: []const u8, stars: i64, comment: []const u8) !void {
+        if (stars < 1 or stars > 5) return error.InvalidRating;
+        const item_opt = self.store.getMarketItem(slug) catch |e| return db_mod.toServiceError(e);
+        const item = item_opt orelse return error.NotFound;
+        item.free(self.allocator);
+        const existing = self.store.getMarketRating(tenant_id, slug) catch |e| return db_mod.toServiceError(e);
+        const now_ts = self.now();
+        if (existing) |ex| {
+            defer ex.free(self.allocator);
+            self.store.updateMarketRating(ex.id, stars, comment, now_ts) catch |e| return db_mod.toServiceError(e);
+            self.store.addMarketRatingSum(slug, stars - ex.stars, 0, now_ts) catch |e| return db_mod.toServiceError(e);
+        } else {
+            _ = self.store.insertMarketRating(tenant_id, slug, stars, comment, now_ts) catch |e| return db_mod.toServiceError(e);
+            self.store.addMarketRatingSum(slug, stars, 1, now_ts) catch |e| return db_mod.toServiceError(e);
+        }
+    }
+
+    pub fn marketRatings(self: *AppsService, slug: []const u8, limit: usize) ![]persist.MarketRatingRow {
+        return self.store.listMarketRatings(slug, limit) catch |e| db_mod.toServiceError(e);
+    }
+
+    pub fn myMarketRating(self: *AppsService, tenant_id: i64, slug: []const u8) !?persist.MarketRatingRow {
+        return self.store.getMarketRating(tenant_id, slug) catch |e| db_mod.toServiceError(e);
+    }
+
+    /// 安装成功后安装量 +1（市场里有该 slug 才计）；失败只 log。
+    pub fn bumpMarketInstall(self: *AppsService, slug: []const u8) void {
+        self.store.bumpMarketInstalls(slug, self.now()) catch |err| {
+            std.log.warn("[apps] bumpMarketInstalls 失败 slug={s} err={s}", .{ slug, @errorName(err) });
+        };
+    }
 };
+
+fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (needle.len > hay.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
 
 fn toAppsError(e: anyerror) AppsError {
     return switch (e) {

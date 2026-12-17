@@ -126,3 +126,34 @@ export interface AppInstallResult {
   migrations: number
   install_state: string
 }
+
+export interface AppMarketItem {
+  slug: string
+  name: string
+  summary: string
+  description: string
+  category: string
+  author: string
+  version: string
+  icon: string
+  homepage: string
+  price_cents: number
+  installs: number
+  rating_sum: number
+  rating_count: number
+  rating: number
+  created_at: number
+  updated_at: number
+}
+
+export interface AppMarketRating {
+  stars: number
+  comment: string
+  created_at: number
+}
+
+export interface AppMarketDetail {
+  item: AppMarketItem
+  ratings: AppMarketRating[]
+  my_rating: AppMarketRating | null
+}

@@ -175,6 +175,22 @@ fn jobAuditPrune(ctx: ?*anyopaque) void {
 }
 
 pub fn main(init: std.process.Init) !void {
+    // macOS 主线程栈 8MB：全量 schema 的 Client（85KB）被 ~30 个 store 按值内嵌，
+    // main 的栈帧已 ~7.4MB——加了 App 市场两张表后溢出，启动即 segfault。
+    // 把真正的主逻辑放到大栈线程（默认 16MB）里跑，主线程只负责 join。
+    var err_out: ?anyerror = null;
+    const th = try std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, mainBodyThread, .{ init, &err_out });
+    th.join();
+    if (err_out) |e| return e;
+}
+
+fn mainBodyThread(init: std.process.Init, err_out: *?anyerror) void {
+    mainBody(init) catch |e| {
+        err_out.* = e;
+    };
+}
+
+fn mainBody(init: std.process.Init) !void {
     const allocator = init.gpa;
     const io = init.io;
 

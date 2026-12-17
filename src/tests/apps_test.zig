@@ -367,3 +367,53 @@ test "apps: package.compareVersions" {
     try std.testing.expectEqual(@as(i32, -1), pkg.compareVersions("1.0.0", "v1.0.1"));
     try std.testing.expectEqual(@as(i32, 1), pkg.compareVersions("1.10", "1.9"));
 }
+
+test "apps: 市场 列表/搜索/排序/评分/安装量" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.publishMarketItem(.{ .slug = "healing", .name = "三源疗愈", .summary = "健康理疗", .category = "健康" });
+    _ = try svc.publishMarketItem(.{ .slug = "chatbot", .name = "聊天机器人", .summary = "AI 回复", .category = "AI" });
+
+    const p1 = try svc.listMarket(.{ .q = "疗愈" });
+    defer {
+        for (p1.items) |r| r.free(allocator);
+        allocator.free(p1.items);
+    }
+    try std.testing.expectEqual(@as(usize, 1), p1.total);
+    try std.testing.expectEqualStrings("healing", p1.items[0].slug);
+
+    const p2 = try svc.listMarket(.{ .category = "AI" });
+    defer {
+        for (p2.items) |r| r.free(allocator);
+        allocator.free(p2.items);
+    }
+    try std.testing.expectEqual(@as(usize, 1), p2.total);
+    try std.testing.expectEqualStrings("chatbot", p2.items[0].slug);
+
+    try svc.rateMarket(1, "healing", 5, "好");
+    try svc.rateMarket(1, "healing", 3, "改");
+    try std.testing.expectError(error.InvalidRating, svc.rateMarket(1, "healing", 6, ""));
+    try std.testing.expectError(error.NotFound, svc.rateMarket(1, "nope", 5, ""));
+
+    const item = (try svc.getMarketItem("healing")).?;
+    defer item.free(allocator);
+    try std.testing.expectEqual(@as(i64, 1), item.rating_count);
+    try std.testing.expectEqual(@as(i64, 3), item.rating_sum);
+
+    svc.bumpMarketInstall("healing");
+    svc.bumpMarketInstall("healing");
+    const item2 = (try svc.getMarketItem("healing")).?;
+    defer item2.free(allocator);
+    try std.testing.expectEqual(@as(i64, 2), item2.installs);
+
+    const p3 = try svc.listMarket(.{ .sort = "rating" });
+    defer {
+        for (p3.items) |r| r.free(allocator);
+        allocator.free(p3.items);
+    }
+    try std.testing.expectEqualStrings("healing", p3.items[0].slug);
+}

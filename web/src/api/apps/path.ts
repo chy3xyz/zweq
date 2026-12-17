@@ -20,3 +20,5 @@ export const appStatusPath = (slug: string) => `${appPath(slug)}/status`;
 export const appPreflightPath = (slug: string) => `${appPath(slug)}/preflight`;
 export const appInstallPath = () => `${BASE}/install`;
 export const appUpgradePath = (slug: string) => `${appPath(slug)}/upgrade`;
+export const appMarketPath = () => `${APP_CONFIG.apiPrefix}/app-market`;
+export const appMarketItemPath = (slug: string) => `${appMarketPath()}/${encodeURIComponent(slug)}`;

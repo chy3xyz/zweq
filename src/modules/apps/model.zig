@@ -112,3 +112,36 @@ pub const AppMigration = Schema("AppMigration", .{
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
+
+/// App 市场上架条目（平台全局目录，tenant_id=0 代表全局）。
+pub const AppMarketItem = Schema("AppMarketItem", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(0),
+        field.String("slug"),
+        field.String("name"),
+        field.String("summary").Default(""),
+        field.String("description").Default(""),
+        field.String("category").Default("general"),
+        field.String("author").Default(""),
+        field.String("version").Default("1.0.0"),
+        field.String("icon").Default(""),
+        field.String("homepage").Default(""),
+        field.Int("price_cents").Default(0),
+        field.Int("installs").Default(0),
+        field.Int("rating_sum").Default(0),
+        field.Int("rating_count").Default(0),
+        field.Bool("published").Default(true),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});
+
+/// 租户对市场上 App 的评分（1–5 星，一租户一 App 一条，可改）。
+pub const AppMarketRating = Schema("AppMarketRating", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.Int("stars").Default(5),
+        field.String("comment").Default(""),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});

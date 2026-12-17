@@ -40,6 +40,7 @@ const Modules = lazy(() => import('#ui/pages/Modules'));
 const Settings = lazy(() => import('#ui/pages/Settings'));
 const Cloud = lazy(() => import('#ui/pages/Cloud'));
 const Apps = lazy(() => import('#ui/pages/Apps'));
+const AppMarket = lazy(() => import('#ui/pages/AppMarket'));
 const Logs = lazy(() => import('#ui/pages/Logs'));
 const Materials = lazy(() => import('#ui/pages/Materials'));
 const Tasks = lazy(() => import('#ui/pages/Tasks'));
@@ -284,6 +285,14 @@ if (root) {
             component={() => (
               <AdminGate>
                 <Apps />
+              </AdminGate>
+            )}
+          />
+          <Route
+            path={ROUTE_PATH.appMarket}
+            component={() => (
+              <AdminGate>
+                <AppMarket />
               </AdminGate>
             )}
           />

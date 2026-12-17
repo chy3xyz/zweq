@@ -585,6 +585,67 @@ assert n == 0, n
 PY2
 [ $? = 0 ] && ok "DELETE 后 AppMigration 已清" || bad "DELETE 后 AppMigration 残留"
 
+echo "== App 市场：上架 / 搜索 / 评分 / 安装量 =="
+c=$(code -X POST "$BASE/api/v1/app-market" -H 'Content-Type: application/json' -d '{"slug":"pkgapp","name":"包安装 App","summary":"zip 安装测试应用","description":"支持 zip 安装的示例 App","category":"工具","author":"zweq","version":"2.0.0"}')
+[ "$c" = "200" ] && ok "POST app-market 上架 → 200" || bad "app-market 上架 → $c ($(cat "$TMP/out.json"))"
+c=$(code -X POST "$BASE/api/v1/app-market" -H 'Content-Type: application/json' -d '{"slug":"chatbot","name":"聊天机器人","summary":"自动回复小助手","category":"AI","author":"zweq"}')
+[ "$c" = "200" ] && ok "上架第二个市场条目 → 200" || bad "上架第二个 → $c"
+
+c=$(code "$BASE/api/v1/app-market?q=%E5%8C%85%E5%AE%89%E8%A3%85")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["total"] >= 1 and d["items"][0]["slug"] == "pkgapp", d
+PY2
+[ $? = 0 ] && ok "搜索 q=包安装 → pkgapp" || bad "搜索失败"
+c=$(code "$BASE/api/v1/app-market?category=AI")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["total"] == 1 and d["items"][0]["slug"] == "chatbot", d
+PY2
+[ $? = 0 ] && ok "category=AI → chatbot" || bad "category 过滤失败"
+c=$(code "$BASE/api/v1/app-market?q=no-such-xyz")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["total"] == 0, d
+PY2
+[ $? = 0 ] && ok "搜索无结果 → total 0" || bad "空搜索不对"
+
+c=$(code -X POST "$BASE/api/v1/app-market/pkgapp/rate" -H 'Content-Type: application/json' -d '{"stars":5,"comment":"很好用"}')
+[ "$c" = "200" ] && ok "评分 → 200" || bad "评分 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+it = d["item"]
+assert it["rating_count"] == 1 and abs(it["rating"] - 5.0) < 1e-6, it
+assert d["my_rating"] and d["my_rating"]["stars"] == 5, d
+PY2
+[ $? = 0 ] && ok "detail: rating_count=1 / rating=5.0 / my_rating=5" || bad "评分统计不对"
+c=$(code -X POST "$BASE/api/v1/app-market/pkgapp/rate" -H 'Content-Type: application/json' -d '{"stars":3,"comment":"改评"}')
+c=$(code "$BASE/api/v1/app-market/pkgapp")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+it = json.load(open(sys.argv[1]))["data"]["item"]
+assert it["rating_count"] == 1 and abs(it["rating"] - 3.0) < 1e-6, it
+PY2
+[ $? = 0 ] && ok "改评：count 仍 1 / rating 3.0" || bad "改评统计不对"
+c=$(code -X POST "$BASE/api/v1/app-market/pkgapp/rate" -H 'Content-Type: application/json' -d '{"stars":6}')
+[ "$c" = "400" ] && ok "stars=6 → 400" || bad "stars=6 → $c"
+
+c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg.zip")
+[ "$c" = "200" ] && ok "重新 install pkgapp（为安装量）→ 200" || bad "重新 install → $c"
+c=$(code "$BASE/api/v1/app-market?sort=rating")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["items"][0]["slug"] == "pkgapp" and d["items"][0]["installs"] == 1, d["items"][0]
+PY2
+[ $? = 0 ] && ok "install 后 installs=1；sort=rating → pkgapp 第一" || bad "安装量/评分排序不对"
+
+
 
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null

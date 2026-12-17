@@ -35,6 +35,7 @@ pub const items = [_]NavItem{
     .{ .module = "setting", .group = "平台", .subgroup = "基础配置", .href = "/settings", .label = "站点设置", .permission = "setting:read", .order = 125, .account_scoped = false },
     .{ .module = "cloud", .group = "平台", .subgroup = "云服务", .href = "/cloud", .label = "授权与市场", .permission = "cloud:read", .order = 130, .account_scoped = false },
     .{ .module = "apps", .group = "平台", .subgroup = "应用", .href = "/apps", .label = "应用管理", .permission = "apps:read", .order = 135, .account_scoped = false },
+    .{ .module = "apps", .group = "平台", .subgroup = "应用", .href = "/app-market", .label = "应用市场", .permission = "apps:read", .order = 136, .account_scoped = false },
     .{ .module = "payment", .group = "平台", .subgroup = "资金", .href = "/payments", .label = "充值支付", .permission = "payment:read", .order = 140, .account_scoped = false },
 
     // ── 公众号（按当前账号）──────────────────────────────

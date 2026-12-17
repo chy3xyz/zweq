@@ -311,3 +311,20 @@ side.py ...              # sidecar 文件
 - 新版本 < 当前版本 → 400 `VersionDowngrade`（不允许降级）。
 - 新版本 == 当前版本 → 409 `SameVersion`（重装请带 `?force=1`）。
 - `DELETE /api/v1/apps/{slug}` 现在也删除安装目录 `<install_dir>/<slug>/` 与 `AppMigration` 行。
+
+
+## 19. App 市场（列表 / 搜索 / 安装量 / 评分）
+
+**表**：`AppMarketItem`（平台全局目录，tenant_id=0；slug/name/summary/description/category/author/version/icon/homepage/price_cents/installs/rating_sum/rating_count/published）、`AppMarketRating`（tenant_id+slug 唯一，stars 1–5，comment）。
+
+**API**
+
+- `GET /api/v1/app-market?q=&category=&sort=&page=&page_size=` → `{items,total,page,page_size,categories}`。
+  q = name/summary/description/slug 子串（忽略大小写）；sort = `installs` | `rating` | `newest` | `name`（in-memory 排序，市场条目小）。
+- `GET /api/v1/app-market/{slug}` → `{item, ratings, my_rating}`。
+- `POST /api/v1/app-market`（apps:write）→ 上架/改条目（按 slug upsert，不动 installs/rating）。
+- `POST /api/v1/app-market/{slug}/rate` `{stars:1–5, comment}` → upsert（一租户一条，可改）；维护 item 的 `rating_sum/rating_count`。
+
+**安装量**：`install` 成功后 `bumpMarketInstall(slug)`（市场里有该 slug 才计）→ `installs` +1。
+
+**管理端**：`/app-market` 页面 —— 搜索框 / 分类下拉 / 排序 / 真分页 / 「详情 · 评分」弹窗（我的评分 + 提交 + 最近评分）。

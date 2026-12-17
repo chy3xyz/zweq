@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -132,6 +132,67 @@ pub const AppOrderRow = struct {
         allocator.free(self.status);
         allocator.free(self.openid);
     }
+};
+
+pub const MarketItemRow = struct {
+    id: i64,
+    slug: []const u8,
+    name: []const u8,
+    summary: []const u8,
+    description: []const u8,
+    category: []const u8,
+    author: []const u8,
+    version: []const u8,
+    icon: []const u8,
+    homepage: []const u8,
+    price_cents: i64,
+    installs: i64,
+    rating_sum: i64,
+    rating_count: i64,
+    published: bool,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: MarketItemRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.name);
+        allocator.free(self.summary);
+        allocator.free(self.description);
+        allocator.free(self.category);
+        allocator.free(self.author);
+        allocator.free(self.version);
+        allocator.free(self.icon);
+        allocator.free(self.homepage);
+    }
+};
+
+pub const MarketRatingRow = struct {
+    id: i64,
+    tenant_id: i64,
+    slug: []const u8,
+    stars: i64,
+    comment: []const u8,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: MarketRatingRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.slug);
+        allocator.free(self.comment);
+    }
+};
+
+pub const MarketItemInput = struct {
+    slug: []const u8,
+    name: []const u8,
+    summary: []const u8 = "",
+    description: []const u8 = "",
+    category: []const u8 = "general",
+    author: []const u8 = "",
+    version: []const u8 = "1.0.0",
+    icon: []const u8 = "",
+    homepage: []const u8 = "",
+    price_cents: i64 = 0,
+    published: bool = true,
 };
 
 pub const AppsStore = struct {
@@ -776,6 +837,211 @@ pub const AppsStore = struct {
         }
         for (paged.items.items) |e| {
             out[n] = try self.dupOrder(e);
+            n += 1;
+        }
+        return out;
+    }
+
+    // ── App 市场（平台级目录 + 租户评分）──────────────────────
+
+    fn dupMarketItem(self: *AppsStore, e: anytype) !MarketItemRow {
+        const slug = try self.allocator.dupe(u8, e.slug);
+        errdefer self.allocator.free(slug);
+        const name = try self.allocator.dupe(u8, e.name);
+        errdefer self.allocator.free(name);
+        const summary = try self.allocator.dupe(u8, e.summary);
+        errdefer self.allocator.free(summary);
+        const description = try self.allocator.dupe(u8, e.description);
+        errdefer self.allocator.free(description);
+        const category = try self.allocator.dupe(u8, e.category);
+        errdefer self.allocator.free(category);
+        const author = try self.allocator.dupe(u8, e.author);
+        errdefer self.allocator.free(author);
+        const version = try self.allocator.dupe(u8, e.version);
+        errdefer self.allocator.free(version);
+        const icon = try self.allocator.dupe(u8, e.icon);
+        errdefer self.allocator.free(icon);
+        const homepage = try self.allocator.dupe(u8, e.homepage);
+        errdefer self.allocator.free(homepage);
+        return .{
+            .id = e.id,
+            .slug = slug,
+            .name = name,
+            .summary = summary,
+            .description = description,
+            .category = category,
+            .author = author,
+            .version = version,
+            .icon = icon,
+            .homepage = homepage,
+            .price_cents = e.price_cents,
+            .installs = e.installs,
+            .rating_sum = e.rating_sum,
+            .rating_count = e.rating_count,
+            .published = e.published,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    pub fn listMarketItems(self: *AppsStore) ![]MarketItemRow {
+        var q = self.client.app_market_item.Query();
+        defer q.deinit();
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderDesc("installs")});
+        var paged = try q.paged(1, 500);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(MarketItemRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.dupMarketItem(e);
+            n += 1;
+        }
+        return out;
+    }
+
+    pub fn getMarketItem(self: *AppsStore, slug: []const u8) !?MarketItemRow {
+        const preds = self.client.app_market_item.predicates;
+        var e = (try crud.first(self.client.app_market_item, .{preds.slugEQ(.{ .string = slug })})) orelse return null;
+        defer self.client.app_market_item.deinitRow(&e);
+        return try self.dupMarketItem(e);
+    }
+
+    pub fn upsertMarketItem(self: *AppsStore, in: MarketItemInput, now: i64) !i64 {
+        if (try self.getMarketItem(in.slug)) |row| {
+            defer row.free(self.allocator);
+            const preds = self.client.app_market_item.predicates;
+            _ = try crud.update(self.client.app_market_item, .{
+                .name = in.name,
+                .summary = in.summary,
+                .description = in.description,
+                .category = in.category,
+                .author = in.author,
+                .version = in.version,
+                .icon = in.icon,
+                .homepage = in.homepage,
+                .price_cents = in.price_cents,
+                .published = in.published,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = row.id })});
+            return row.id;
+        }
+        var row = try crud.create(self.client.app_market_item, .{
+            .tenant_id = 0,
+            .slug = in.slug,
+            .name = in.name,
+            .summary = in.summary,
+            .description = in.description,
+            .category = in.category,
+            .author = in.author,
+            .version = in.version,
+            .icon = in.icon,
+            .homepage = in.homepage,
+            .price_cents = in.price_cents,
+            .installs = 0,
+            .rating_sum = 0,
+            .rating_count = 0,
+            .published = in.published,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_market_item.deinitRow(&row);
+        return row.id;
+    }
+
+    /// 安装量 +1（市场里有该 slug 才计）。
+    pub fn bumpMarketInstalls(self: *AppsStore, slug: []const u8, now: i64) !void {
+        if (try self.getMarketItem(slug)) |row| {
+            defer row.free(self.allocator);
+            const preds = self.client.app_market_item.predicates;
+            _ = try crud.update(self.client.app_market_item, .{
+                .installs = row.installs + 1,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = row.id })});
+        }
+    }
+
+    pub fn addMarketRatingSum(self: *AppsStore, slug: []const u8, sum_delta: i64, count_delta: i64, now: i64) !void {
+        if (try self.getMarketItem(slug)) |row| {
+            defer row.free(self.allocator);
+            const preds = self.client.app_market_item.predicates;
+            const new_sum: i64 = if (row.rating_sum + sum_delta < 0) 0 else row.rating_sum + sum_delta;
+            const new_count: i64 = if (row.rating_count + count_delta < 0) 0 else row.rating_count + count_delta;
+            _ = try crud.update(self.client.app_market_item, .{
+                .rating_sum = new_sum,
+                .rating_count = new_count,
+                .updated_at = now,
+            }, .{preds.idEQ(.{ .int = row.id })});
+        }
+    }
+
+    pub fn getMarketRating(self: *AppsStore, tenant_id: i64, slug: []const u8) !?MarketRatingRow {
+        const preds = self.client.app_market_rating.predicates;
+        var e = (try crud.first(self.client.app_market_rating, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        })) orelse return null;
+        defer self.client.app_market_rating.deinitRow(&e);
+        return .{
+            .id = e.id,
+            .tenant_id = e.tenant_id,
+            .slug = try self.allocator.dupe(u8, e.slug),
+            .stars = e.stars,
+            .comment = try self.allocator.dupe(u8, e.comment),
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+    }
+
+    pub fn insertMarketRating(self: *AppsStore, tenant_id: i64, slug: []const u8, stars: i64, comment: []const u8, now: i64) !i64 {
+        var row = try crud.create(self.client.app_market_rating, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .stars = stars,
+            .comment = comment,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_market_rating.deinitRow(&row);
+        return row.id;
+    }
+
+    pub fn updateMarketRating(self: *AppsStore, id: i64, stars: i64, comment: []const u8, now: i64) !void {
+        const preds = self.client.app_market_rating.predicates;
+        _ = try crud.update(self.client.app_market_rating, .{
+            .stars = stars,
+            .comment = comment,
+            .updated_at = now,
+        }, .{preds.idEQ(.{ .int = id })});
+    }
+
+    pub fn listMarketRatings(self: *AppsStore, slug: []const u8, limit: usize) ![]MarketRatingRow {
+        var q = self.client.app_market_rating.Query();
+        defer q.deinit();
+        const preds = self.client.app_market_rating.predicates;
+        _ = try q.Where(.{preds.slugEQ(.{ .string = slug })});
+        _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderDesc("id")});
+        var paged = try q.paged(1, limit);
+        defer paged.deinit();
+        var out = try self.allocator.alloc(MarketRatingRow, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |r| r.free(self.allocator);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = .{
+                .id = e.id,
+                .tenant_id = e.tenant_id,
+                .slug = try self.allocator.dupe(u8, e.slug),
+                .stars = e.stars,
+                .comment = try self.allocator.dupe(u8, e.comment),
+                .created_at = e.created_at orelse 0,
+                .updated_at = e.updated_at orelse 0,
+            };
             n += 1;
         }
         return out;

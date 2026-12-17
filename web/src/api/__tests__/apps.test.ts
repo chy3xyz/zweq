@@ -5,6 +5,8 @@ import {
   appHealthPath,
   appLogsPath,
   appPath,
+  appMarketItemPath,
+  appMarketPath,
   appPlansPath,
   appPreflightPath,
   appRuntimePath,
@@ -22,6 +24,8 @@ describe('apps api paths', () => {
     expect(appConfigPath('x').endsWith('/api/v1/apps/x/config')).toBe(true);
     expect(appHealthPath('x').endsWith('/api/v1/apps/x/health')).toBe(true);
     expect(appPreflightPath('x').endsWith('/api/v1/apps/x/preflight')).toBe(true);
+    expect(appMarketPath().endsWith('/api/v1/app-market')).toBe(true);
+    expect(appMarketItemPath('x y').endsWith('/api/v1/app-market/x%20y')).toBe(true);
     expect(appStartPath('x').endsWith('/api/v1/apps/x/start')).toBe(true);
     expect(appRuntimePath('x').endsWith('/api/v1/apps/x/runtime')).toBe(true);
   });

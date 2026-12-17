@@ -16,6 +16,7 @@ export const ROUTE_PATH = {
   settings: '/settings',
   cloud: '/cloud',
   apps: '/apps',
+  appMarket: '/app-market',
   logs: '/logs',
   materials: '/materials',
   points: '/points',

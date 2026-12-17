@@ -5,6 +5,8 @@ import {
   appConfigPath,
   appHealthPath,
   appInstallPath,
+  appMarketItemPath,
+  appMarketPath,
   appUpgradePath,
   appLogsPath,
   appPath,
@@ -24,6 +26,8 @@ import {
 import type {
   AppConfigResponse,
   AppDetail,
+  AppMarketDetail,
+  AppMarketItem,
   AppHealth,
   AppInstallResult,
   AppItem,
@@ -138,4 +142,33 @@ export async function getAppRuntime(slug: string): Promise<AppRuntime> {
 export async function getAppLogs(slug: string, bytes = 4096): Promise<string> {
   const res = await getEnvelope<{ slug: string; log: string }>(appLogsPath(slug, bytes));
   return res.log ?? '';
+}
+
+export async function listMarketApps(params: { q?: string; category?: string; sort?: string; page?: number; pageSize?: number } = {}): Promise<{
+  list: AppMarketItem[]
+  total: number
+  page: number
+  categories: string[]
+}> {
+  const sp = new URLSearchParams()
+  if (params.q)
+    sp.set('q', params.q)
+  if (params.category)
+    sp.set('category', params.category)
+  if (params.sort)
+    sp.set('sort', params.sort)
+  sp.set('page', String(params.page ?? 1))
+  sp.set('page_size', String(params.pageSize ?? 20))
+  const res = await getEnvelope<{ items: AppMarketItem[]; total?: number; page?: number; categories?: string[] }>(
+    `${appMarketPath()}?${sp.toString()}`,
+  )
+  return { list: res.items ?? [], total: res.total ?? 0, page: res.page ?? params.page ?? 1, categories: res.categories ?? [] }
+}
+
+export async function getMarketApp(slug: string): Promise<AppMarketDetail> {
+  return getEnvelope<AppMarketDetail>(appMarketItemPath(slug))
+}
+
+export async function rateMarketApp(slug: string, stars: number, comment = ''): Promise<unknown> {
+  return postEnvelope<unknown>(`${appMarketItemPath(slug)}/rate`, { stars, comment })
 }
