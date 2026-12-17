@@ -1,6 +1,7 @@
 //! Background task handlers registered with the task Dispatcher.
 
 const std = @import("std");
+const zigmodu = @import("zmodu");
 const mail = @import("services/mail.zig");
 const task_svc = @import("modules/task/service.zig");
 const wt = @import("http/webhook_transport.zig");
@@ -121,9 +122,49 @@ pub fn webhookDeliver(ctx: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io
     std.log.warn("[jobs] webhook.deliver 对端拒绝(status={d}) endpoint={s} event={s},视为终态失败不再重试", .{ status, endpoint.string, event.string });
 }
 
+/// `apps.event.deliver` — payload: {"endpoint":"...","event":"...","secret":"...","payload":"..."}.
+/// 向 App sidecar 的 /hooks/{event} POST，带 X-Zweq-Signature = HMAC-SHA256(secret, body)。
+/// 重试语义同 webhook.deliver：2xx 成功；5xx/网络错误 → error 重试；4xx 终态。
+pub fn appsEventDeliver(_: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, payload: []const u8) anyerror!void {
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, payload, .{}) catch |err| {
+        std.log.warn("[jobs] apps.event.deliver payload 解析失败: {s}", .{@errorName(err)});
+        return error.BadPayload;
+    };
+    defer parsed.deinit();
+    if (parsed.value != .object) return error.BadPayload;
+    const obj = parsed.value.object;
+    const endpoint = obj.get("endpoint") orelse return error.MissingField;
+    const event = obj.get("event") orelse return error.MissingField;
+    const secret = obj.get("secret") orelse return error.MissingField;
+    const body = obj.get("payload") orelse return error.MissingField;
+    if (endpoint != .string or event != .string or secret != .string or body != .string) return error.BadFieldType;
+
+    var client = zigmodu.http.HttpClient.init(allocator, io, 4, 10_000);
+    defer client.deinit();
+    var req = zigmodu.http.HttpClient.HttpRequest.init(allocator, "POST", endpoint.string);
+    defer req.deinit();
+    req.setHeader("Content-Type", "application/json") catch return error.BadFieldType;
+    req.setHeader("X-Zweq-Event", event.string) catch {};
+    if (secret.string.len > 0) {
+        var mac: [32]u8 = undefined;
+        std.crypto.auth.hmac.sha2.HmacSha256.create(&mac, body.string, secret.string);
+        const hex = std.fmt.bytesToHex(mac, .lower);
+        req.setHeader("X-Zweq-Signature", &hex) catch {};
+    }
+    req.setBody(body.string) catch return error.BadFieldType;
+    var resp = client.request(req) catch |err| {
+        std.log.warn("[jobs] apps.event.deliver 传输失败 endpoint={s} event={s}: {s}", .{ endpoint.string, event.string, @errorName(err) });
+        return error.WebhookTransportFailed;
+    };
+    defer resp.deinit();
+    if (resp.status_code >= 200 and resp.status_code < 300) return;
+    if (resp.status_code >= 500) return error.WebhookServerError;
+    std.log.warn("[jobs] apps.event.deliver 对端拒绝(status={d}) endpoint={s} event={s}", .{ resp.status_code, endpoint.string, event.string });
+}
+
 /// The handler registry for this application. `mailer` and
 /// `webhook_transport` must outlive the dispatcher.
-pub fn handlers(mailer: *const mail.Mailer, webhook_transport: *wt.WebhookTransport) [2]task_svc.Handler {
+pub fn handlers(mailer: *const mail.Mailer, webhook_transport: *wt.WebhookTransport) [3]task_svc.Handler {
     return .{
         .{
             .name = "mail.send",
@@ -134,6 +175,11 @@ pub fn handlers(mailer: *const mail.Mailer, webhook_transport: *wt.WebhookTransp
             .name = "webhook.deliver",
             .ctx = @ptrCast(@alignCast(webhook_transport)),
             .run = webhookDeliver,
+        },
+        .{
+            .name = "apps.event.deliver",
+            .ctx = null,
+            .run = appsEventDeliver,
         },
     };
 }

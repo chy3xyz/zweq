@@ -101,6 +101,16 @@ tenants ride in the JWT `aud` claim, and platform admins get cross-tenant toolin
 - Auto-reply fallback to the LLM when keyword rules miss (`wechat_ai_auto_reply=1`)
 - Run audit + Prometheus agent metrics, rolling 24h quota per user
 
+### Hot-pluggable App platform
+
+Beyond the built-in modules there is a runtime **App** layer:
+
+- Register an App (slug / base_url / manifest) → plans → subscription (trial / bookkeeping subscribe / WeChat Pay v3 JSAPI) → call it through the host reverse proxy: `ANY /api/v1/apps/{slug}/x/{rest}` (402 when not subscribed, 403 without `apps:use`, per-IP rate limit 120/min).
+- The manifest declares `menus` (admin sidebar, filtered by subscription + permission), `settings` (tenant config; secret values are masked), `events` (`subscription.changed` / `subscription.cancelled` / `order.paid` → task queue POST to the sidecar `/hooks/{event}` with HMAC), `server.cmd` (the host Supervisor spawns the sidecar, restarts on crash with backoff) and `webview_url` (mini-program web-view entry).
+- Admin page `/apps`: register / plans / subscribe / config / runtime (start·stop·health) / logs.
+- Local sidecars need `ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=true` (private/loopback literal addresses are rejected by default).
+- See [docs/APP_PLATFORM.md](docs/APP_PLATFORM.md).
+
 ## 🧱 Tech Stack
 
 | Layer | Technology |

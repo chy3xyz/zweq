@@ -122,7 +122,10 @@ pub const Supervisor = struct {
     fn stopEntry(_: *Supervisor, e: *Entry) void {
         e.stop.store(true, .monotonic);
         const pid = e.pid.load(.monotonic);
-        if (pid > 0) std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {};
+        // sidecar 以进程组启动（pgid=0 → setpgid(0,0)），kill 负 pid = 杀整组（含子进程）。
+        if (pid > 0) {
+            std.posix.kill(@intCast(-pid), std.posix.SIG.TERM) catch std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {};
+        }
         if (e.thread) |t| t.join();
         e.thread = null;
     }
@@ -180,6 +183,17 @@ pub const Supervisor = struct {
     }
 };
 
+/// 日志超过 limit 就截断（简易轮转；避免 logs/apps/<slug>.log 无限增长）。
+fn rotateLogIfLarge(io: std.Io, path: []const u8, limit: u64) void {
+    var f = std.Io.Dir.cwd().openFile(io, path, .{}) catch return;
+    defer f.close(io);
+    const st = f.stat(io) catch return;
+    if (st.size > limit) {
+        f.setLength(io, 0) catch {};
+        std.log.info("[apps] sidecar 日志超过 {d} 字节，已截断: {s}", .{ limit, path });
+    }
+}
+
 fn openAppendFile(path: []const u8) ?std.Io.File {
     const fd = std.posix.openat(std.posix.AT.FDCWD, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch return null;
     return .{ .handle = fd, .flags = .{ .nonblocking = false } };
@@ -199,12 +213,14 @@ fn threadMain(entry: *Supervisor.Entry) void {
         var log_file: ?std.Io.File = null;
         if (log_path) |p| {
             defer sup.allocator.free(p);
+            rotateLogIfLarge(sup.io, p, 4 * 1024 * 1024);
             log_file = openAppendFile(p);
         }
 
         const spawned_at = zigmodu.time.monotonicNowMilliseconds();
         var child = std.process.spawn(sup.io, .{
             .argv = entry.argv,
+            .pgid = 0, // 自成进程组：stop 时 kill(-pid) 连子进程一起收
             .stdout = if (log_file) |f| .{ .file = f } else .inherit,
             .stderr = if (log_file) |f| .{ .file = f } else .inherit,
         }) catch |err| {

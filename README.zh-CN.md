@@ -86,6 +86,16 @@ zweq 是一个用 Zig 编写的**多商户微信运营平台**。后端、管理
 - 关键词未命中自动回退 LLM 回复（`wechat_ai_auto_reply=1`）
 - 运行审计 + Prometheus agent 指标，每用户 24h 滚动配额
 
+### 热插拔 App 平台
+
+在编译期内建模块之外，还有一层运行期可挂载的 **App**：
+
+- 登记 App（slug / base_url / manifest）→ 配套餐 → 订阅（试用 / 记账式 subscribe / 微信支付 v3 JSAPI 在线收款）→ 经宿主反向代理调用：`ANY /api/v1/apps/{slug}/x/{rest}`（未订阅 402、无 `apps:use` 403、per-IP 限流 120/min）。
+- manifest 声明 `menus`（自动进管理端侧栏，按订阅 + 权限过滤）、`settings`（租户级配置，secret 类型掩码返回）、`events`（`subscription.changed` / `subscription.cancelled` / `order.paid` → task 队列 POST 到 sidecar `/hooks/{event}`，HMAC 签名）、`server.cmd`（宿主 Supervisor 起停 sidecar，崩了自动重启 + 退避）、`webview_url`（小程序 web-view 入口）。
+- 管理端 `/apps` 页面：注册 / 套餐 / 订阅 / 配置 / 运行（启动·停止·健康检查）/ 日志。
+- 本机 sidecar 的 `base_url` 需设 `ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=true`（默认拒绝字面内网/回环地址）。
+- 详见 [docs/APP_PLATFORM.md](docs/APP_PLATFORM.md)。
+
 ## 🧱 技术栈
 
 | 层 | 技术 |

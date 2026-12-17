@@ -227,3 +227,21 @@ apps 的写操作（register / plan / subscribe / trial / cancel / set_status / 
 | AppOrder 过期 / 取消 | 订单带 `expires_at`（创建时 = now + 2h，与微信 JSAPI 默认有效期一致）；过期后 `complete` → **410**；`POST /api/v1/apps/{slug}/orders/{order_no}/close`（pending → closed，CAS；已处理 → 409）。closed 订单 complete → 409 |
 
 环境变量：`ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL`（默认 false）。
+
+## 15. manifest.events 投递 + supervisor 加固
+
+**manifest.events → task 队列**
+
+- `AppsService.emitEvent(tenant, slug, event, data_json)`：只投递 manifest.events 里声明过的事件；
+  构造 `{base_url}/hooks/{event}`，入队 `apps.event.deliver`（task 队列）。
+- 触发点：`subscribe` / `startTrial` → `subscription.changed`；`cancel` → `subscription.cancelled`；
+  `completeOrder` → `order.paid`。
+- 任务处理器 `jobs.appsEventDeliver`：POST JSON 到 endpoint，头 `X-Zweq-Event: <event>` 与
+  `X-Zweq-Signature: HMAC-SHA256(secret, body)`（secret = app.secret，空则不签）；2xx 成功、
+  5xx/网络错误重试、4xx 终态（与 webhook.deliver 同语义）。
+- 入队失败只打日志，不影响订阅/支付主流程。
+
+**Supervisor 加固**
+
+- sidecar 以进程组启动（`pgid=0` → `setpgid(0,0)`），stop 时 `kill(-pid, SIGTERM)` 连子进程一起收。
+- 日志简易轮转：`logs/apps/<slug>.log` 超过 4MB 在下次 spawn 前截断。

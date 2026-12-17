@@ -4,6 +4,7 @@ const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
+const task = @import("common.zig").task;
 
 test "apps: 注册 → 套餐 → 订阅 → 续期累加到期时间 → 凭证两张" {
     const allocator = std.testing.allocator;
@@ -264,4 +265,36 @@ test "apps: AppOrder 取消与过期" {
     // 过期订单：expires_at 在过去 → completeOrder 返回 OrderExpired。
     _ = try store.createAppOrder(1, "oc", "month", "A_expired", 9900, 30, "", 1, 1);
     try std.testing.expectError(error.OrderExpired, svc.completeOrder(1, "A_expired"));
+}
+
+test "apps: manifest.events → subscribe 入队 apps.event.deliver（含 endpoint/secret/payload）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "ev",
+        .name = "ev",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\"]}",
+    });
+    _ = try svc.upsertPlan(1, "ev", "month", "月付", 9900, 30);
+    const res = try svc.subscribe(1, "ev", "month", "");
+    defer {
+        res.subscription.free(allocator);
+        res.receipt.free(allocator);
+    }
+
+    var result = try task_store.listTasks(1, 20, "pending");
+    defer result.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), result.items.len);
+    try std.testing.expectEqualStrings("apps.event.deliver", result.items[0].name);
+    try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "/hooks/subscription.changed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "s3") != null);
 }

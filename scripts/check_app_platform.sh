@@ -44,6 +44,8 @@ cat >"$TMP/side.py" <<'PY'
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import json, sys
 
+HOOK_LOG = sys.argv[2] if len(sys.argv) > 2 else ""
+
 class H(BaseHTTPRequestHandler):
     def _resp(self):
         body = json.dumps({
@@ -60,6 +62,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        if HOOK_LOG and self.path.startswith("/hooks/"):
+            with open(HOOK_LOG, "a") as fh:
+                fh.write(self.path + " sig=" + (self.headers.get("X-Zweq-Signature") or "") + "\n")
     do_GET = _resp
     do_POST = _resp
     def log_message(self, *a): pass
@@ -94,9 +99,9 @@ payload = {
         "permissions": ["sanyuan:session:read"],
         "menus": [{"group": "应用", "label": "三源疗愈", "href": "/apps/sanyuan-healing",
                    "permission": "sanyuan:session:read"}],
-        "events": ["order.paid"],
+        "events": ["order.paid", "subscription.changed"],
         "settings": [{"key": "api_key", "label": "外部密钥", "type": "secret"}],
-        "server": {"cmd": f"python3 {sys.argv[2]}/side.py {sys.argv[1]}", "health": "/healthz"},
+        "server": {"cmd": f"python3 {sys.argv[2]}/side.py {sys.argv[1]} {sys.argv[2]}/hooks.log", "health": "/healthz"},
     }),
 }
 print(json.dumps(payload, ensure_ascii=False))
@@ -259,6 +264,11 @@ items = json.load(open(sys.argv[1]))["data"]["items"]
 codes = sorted(r["plan_code"] for r in items)
 assert codes == ["month", "trial"], codes
 PY
+
+echo "== manifest.events → apps.event.deliver =="
+for _ in $(seq 1 40); do grep -q "subscription.changed" "$TMP/hooks.log" 2>/dev/null && break; sleep 0.5; done
+grep -q "subscription.changed" "$TMP/hooks.log" 2>/dev/null && ok "subscription.changed 投递到 sidecar" || bad "subscription.changed 未投递"
+grep "subscription.changed" "$TMP/hooks.log" 2>/dev/null | grep -q "sig=" && ok "hook 带 HMAC 签名" || bad "hook 无签名"
 
 c=$(code "$BASE/api/v1/audit-logs?page=1&page_size=50")
 python3 - "$TMP/out.json" <<'PY2'

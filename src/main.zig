@@ -284,6 +284,7 @@ pub fn main(init: std.process.Init) !void {
     try module_svc.seedBuiltins(default_tenant_id);
     var apps_store = apps.persistence.AppsStore.init(allocator, store_env.client);
     var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
+    apps_svc.task_svc = &task_svc; // manifest.events → apps.event.deliver 任务
     var apps_supervisor = apps.supervisor.Supervisor.init(allocator, io);
     defer apps_supervisor.deinit();
     std.log.info("[module] built-in modules seeded", .{});

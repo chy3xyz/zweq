@@ -5,6 +5,7 @@ const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const manifest_mod = @import("manifest.zig");
 const db_mod = @import("../../db.zig");
+const task_service = @import("../task/service.zig");
 
 pub const AppRow = persist.AppRow;
 pub const AppPlanRow = persist.AppPlanRow;
@@ -55,6 +56,8 @@ pub const AppsService = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     store: *persist.AppsStore,
+    /// 任务队列（可选）：manifest.events 声明的宿主事件经它异步投递（apps.event.deliver）。
+    task_svc: ?*task_service.TaskService = null,
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, store: *persist.AppsStore) AppsService {
         return .{ .allocator = allocator, .io = io, .store = store };
@@ -135,6 +138,49 @@ pub const AppsService = struct {
         return subscriptionValid(sub, self.now());
     }
 
+    /// 向 App 的 sidecar 投递一个宿主事件（仅当 manifest.events 声明了它）。
+    /// 走 task 队列（apps.event.deliver）→ 异步 POST {base_url}/hooks/{event}，带 HMAC。
+    /// 入队失败只记日志，不影响订阅/支付主流程。
+    pub fn emitEvent(self: *AppsService, tenant_id: i64, slug: []const u8, event: []const u8, data_json: []const u8) void {
+        const ts = self.task_svc orelse return;
+        const app_opt = self.store.getApp(tenant_id, slug) catch return;
+        const app = app_opt orelse return;
+        defer app.free(self.allocator);
+        if (!std.mem.eql(u8, app.status, "active")) return;
+        if (app.base_url.len == 0) return;
+        var parsed = manifest_mod.parse(self.allocator, app.manifest) catch return;
+        defer parsed.deinit();
+        var subscribed = false;
+        for (parsed.value.events) |e| {
+            if (std.mem.eql(u8, e, event)) {
+                subscribed = true;
+                break;
+            }
+        }
+        if (!subscribed) return;
+
+        const base = std.mem.trimEnd(u8, app.base_url, "/");
+        const endpoint = std.fmt.allocPrint(self.allocator, "{s}/hooks/{s}", .{ base, event }) catch return;
+        defer self.allocator.free(endpoint);
+        const payload = std.fmt.allocPrint(self.allocator, "{f}", .{std.json.fmt(.{
+            .endpoint = endpoint,
+            .event = event,
+            .secret = app.secret,
+            .payload = data_json,
+        }, .{})}) catch return;
+        defer self.allocator.free(payload);
+        _ = ts.enqueueNow("apps.event.deliver", payload, tenant_id) catch |err| {
+            std.log.warn("[apps] event 投递任务入队失败 slug={s} event={s} err={s}", .{ slug, event, @errorName(err) });
+        };
+    }
+
+    fn emitSubscriptionChanged(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, expires_at: i64) void {
+        if (std.fmt.allocPrint(self.allocator, "{{\"slug\":\"{s}\",\"plan_code\":\"{s}\",\"expires_at\":{d}}}", .{ slug, plan_code, expires_at })) |data| {
+            defer self.allocator.free(data);
+            self.emitEvent(tenant_id, slug, "subscription.changed", data);
+        } else |_| {}
+    }
+
     /// 开通 / 续费：按 plan.days 延长。已有有效订阅时从 expires_at 续；
     /// 否则从 now 开始。写一张 AppReceipt 作为记账凭证。
     pub fn subscribe(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, note: []const u8) AppsError!SubscribeResult {
@@ -156,6 +202,7 @@ pub const AppsService = struct {
         const sub_id = self.store.upsertSubscription(tenant_id, slug, plan_code, "active", now_ts, expires, false, now_ts) catch |e| return toAppsError(e);
         _ = self.store.insertReceipt(tenant_id, slug, plan_code, plan.price_cents, plan.days, note, now_ts) catch |e| return toAppsError(e);
         _ = sub_id;
+        self.emitSubscriptionChanged(tenant_id, slug, plan_code, expires);
 
         return self.loadSubscribeResult(tenant_id, slug) catch |e| return toAppsError(e);
     }
@@ -175,6 +222,7 @@ pub const AppsService = struct {
         const expires = now_ts + app.trial_days * 24 * 3600;
         _ = self.store.upsertSubscription(tenant_id, slug, "trial", "active", now_ts, expires, true, now_ts) catch |e| return toAppsError(e);
         _ = self.store.insertReceipt(tenant_id, slug, "trial", 0, app.trial_days, "trial", now_ts) catch |e| return toAppsError(e);
+        self.emitSubscriptionChanged(tenant_id, slug, "trial", expires);
         return self.loadSubscribeResult(tenant_id, slug) catch |e| return toAppsError(e);
     }
 
@@ -183,6 +231,7 @@ pub const AppsService = struct {
         const sub = sub_opt orelse return error.NotFound;
         defer sub.free(self.allocator);
         _ = self.store.upsertSubscription(tenant_id, slug, sub.plan_code, "cancelled", sub.started_at, sub.expires_at, sub.trial, self.now()) catch |e| return toAppsError(e);
+        self.emitEvent(tenant_id, slug, "subscription.cancelled", "{}");
     }
 
     pub fn receipts(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppReceiptRow {
@@ -302,6 +351,10 @@ pub const AppsService = struct {
             res.subscription.free(self.allocator);
             res.receipt.free(self.allocator);
         }
+        if (std.fmt.allocPrint(self.allocator, "{{\"slug\":\"{s}\",\"order_no\":\"{s}\",\"amount_cents\":{d},\"days\":{d}}}", .{ row.slug, order_no, row.amount_cents, row.days })) |data| {
+            defer self.allocator.free(data);
+            self.emitEvent(tenant_id, row.slug, "order.paid", data);
+        } else |_| {}
         return true;
     }
 
