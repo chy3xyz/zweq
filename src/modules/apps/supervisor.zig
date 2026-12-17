@@ -21,6 +21,8 @@ pub const Supervisor = struct {
     log_dir: []const u8 = "logs/apps",
     /// 被手动 stop 的 slug：scheduled 自动拉起（autoStart）跳过，直到显式 start。
     suppressed: std.ArrayList([]u8) = .empty,
+    /// 健康探针间隔（毫秒，默认 15s；连续 3 次失败 → 杀 sidecar 重启）。
+    health_interval_ms: u32 = 15_000,
 
     pub const Entry = struct {
         sup: *Supervisor,
@@ -31,6 +33,10 @@ pub const Supervisor = struct {
         restarts: std.atomic.Value(u32) = .init(0),
         stop: std.atomic.Value(bool) = .init(false),
         thread: ?std.Thread = null,
+        /// 健康探针用：{base_url}{health_path}（base_url 空 → 跳过探活）。
+        base_url: []u8 = &.{},
+        health_path: []u8 = &.{},
+        monitor: ?std.Thread = null,
     };
 
     pub const Status = struct {
@@ -65,7 +71,7 @@ pub const Supervisor = struct {
     }
 
     /// 自动拉起（scheduled 领导锁 tick）：被手动 stop 过的 slug 跳过，直到显式 start。
-    pub fn autoStart(self: *Supervisor, slug: []const u8, manifest_json: []const u8) !void {
+    pub fn autoStart(self: *Supervisor, slug: []const u8, manifest_json: []const u8, base_url: []const u8) !void {
         {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
@@ -73,7 +79,7 @@ pub const Supervisor = struct {
                 if (std.mem.eql(u8, s, slug)) return;
             }
         }
-        return self.start(slug, manifest_json);
+        return self.start(slug, manifest_json, base_url);
     }
 
     fn findLocked(self: *Supervisor, slug: []const u8) ?*Entry {
@@ -84,7 +90,7 @@ pub const Supervisor = struct {
     }
 
     /// 启动一个 App 的 sidecar。已在跑 → 直接返回；manifest 无 server.cmd → NoServerCmd。
-    pub fn start(self: *Supervisor, slug: []const u8, manifest_json: []const u8) !void {
+    pub fn start(self: *Supervisor, slug: []const u8, manifest_json: []const u8, base_url: []const u8) !void {
         if (self.stopping.load(.monotonic)) return error.ShuttingDown;
 
         self.mutex.lockUncancelable(self.io);
@@ -109,6 +115,11 @@ pub const Supervisor = struct {
         const argv = try self.allocator.dupe([]const u8, toks.items);
         errdefer self.allocator.free(argv);
 
+        const base_copy = try self.allocator.dupe(u8, base_url);
+        errdefer self.allocator.free(base_copy);
+        const health_path = try self.allocator.dupe(u8, srv.health);
+        errdefer self.allocator.free(health_path);
+
         const entry = try self.allocator.create(Entry);
         errdefer self.allocator.destroy(entry);
         entry.* = .{
@@ -117,6 +128,8 @@ pub const Supervisor = struct {
             .cmd = cmd_copy,
             .argv = argv,
             .thread = null,
+            .base_url = base_copy,
+            .health_path = health_path,
         };
 
         entry.thread = std.Thread.spawn(.{}, threadMain, .{entry}) catch |err| {
@@ -124,6 +137,7 @@ pub const Supervisor = struct {
             self.allocator.destroy(entry);
             return err;
         };
+        entry.monitor = std.Thread.spawn(.{}, monitorMain, .{entry}) catch null;
         try self.entries.append(self.allocator, entry);
         std.log.info("[apps] supervisor 启动 sidecar slug={s}", .{slug});
     }
@@ -170,6 +184,8 @@ pub const Supervisor = struct {
         }
         if (e.thread) |t| t.join();
         e.thread = null;
+        if (e.monitor) |t| t.join();
+        e.monitor = null;
     }
 
     fn stopAndFree(self: *Supervisor, e: *Entry) void {
@@ -177,6 +193,8 @@ pub const Supervisor = struct {
         self.allocator.free(e.slug);
         self.allocator.free(e.cmd);
         self.allocator.free(e.argv);
+        if (e.base_url.len > 0) self.allocator.free(e.base_url);
+        if (e.health_path.len > 0) self.allocator.free(e.health_path);
         self.allocator.destroy(e);
     }
 
@@ -239,6 +257,48 @@ fn rotateLogIfLarge(io: std.Io, path: []const u8, limit: u64) void {
 fn openAppendFile(path: []const u8) ?std.Io.File {
     const fd = std.posix.openat(std.posix.AT.FDCWD, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch return null;
     return .{ .handle = fd, .flags = .{ .nonblocking = false } };
+}
+
+/// 健康探针线程：每 15s GET {base_url}{health_path}；连续 3 次失败 → SIGTERM
+/// 杀 sidecar（进程组），由 threadMain 走正常重启路径（带退避）。
+fn monitorMain(entry: *Supervisor.Entry) void {
+    const sup = entry.sup;
+    if (entry.base_url.len == 0) return;
+    var fails: u32 = 0;
+    while (!entry.stop.load(.monotonic) and !sup.stopping.load(.monotonic)) {
+        var slept_ms: u32 = 0;
+        while (slept_ms < sup.health_interval_ms) : (slept_ms += 500) {
+            if (entry.stop.load(.monotonic) or sup.stopping.load(.monotonic)) return;
+            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(500), .real) catch {};
+        }
+        if (entry.pid.load(.monotonic) <= 0) continue;
+        if (probeHealth(sup, entry)) {
+            fails = 0;
+            continue;
+        }
+        fails += 1;
+        std.log.warn("[apps] sidecar 健康检查失败 ({d}/3) slug={s}", .{ fails, entry.slug });
+        if (fails >= 3) {
+            fails = 0;
+            const pid = entry.pid.load(.monotonic);
+            if (pid > 0) {
+                std.log.warn("[apps] sidecar 连续 3 次健康检查失败 → SIGTERM 重启 slug={s}", .{entry.slug});
+                std.posix.kill(@intCast(-pid), std.posix.SIG.TERM) catch std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {};
+            }
+        }
+    }
+}
+
+fn probeHealth(sup: *Supervisor, entry: *Supervisor.Entry) bool {
+    const url = std.fmt.allocPrint(sup.allocator, "{s}{s}", .{ std.mem.trimEnd(u8, entry.base_url, "/"), entry.health_path }) catch return true;
+    defer sup.allocator.free(url);
+    var client = zigmodu.http.HttpClient.init(sup.allocator, sup.io, 2, 3_000);
+    defer client.deinit();
+    var req = zigmodu.http.HttpClient.HttpRequest.init(sup.allocator, "GET", url);
+    defer req.deinit();
+    var resp = client.request(req) catch return false;
+    defer resp.deinit();
+    return resp.status_code >= 200 and resp.status_code < 300;
 }
 
 fn threadMain(entry: *Supervisor.Entry) void {

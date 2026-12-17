@@ -245,3 +245,4 @@ apps 的写操作（register / plan / subscribe / trial / cancel / set_status / 
 
 - sidecar 以进程组启动（`pgid=0` → `setpgid(0,0)`），stop 时 `kill(-pid, SIGTERM)` 连子进程一起收。
 - 日志简易轮转：`logs/apps/<slug>.log` 超过 4MB 在下次 spawn 前截断。
+- 健康探针：monitor 线程每 `ZWEQ_APPS_HEALTH_INTERVAL_MS`（默认 15000）GET `{base_url}{server.health}`；连续 3 次失败 → SIGTERM 杀 sidecar（进程组）→ threadMain 走正常重启（带退避）。

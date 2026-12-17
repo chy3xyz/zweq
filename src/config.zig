@@ -107,6 +107,8 @@ pub const Config = struct {
     /// App sidecar base_url 是否允许字面内网/回环地址（本机 sidecar 需要 true）。
     /// 默认 false：apps:write 可能被租户管理员持有，不允许指向内网服务（SSRF 基线）。
     apps_allow_private_base_url: bool = false,
+    /// App sidecar 健康探针间隔毫秒（ZWEQ_APPS_HEALTH_INTERVAL_MS，默认 15000）。
+    apps_health_interval_ms: u32 = 15_000,
     /// OTLP resource 的 service.version（ZWEQ_OTLP_SERVICE_VERSION）；空 = 省略。
     otlp_service_version: []const u8 = "",
     /// OTLP resource 的 deployment.environment（ZWEQ_OTLP_DEPLOYMENT_ENV）；
@@ -168,6 +170,7 @@ pub const Config = struct {
         cfg.otlp_service_name = environ.get("ZWEQ_OTLP_SERVICE_NAME") orelse "zweq";
         cfg.trace_flush_seconds = parseInt64(environ.get("ZWEQ_TRACE_FLUSH_SECONDS") orelse "10", 10);
         cfg.apps_allow_private_base_url = parseBool(environ.get("ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL") orelse "false", false);
+        cfg.apps_health_interval_ms = @intCast(std.math.clamp(parseInt64(environ.get("ZWEQ_APPS_HEALTH_INTERVAL_MS") orelse "15000", 15_000), 200, 3_600_000));
         cfg.otlp_service_version = environ.get("ZWEQ_OTLP_SERVICE_VERSION") orelse "";
         cfg.otlp_deployment_env = environ.get("ZWEQ_OTLP_DEPLOYMENT_ENV") orelse "";
         cfg.otlp_headers = environ.get("ZWEQ_OTLP_HEADERS") orelse "";

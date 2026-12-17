@@ -138,7 +138,7 @@ fn jobAppsSupervisor(ctx: ?*anyopaque) void {
     }
     for (rows) |r| {
         if (!std.mem.eql(u8, r.status, "active")) continue;
-        c.sup.autoStart(r.slug, r.manifest) catch |err| switch (err) {
+        c.sup.autoStart(r.slug, r.manifest, r.base_url) catch |err| switch (err) {
             error.NoServerCmd => {},
             error.InvalidManifest => {},
             error.ShuttingDown => {},
@@ -315,6 +315,7 @@ pub fn main(init: std.process.Init) !void {
     var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
     apps_svc.task_svc = &task_svc; // manifest.events → apps.event.deliver 任务
     var apps_supervisor = apps.supervisor.Supervisor.init(allocator, io);
+    apps_supervisor.health_interval_ms = cfg.apps_health_interval_ms;
     defer apps_supervisor.deinit();
     std.log.info("[module] built-in modules seeded", .{});
     var payment_store = payment.persistence.PaymentStore.init(allocator, store_env.client);

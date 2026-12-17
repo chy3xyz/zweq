@@ -539,7 +539,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             defer row.free(self.svc.allocator);
-            sup.start(slug, row.manifest) catch |err| switch (err) {
+            sup.start(slug, row.manifest, row.base_url) catch |err| switch (err) {
                 error.NoServerCmd => {
                     try ctx.sendErrorResponse(400, 400, "manifest 未声明 server.cmd");
                     return;

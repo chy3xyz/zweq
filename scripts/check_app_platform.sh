@@ -48,6 +48,12 @@ HOOK_LOG = sys.argv[2] if len(sys.argv) > 2 else ""
 
 class H(BaseHTTPRequestHandler):
     def _resp(self):
+        import os
+        if self.path.startswith("/healthz") and HOOK_LOG and os.path.exists(HOOK_LOG + ".unhealthy"):
+            self.send_response(500)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = json.dumps({
             "ok": True,
             "method": self.command,
@@ -74,7 +80,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 
 echo "== start server on $PORT =="
-ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=1 ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
+ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=1 ZWEQ_APPS_HEALTH_INTERVAL_MS=1000 ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
 SRV_PID=$!
 for _ in $(seq 1 60); do
   curl -sf -o /dev/null "$BASE/health/live" && break
@@ -156,6 +162,21 @@ d = json.load(open(sys.argv[1]))["data"]
 assert d["running"] is True and d["restarts"] >= 1, d
 PY2
 [ $? = 0 ] && ok "kill -9 后自动重启（restarts>=1）" || bad "自动重启失败"
+echo "== health probe: /healthz 500 → 连续 3 次失败 → 重启 =="
+BEFORE_RESTARTS=$(python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+print(json.load(open(sys.argv[1]))["data"]["restarts"])
+PY2
+)
+touch "$TMP/hooks.log.unhealthy"
+for _ in $(seq 1 60); do
+  c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
+  NOW_RESTARTS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["restarts"])' "$TMP/out.json")
+  [ "$NOW_RESTARTS" -gt "$BEFORE_RESTARTS" ] && break
+  sleep 0.5
+done
+rm -f "$TMP/hooks.log.unhealthy"
+[ "$NOW_RESTARTS" -gt "$BEFORE_RESTARTS" ] && ok "healthz 500 → 自动重启（restarts ${BEFORE_RESTARTS} → ${NOW_RESTARTS}）" || bad "healthz 失败未触发重启"
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/stop")
 [ "$c" = "200" ] && ok "POST stop → 200" || bad "POST stop → $c"
 sleep 1
