@@ -19,3 +19,4 @@ export const appLogsPath = (slug: string, bytes = 4096) => `${appPath(slug)}/log
 export const appStatusPath = (slug: string) => `${appPath(slug)}/status`;
 export const appPreflightPath = (slug: string) => `${appPath(slug)}/preflight`;
 export const appInstallPath = () => `${BASE}/install`;
+export const appUpgradePath = (slug: string) => `${appPath(slug)}/upgrade`;

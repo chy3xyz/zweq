@@ -10,6 +10,7 @@ import {
   getAppPreflight,
   getAppRuntime,
   installAppPackage,
+  upgradeAppPackage,
   listApps,
   registerApp,
   setAppConfig,
@@ -395,6 +396,25 @@ function Apps() {
     }
   };
 
+  const onUpgradePick = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const d = detail();
+    const f = e.currentTarget.files?.[0];
+    if (!d || !f)
+      return;
+    setBusy(true);
+    try {
+      const res = await upgradeAppPackage(d.slug, f);
+      feedback.toast(`已升级 ${res.slug}（${res.files} 文件 / ${res.migrations} 迁移）`);
+      e.currentTarget.value = '';
+      await refreshDetail(d.slug);
+      await paged.refresh();
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onToggleStatus = (item: AppItem) => {
     const disabling = item.status === 'active';
     return feedback.runAction({
@@ -732,6 +752,16 @@ function Apps() {
                     </ul>
                   </div>
                 </Show>
+                <label class="form-control">
+                  <span class="label-text mb-1 text-xs">升级（上传新版本 zip → 目录切换 → 跑新增迁移 → 重启 sidecar）</span>
+                  <input
+                    type="file"
+                    accept=".zip,application/zip"
+                    class="file-input file-input-bordered file-input-sm"
+                    disabled={busy()}
+                    onChange={(e) => void onUpgradePick(e)}
+                  />
+                </label>
               </div>
             </Show>
 

@@ -290,3 +290,17 @@ side.py ...              # sidecar 文件
 
 **其他**：`ZWEQ_APPS_INSTALL_DIR`（默认 `data/apps`）；zip body 受 server `max_body_size`（默认 10MB）限制；
 管理端「应用」页顶部可上传 zip；「注册 App」弹窗可从 `manifest.json` 文件读取自动填表。
+
+
+## 18. App 升级（新版本 zip）
+
+`POST /api/v1/apps/{slug}/upgrade`（zip body，`apps:write`）—— 升级已安装（`install_state=installed`）的 App：
+
+1. 同 install 的 zip 校验 / 解压 / manifest 解析；`manifest.slug` 必须等于 URL 的 `slug`（否则 400）。
+2. 未安装 / 安装未完成 → 409；不存在 → 404。
+3. 目录切换：`<root>/<slug>` → `<root>/<slug>.old-<now>-<rand>` 备份，新目录 → `<root>/<slug>`。
+4. 跑 `migrations/*.sql`（`AppMigration` 已记录的文件跳过 → 只跑新增的）。
+   失败：删新目录、旧目录换回、`install_state` 恢复 installed（`install_error` 记错误名）→ 500。
+5. 成功：`upsertApp` 更新 name/version/description/base_url/secret/trial_days/manifest → setInstallState installed → status active
+   → 权限补种 → `supervisor.stop` + `start` 重启 sidecar 让新代码生效 → 删备份目录。
+6. 审计 `apps.upgrade`；管理端「运行」页有「升级」zip 上传。

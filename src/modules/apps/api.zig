@@ -112,6 +112,7 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "apps", .handler = http.wrapHandler(Self, list), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "apps", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/install", .handler = http.wrapHandler(Self, install), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "apps/{slug}/upgrade", .handler = http.wrapHandler(Self, upgrade), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}", .handler = http.wrapHandler(Self, detail), .meta = .{ .permission = "apps:read" } },
             .{ .method = .PUT, .path = "apps/{slug}", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
             .{ .method = .DELETE, .path = "apps/{slug}", .handler = http.wrapHandler(Self, remove), .meta = .{ .permission = "apps:write" } },
@@ -314,6 +315,99 @@ pub fn AppsApi(comptime Service: type) type {
             const adet = std.fmt.bufPrint(&abuf, "install app {s}", .{out.slug}) catch "";
             try ctx.okValue(.{ .slug = out.slug, .files = out.files, .migrations = out.migrations, .install_state = "installed" });
             self.auditDo(ctx, "apps.install", adet);
+        }
+
+        /// POST /api/v1/apps/{slug}/upgrade — 上传新版本 zip，升级已安装的 App。
+        fn upgrade(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const body = ctx.body orelse {
+                try ctx.sendErrorResponse(400, 400, "缺少 zip 请求体（Content-Type: application/zip）");
+                return;
+            };
+            const out = self.svc.upgradePackage(tid, slug, body) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "App 不存在");
+                    return;
+                },
+                error.NotInstalled => {
+                    try ctx.sendErrorResponse(409, 409, "App 未安装或安装未完成（请用 install）");
+                    return;
+                },
+                error.SlugMismatch => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.slug 与 URL 中的 slug 不一致");
+                    return;
+                },
+                error.EmptyPackage => {
+                    try ctx.sendErrorResponse(400, 400, "zip 为空");
+                    return;
+                },
+                error.PackageBadZip => {
+                    try ctx.sendErrorResponse(400, 400, "zip 不合法");
+                    return;
+                },
+                error.PackageUnsafeEntry => {
+                    try ctx.sendErrorResponse(400, 400, "zip 含不安全路径（绝对路径 / .. / 反斜杠）");
+                    return;
+                },
+                error.PackageTooLarge => {
+                    try ctx.sendErrorResponse(413, 413, "zip 过大（解压后 >128MB 或 >20000 条目）");
+                    return;
+                },
+                error.PackageNoManifest => {
+                    try ctx.sendErrorResponse(400, 400, "包内缺 manifest.json");
+                    return;
+                },
+                error.PackageInvalidManifest => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.json 不合法");
+                    return;
+                },
+                error.InvalidSlug => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.slug 不合法（小写字母/数字/-/_，≤64）");
+                    return;
+                },
+                error.InvalidName => {
+                    try ctx.sendErrorResponse(400, 400, "manifest.name 为空");
+                    return;
+                },
+                error.InstallFailed => {
+                    try ctx.sendErrorResponse(500, 500, "升级失败（迁移出错，已回滚旧目录）");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            defer self.svc.allocator.free(out.slug);
+
+            if (self.svc.get(tid, out.slug) catch null) |row| {
+                defer row.free(self.svc.allocator);
+                if (self.role_store) |rs| {
+                    if (manifest_mod.parse(ctx.allocator, row.manifest)) |parsed| {
+                        defer parsed.deinit();
+                        if (parsed.value.permissions.len > 0) {
+                            _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
+                                std.log.warn("[apps] upgrade 权限补种失败 slug={s} err={s}", .{ out.slug, @errorName(err) });
+                            };
+                        }
+                    } else |_| {}
+                }
+                if (self.supervisor) |sup| {
+                    // 重启 sidecar 让新代码生效。
+                    sup.stop(out.slug);
+                    sup.start(out.slug, row.manifest, row.base_url) catch |err| switch (err) {
+                        error.NoServerCmd => {},
+                        error.InvalidManifest => {},
+                        error.ShuttingDown => {},
+                        else => std.log.warn("[apps] upgrade 后启动 sidecar 失败 slug={s} err={s}", .{ out.slug, @errorName(err) }),
+                    };
+                }
+            }
+
+            try ctx.okValue(.{ .slug = out.slug, .files = out.files, .migrations = out.migrations, .install_state = "installed" });
+            self.auditDo(ctx, "apps.upgrade", out.slug);
         }
 
         fn register(ctx: *http.Context) !void {

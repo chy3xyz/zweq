@@ -1,4 +1,4 @@
-//! App 包（zip）安装：上传的 zip → 校验条目名 → 解压到 <root>/<slug>/ →
+//! App 包（zip）安装/升级：上传 zip → 校验 → 解压到 <root>/<slug>/ →
 //! 跑 migrations/*.sql → 写 App 行（install_state: installing → installed | failed）。
 
 const std = @import("std");
@@ -16,15 +16,19 @@ pub const Outcome = struct {
 pub const max_uncompressed_bytes: u64 = 128 * 1024 * 1024;
 pub const max_entries: usize = 20_000;
 
-pub fn install(
+const Extracted = struct {
+    dir: []u8,
+    files: usize,
+};
+
+/// 写 zip 到 <root>/.tmp → 校验条目名（zip-slip）与大小 → 解压到 <root>/.tmp/<rand>。
+fn extractPackage(
     allocator: std.mem.Allocator,
     io: std.Io,
-    store: *persist.AppsStore,
-    tenant_id: i64,
     root: []const u8,
     zip_bytes: []const u8,
     now: i64,
-) !Outcome {
+) !Extracted {
     const cwd = std.Io.Dir.cwd();
     if (zip_bytes.len == 0) return error.EmptyPackage;
 
@@ -40,7 +44,7 @@ pub fn install(
     const zip_path = try std.fmt.allocPrint(allocator, "{s}/{s}.zip", .{ tmp_dir, base });
     defer allocator.free(zip_path);
     const extract_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ tmp_dir, base });
-    defer allocator.free(extract_path);
+    errdefer allocator.free(extract_path);
 
     try cwd.writeFile(io, .{ .sub_path = zip_path, .data = zip_bytes });
     defer cwd.deleteFile(io, zip_path) catch {};
@@ -68,6 +72,7 @@ pub fn install(
 
     // 2) 解压到临时目录
     try cwd.createDirPath(io, extract_path);
+    errdefer cwd.deleteTree(io, extract_path) catch {};
     {
         var dest = try cwd.openDir(io, extract_path, .{});
         defer dest.close(io);
@@ -77,14 +82,35 @@ pub fn install(
         var reader = zf.reader(io, &rbuf);
         std.zip.extract(dest, &reader, .{}) catch return error.PackageBadZip;
     }
-    errdefer cwd.deleteTree(io, extract_path) catch {};
+
+    return .{ .dir = extract_path, .files = files_count };
+}
+
+fn readManifest(allocator: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]u8 {
+    var dest = std.Io.Dir.cwd().openDir(io, dir_path, .{}) catch return error.PackageNoManifest;
+    defer dest.close(io);
+    return dest.readFileAlloc(io, "manifest.json", allocator, .limited(1024 * 1024)) catch return error.PackageNoManifest;
+}
+
+pub fn install(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    root: []const u8,
+    zip_bytes: []const u8,
+    now: i64,
+) !Outcome {
+    const cwd = std.Io.Dir.cwd();
+    const ex = try extractPackage(allocator, io, root, zip_bytes, now);
+    defer {
+        cwd.deleteTree(io, ex.dir) catch {};
+        allocator.free(ex.dir);
+    }
+    const files_count = ex.files;
 
     // 3) manifest.json
-    const manifest_text = blk: {
-        var dest = try cwd.openDir(io, extract_path, .{});
-        defer dest.close(io);
-        break :blk dest.readFileAlloc(io, "manifest.json", allocator, .limited(1024 * 1024)) catch return error.PackageNoManifest;
-    };
+    const manifest_text = try readManifest(allocator, io, ex.dir);
     defer allocator.free(manifest_text);
 
     var meta = std.json.parseFromSlice(pkg.Meta, allocator, manifest_text, .{ .ignore_unknown_fields = true }) catch return error.PackageInvalidManifest;
@@ -105,7 +131,7 @@ pub fn install(
     const final_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, slug });
     defer allocator.free(final_path);
     cwd.deleteTree(io, final_path) catch {};
-    try cwd.rename(extract_path, cwd, final_path, io);
+    try cwd.rename(ex.dir, cwd, final_path, io);
     errdefer cwd.deleteTree(io, final_path) catch {};
 
     // 5) 写 App 行 → installing（先 disabled，装完才 active）
@@ -137,6 +163,95 @@ pub fn install(
     return .{
         .slug = try allocator.dupe(u8, slug),
         .files = files_count,
+        .migrations = applied,
+    };
+}
+
+/// 升级：已安装的 App（install_state=installed）重新上传新版本 zip。
+/// 目录切换（旧目录 → .old-<rand> 备份）→ 只跑新增的 migrations → 更新 App 行。
+/// 迁移失败 → 新目录删掉、旧目录换回、状态恢复 installed（返回 InstallFailed）。
+pub fn upgrade(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    root: []const u8,
+    slug_expected: []const u8,
+    zip_bytes: []const u8,
+    now: i64,
+) !Outcome {
+    const cwd = std.Io.Dir.cwd();
+    const ex = try extractPackage(allocator, io, root, zip_bytes, now);
+    defer {
+        cwd.deleteTree(io, ex.dir) catch {};
+        allocator.free(ex.dir);
+    }
+
+    const manifest_text = try readManifest(allocator, io, ex.dir);
+    defer allocator.free(manifest_text);
+
+    var meta = std.json.parseFromSlice(pkg.Meta, allocator, manifest_text, .{ .ignore_unknown_fields = true }) catch return error.PackageInvalidManifest;
+    defer meta.deinit();
+    if (!pkg.isValidSlug(meta.value.slug)) return error.InvalidSlug;
+    if (!std.mem.eql(u8, meta.value.slug, slug_expected)) return error.SlugMismatch;
+    if (std.mem.trim(u8, meta.value.name, " \t").len == 0) return error.InvalidName;
+
+    var mp = manifest_mod.parse(allocator, manifest_text) catch return error.PackageInvalidManifest;
+    defer mp.deinit();
+
+    const row_opt = try store.getApp(tenant_id, slug_expected);
+    if (row_opt == null) return error.NotFound;
+    const row = row_opt.?;
+    defer row.free(allocator);
+    if (!std.mem.eql(u8, row.install_state, "installed")) return error.NotInstalled;
+
+    const final_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, slug_expected });
+    defer allocator.free(final_path);
+    var rid: [4]u8 = undefined;
+    io.random(&rid);
+    const backup_path = try std.fmt.allocPrint(allocator, "{s}/{s}.old-{d}-{x:0>2}{x:0>2}", .{ root, slug_expected, now, rid[0], rid[1] });
+    defer allocator.free(backup_path);
+
+    var had_old = true;
+    cwd.rename(final_path, cwd, backup_path, io) catch |err| switch (err) {
+        error.FileNotFound => had_old = false,
+        else => return err,
+    };
+    cwd.rename(ex.dir, cwd, final_path, io) catch |err| {
+        if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {};
+        return err;
+    };
+
+    _ = try store.setInstallState(tenant_id, slug_expected, "installing", "", now);
+
+    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, now) catch |err| {
+        // 回滚：删新目录、旧目录换回、状态恢复 installed（install_error 记下错误名）。
+        cwd.deleteTree(io, final_path) catch {};
+        if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {};
+        _ = store.setInstallState(tenant_id, slug_expected, "installed", @errorName(err), now) catch {};
+        std.log.err("[apps] 升级迁移失败 slug={s} err={s}（已回滚目录）", .{ slug_expected, @errorName(err) });
+        return error.InstallFailed;
+    };
+
+    _ = try store.upsertApp(
+        tenant_id,
+        slug_expected,
+        meta.value.name,
+        meta.value.version,
+        meta.value.description,
+        meta.value.base_url,
+        meta.value.secret,
+        meta.value.trial_days,
+        manifest_text,
+        now,
+    );
+    _ = try store.setInstallState(tenant_id, slug_expected, "installed", "", now);
+    _ = try store.setAppStatus(tenant_id, slug_expected, "active", now);
+    if (had_old) cwd.deleteTree(io, backup_path) catch {};
+
+    return .{
+        .slug = try allocator.dupe(u8, slug_expected),
+        .files = ex.files,
         .migrations = applied,
     };
 }

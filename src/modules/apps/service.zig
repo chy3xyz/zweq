@@ -109,6 +109,11 @@ pub const AppsService = struct {
         ) catch |e| toAppsError(e);
     }
 
+    /// 升级已安装的 App（新 zip → 目录切换 → 只跑新增迁移 → 更新 App 行）。
+    pub fn upgradePackage(self: *AppsService, tenant_id: i64, slug: []const u8, zip_bytes: []const u8) !installer.Outcome {
+        return installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, slug, zip_bytes, self.now());
+    }
+
     /// 从 zip 包安装 App（解压 → 迁移 → install_state 状态机）。
     pub fn installPackage(self: *AppsService, tenant_id: i64, zip_bytes: []const u8) !installer.Outcome {
         return installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, zip_bytes, self.now());

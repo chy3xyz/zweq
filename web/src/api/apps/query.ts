@@ -5,6 +5,7 @@ import {
   appConfigPath,
   appHealthPath,
   appInstallPath,
+  appUpgradePath,
   appLogsPath,
   appPath,
   appPlansPath,
@@ -45,6 +46,14 @@ export async function listApps(page = 1, pageSize = 20): Promise<{ list: AppItem
 
 export async function installAppPackage(zip: Blob | ArrayBuffer): Promise<AppInstallResult> {
   const { data } = await http.post<ApiEnvelope<AppInstallResult>>(appInstallPath(), zip, {
+    headers: { 'Content-Type': 'application/zip' },
+    timeout: 120_000,
+  });
+  return unwrapEnvelope(data);
+}
+
+export async function upgradeAppPackage(slug: string, zip: Blob | ArrayBuffer): Promise<AppInstallResult> {
+  const { data } = await http.post<ApiEnvelope<AppInstallResult>>(appUpgradePath(slug), zip, {
     headers: { 'Content-Type': 'application/zip' },
     timeout: 120_000,
   });
