@@ -110,8 +110,8 @@ pub const AppsService = struct {
     }
 
     /// 升级已安装的 App（新 zip → 目录切换 → 只跑新增迁移 → 更新 App 行）。
-    pub fn upgradePackage(self: *AppsService, tenant_id: i64, slug: []const u8, zip_bytes: []const u8) !installer.Outcome {
-        return installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, slug, zip_bytes, self.now());
+    pub fn upgradePackage(self: *AppsService, tenant_id: i64, slug: []const u8, zip_bytes: []const u8, force: bool) !installer.Outcome {
+        return installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, slug, zip_bytes, self.now(), force);
     }
 
     /// 从 zip 包安装 App（解压 → 迁移 → install_state 状态机）。
@@ -129,6 +129,14 @@ pub const AppsService = struct {
         self.store.deleteApp(tenant_id, slug) catch |e| return toAppsError(e);
         // 连带清除从属数据（避免删 App 后订阅/凭证/配置/订单成孤儿）。
         self.store.purgeAppData(tenant_id, slug) catch |e| return toAppsError(e);
+        // 同时删掉包安装目录 <install_dir>/<slug>/（仅合法 slug，防路径穿越）。
+        if (self.install_dir.len > 0 and @import("package.zig").isValidSlug(slug)) {
+            const dir = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ self.install_dir, slug }) catch return;
+            defer self.allocator.free(dir);
+            std.Io.Dir.cwd().deleteTree(self.io, dir) catch |err| {
+                std.log.warn("[apps] 删除安装目录失败 slug={s} err={s}", .{ slug, @errorName(err) });
+            };
+        }
     }
 
     pub fn listPlans(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppPlanRow {

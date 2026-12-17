@@ -322,6 +322,10 @@ pub const AppsStore = struct {
             const preds = self.client.app_order.predicates;
             _ = try crud.delete(self.client.app_order, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
         }
+        {
+            const preds = self.client.app_migration.predicates;
+            _ = try crud.delete(self.client.app_migration, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
     }
 
     pub fn listApps(self: *AppsStore, tenant_id: i64) ![]AppRow {

@@ -304,3 +304,10 @@ side.py ...              # sidecar 文件
 5. 成功：`upsertApp` 更新 name/version/description/base_url/secret/trial_days/manifest → setInstallState installed → status active
    → 权限补种 → `supervisor.stop` + `start` 重启 sidecar 让新代码生效 → 删备份目录。
 6. 审计 `apps.upgrade`；管理端「运行」页有「升级」zip 上传。
+
+### 升级的版本约束
+
+- 数字段比较（semver 风格，缺段视为 0，前缀 v 忽略）——`package.compareVersions`。
+- 新版本 < 当前版本 → 400 `VersionDowngrade`（不允许降级）。
+- 新版本 == 当前版本 → 409 `SameVersion`（重装请带 `?force=1`）。
+- `DELETE /api/v1/apps/{slug}` 现在也删除安装目录 `<install_dir>/<slug>/` 与 `AppMigration` 行。

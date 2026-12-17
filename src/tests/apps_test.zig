@@ -358,3 +358,12 @@ test "apps: package 条目名安全校验 + SQL 迁移拆分" {
     try std.testing.expect(std.mem.indexOf(u8, stmts[1], "'x;y'") != null);
     try std.testing.expect(std.mem.indexOf(u8, stmts[2], "UPDATE t SET a = 'z'") != null);
 }
+
+test "apps: package.compareVersions" {
+    const pkg = @import("../modules/apps/package.zig");
+    try std.testing.expectEqual(@as(i32, 0), pkg.compareVersions("1.0.0", "1.0"));
+    try std.testing.expectEqual(@as(i32, -1), pkg.compareVersions("1.0.0", "1.2.0"));
+    try std.testing.expectEqual(@as(i32, 1), pkg.compareVersions("2.0.0", "1.9.9"));
+    try std.testing.expectEqual(@as(i32, -1), pkg.compareVersions("1.0.0", "v1.0.1"));
+    try std.testing.expectEqual(@as(i32, 1), pkg.compareVersions("1.10", "1.9"));
+}

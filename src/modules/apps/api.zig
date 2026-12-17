@@ -326,7 +326,19 @@ pub fn AppsApi(comptime Service: type) type {
                 try ctx.sendErrorResponse(400, 400, "缺少 zip 请求体（Content-Type: application/zip）");
                 return;
             };
-            const out = self.svc.upgradePackage(tid, slug, body) catch |err| switch (err) {
+            const force = blk: {
+                const q = ctx.queryParam("force") orelse break :blk false;
+                break :blk std.mem.eql(u8, q, "1") or std.ascii.eqlIgnoreCase(q, "true");
+            };
+            const out = self.svc.upgradePackage(tid, slug, body, force) catch |err| switch (err) {
+                error.VersionDowngrade => {
+                    try ctx.sendErrorResponse(400, 400, "不允许降级（新版本号低于当前版本）");
+                    return;
+                },
+                error.SameVersion => {
+                    try ctx.sendErrorResponse(409, 409, "版本相同（?force=1 可强制重装）");
+                    return;
+                },
                 error.NotFound => {
                     try ctx.sendErrorResponse(404, 404, "App 不存在");
                     return;

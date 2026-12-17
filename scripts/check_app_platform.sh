@@ -566,6 +566,26 @@ c=$(code "$BASE/api/v1/apps/pkgapp/x/ping")
 c=$(code -X POST "$BASE/api/v1/apps/pkgapp/upgrade" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg2-bad.zip")
 [ "$c" = "400" ] && ok "upgrade slug 不匹配 → 400" || bad "upgrade slug 不匹配 → $c"
 
+c=$(code -X POST "$BASE/api/v1/apps/pkgapp/upgrade" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg2.zip")
+[ "$c" = "409" ] && ok "同版本 upgrade → 409（需 force=1）" || bad "同版本 upgrade → $c"
+c=$(code -X POST "$BASE/api/v1/apps/pkgapp/upgrade?force=1" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg2.zip")
+[ "$c" = "200" ] && ok "同版本 upgrade?force=1 → 200" || bad "force upgrade → $c"
+c=$(code -X POST "$BASE/api/v1/apps/pkgapp/upgrade" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg.zip")
+[ "$c" = "400" ] && ok "降级 upgrade → 400" || bad "降级 upgrade → $c"
+
+echo "== DELETE 也删安装目录 + AppMigration =="
+c=$(code -X DELETE "$BASE/api/v1/apps/pkgapp")
+[ "$c" = "200" ] && ok "DELETE pkgapp → 200" || bad "DELETE pkgapp → $c"
+[ ! -d "$TMP/apps-install/pkgapp" ] && ok "DELETE 后安装目录已删" || bad "DELETE 后安装目录仍在"
+python3 - "$DB" <<'PY2'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+n = con.execute("select count(*) from app_migration where slug='pkgapp'").fetchone()[0]
+assert n == 0, n
+PY2
+[ $? = 0 ] && ok "DELETE 后 AppMigration 已清" || bad "DELETE 后 AppMigration 残留"
+
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

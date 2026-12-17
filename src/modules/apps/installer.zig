@@ -179,6 +179,7 @@ pub fn upgrade(
     slug_expected: []const u8,
     zip_bytes: []const u8,
     now: i64,
+    force: bool,
 ) !Outcome {
     const cwd = std.Io.Dir.cwd();
     const ex = try extractPackage(allocator, io, root, zip_bytes, now);
@@ -204,6 +205,11 @@ pub fn upgrade(
     const row = row_opt.?;
     defer row.free(allocator);
     if (!std.mem.eql(u8, row.install_state, "installed")) return error.NotInstalled;
+
+    // 版本比较：禁止降级；同版本需 force=1 才允许重装。
+    const cmp = pkg.compareVersions(meta.value.version, row.version);
+    if (cmp < 0) return error.VersionDowngrade;
+    if (cmp == 0 and !force) return error.SameVersion;
 
     const final_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, slug_expected });
     defer allocator.free(final_path);

@@ -90,3 +90,31 @@ pub fn splitStatements(allocator: std.mem.Allocator, text: []const u8) ![][]cons
     if (tail.len > 0) try out.append(allocator, tail);
     return out.toOwnedSlice(allocator);
 }
+
+/// 版本比较：数字段（semver 风格）逐段比较，缺段视为 0；非数字段退回字典序。
+/// 返回 -1 / 0 / 1。前缀 v/V 忽略。
+pub fn compareVersions(a_in: []const u8, b_in: []const u8) i32 {
+    var a = a_in;
+    var b = b_in;
+    if (a.len > 0 and (a[0] == 'v' or a[0] == 'V')) a = a[1..];
+    if (b.len > 0 and (b[0] == 'v' or b[0] == 'V')) b = b[1..];
+    var ai = std.mem.splitScalar(u8, a, '.');
+    var bi = std.mem.splitScalar(u8, b, '.');
+    while (true) {
+        const an_opt = ai.next();
+        const bn_opt = bi.next();
+        if (an_opt == null and bn_opt == null) return 0;
+        const an = an_opt orelse "0";
+        const bn = bn_opt orelse "0";
+        const an_num = std.fmt.parseInt(u64, an, 10) catch null;
+        const bn_num = std.fmt.parseInt(u64, bn, 10) catch null;
+        if (an_num != null and bn_num != null) {
+            if (an_num.? < bn_num.?) return -1;
+            if (an_num.? > bn_num.?) return 1;
+        } else {
+            const ord = std.mem.order(u8, an, bn);
+            if (ord == .lt) return -1;
+            if (ord == .gt) return 1;
+        }
+    }
+}
