@@ -80,3 +80,34 @@ fn ensureRole(
         else => return err,
     };
 }
+
+
+/// App manifest 声明的权限码补种（幂等）：确保 permission 行存在并绑给
+/// founder/admin（操作员等可在角色权限页手动绑定）。返回本次新增的权限数。
+/// 权限码形如 `module:action`（`sanyuan:session:read` → module=sanyuan, action=session:read）。
+pub fn ensureAppPermissions(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    store: *permission.persistence.RoleStore,
+    tenant_id: i64,
+    codes: []const []const u8,
+) !usize {
+    const now = @import("zmodu").time.wallClockSeconds(io);
+    var svc = permission.service.RoleService.init(allocator, io, store);
+    const founder_id = try ensureRole(&svc, allocator, tenant_id, "创始人", "founder", "站点创始人，拥有全部权限");
+    const admin_id = try ensureRole(&svc, allocator, tenant_id, "管理员", "admin", "管理员，拥有全部权限");
+    var added: usize = 0;
+    for (codes) |code| {
+        const colon = std.mem.indexOfScalar(u8, code, ':') orelse continue;
+        const module = code[0..colon];
+        const action = code[colon + 1 ..];
+        if (module.len == 0 or action.len == 0) continue;
+        const pid = if (try findPermission(store, tenant_id, module, action)) |id| id else blk: {
+            added += 1;
+            break :blk try svc.grant(tenant_id, 0, module, action);
+        };
+        _ = try store.bindPermission(tenant_id, founder_id, pid, now);
+        _ = try store.bindPermission(tenant_id, admin_id, pid, now);
+    }
+    return added;
+}

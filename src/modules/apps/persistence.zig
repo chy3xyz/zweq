@@ -106,7 +106,6 @@ pub const AppConfigRow = struct {
     }
 };
 
-
 pub const AppOrderRow = struct {
     id: i64,
     tenant_id: i64,
@@ -118,6 +117,7 @@ pub const AppOrderRow = struct {
     status: []const u8,
     openid: []const u8,
     paid_at: i64,
+    expires_at: i64,
     created_at: i64,
     updated_at: i64,
 
@@ -577,12 +577,13 @@ pub const AppsStore = struct {
             .status = status,
             .openid = openid,
             .paid_at = e.paid_at,
+            .expires_at = e.expires_at,
             .created_at = e.created_at orelse 0,
             .updated_at = e.updated_at orelse 0,
         };
     }
 
-    pub fn createAppOrder(self: *AppsStore, tenant_id: i64, slug: []const u8, plan_code: []const u8, order_no: []const u8, amount_cents: i64, days: i64, openid: []const u8, now: i64) !i64 {
+    pub fn createAppOrder(self: *AppsStore, tenant_id: i64, slug: []const u8, plan_code: []const u8, order_no: []const u8, amount_cents: i64, days: i64, openid: []const u8, expires_at: i64, now: i64) !i64 {
         var row = try crud.create(self.client.app_order, .{
             .tenant_id = tenant_id,
             .slug = slug,
@@ -593,6 +594,7 @@ pub const AppsStore = struct {
             .status = "pending",
             .openid = openid,
             .paid_at = 0,
+            .expires_at = expires_at,
             .created_at = now,
             .updated_at = now,
         });
@@ -624,6 +626,20 @@ pub const AppsStore = struct {
         const n = try crud.update(self.client.app_order, .{
             .status = "paid",
             .paid_at = now,
+            .updated_at = now,
+        }, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.order_noEQ(.{ .string = order_no }),
+            preds.statusEQ(.{ .string = "pending" }),
+        });
+        return n > 0;
+    }
+
+    /// pending → closed 的 CAS（用户取消 / 过期清理）。返回 true 表示本次真正关闭。
+    pub fn closeAppOrder(self: *AppsStore, tenant_id: i64, order_no: []const u8, now: i64) !bool {
+        const preds = self.client.app_order.predicates;
+        const n = try crud.update(self.client.app_order, .{
+            .status = "closed",
             .updated_at = now,
         }, .{
             preds.tenant_idEQ(.{ .int = tenant_id }),

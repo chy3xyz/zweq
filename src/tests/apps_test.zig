@@ -244,3 +244,24 @@ test "apps: AppOrder —— 微信 v3 回调明文按 out_trade_no 完成订单"
     defer sub2.free(allocator);
     try std.testing.expectEqual(sub1.expires_at, sub2.expires_at);
 }
+
+test "apps: AppOrder 取消与过期" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "oc", .name = "oc" });
+    _ = try svc.upsertPlan(1, "oc", "month", "月付", 9900, 30);
+    const order = try svc.createOrder(1, "oc", "month", "");
+    defer order.free(allocator);
+    try std.testing.expect(order.expires_at > 0);
+    try std.testing.expect(try svc.cancelOrder(1, order.order_no));
+    try std.testing.expect(!try svc.cancelOrder(1, order.order_no));
+    try std.testing.expect(!try svc.completeOrder(1, order.order_no));
+
+    // 过期订单：expires_at 在过去 → completeOrder 返回 OrderExpired。
+    _ = try store.createAppOrder(1, "oc", "month", "A_expired", 9900, 30, "", 1, 1);
+    try std.testing.expectError(error.OrderExpired, svc.completeOrder(1, "A_expired"));
+}

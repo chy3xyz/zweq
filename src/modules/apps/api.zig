@@ -6,8 +6,11 @@ const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const audit_svc = @import("../audit/service.zig");
 const manifest_mod = @import("manifest.zig");
+const url_guard = @import("../../http/url_guard.zig");
 const payment_service = @import("../payment/service.zig");
 const setting_store_mod = @import("../setting/persistence.zig");
+const permission_seed = @import("../permission/seed.zig");
+const permission_persist = @import("../permission/persistence.zig");
 const service = @import("service.zig");
 
 const AppDto = struct {
@@ -81,6 +84,9 @@ const StatusReq = struct {
     status: []const u8,
 };
 
+/// secret 类型 settings 的返回值占位符：GET config 不回明文；PUT 传回占位符 = 不修改。
+const SECRET_MASK = "********";
+
 pub fn AppsApi(comptime Service: type) type {
     return struct {
         const Self = @This();
@@ -91,6 +97,10 @@ pub fn AppsApi(comptime Service: type) type {
         audit: ?*audit_svc.AuditService = null,
         payment: ?*payment_service.PaymentService = null,
         settings: ?*setting_store_mod.SettingStore = null,
+        /// App base_url 是否允许字面内网/回环地址（本机 sidecar 需要 true；默认 false 防 SSRF）。
+        allow_private_base_url: bool = false,
+        /// 权限表（可选）：注册 App 时把 manifest.permissions 补种进 RBAC 并绑 founder/admin。
+        role_store: ?*permission_persist.RoleStore = null,
 
         pub const module_name = "apps";
         pub const nest: []const []const u8 = &.{};
@@ -118,6 +128,7 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "apps/{slug}/health", .handler = http.wrapHandler(Self, health), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "apps/{slug}/subscribe/v3", .handler = http.wrapHandler(Self, subscribeV3), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/orders/{order_no}/complete", .handler = http.wrapHandler(Self, completeOrder), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "apps/{slug}/orders/{order_no}/close", .handler = http.wrapHandler(Self, closeOrder), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}/orders", .handler = http.wrapHandler(Self, listOrders), .meta = .{ .permission = "apps:read" } },
             .{ .method = .GET, .path = "apps/{slug}/webview", .handler = http.wrapHandler(Self, webview), .meta = .{ .auth = .optional } },
             .{ .method = .GET, .path = "app-webviews", .handler = http.wrapHandler(Self, webviewList), .meta = .{ .auth = .optional } },
@@ -139,6 +150,14 @@ pub fn AppsApi(comptime Service: type) type {
         pub fn withPayment(self: *Self, pay: *payment_service.PaymentService, settings: *setting_store_mod.SettingStore) void {
             self.payment = pay;
             self.settings = settings;
+        }
+
+        pub fn withBaseUrlPolicy(self: *Self, allow_private: bool) void {
+            self.allow_private_base_url = allow_private;
+        }
+
+        pub fn withPermissionStore(self: *Self, store: *permission_persist.RoleStore) void {
+            self.role_store = store;
         }
 
         fn auditDo(self: *Self, ctx: *http.Context, action: []const u8, det: []const u8) void {
@@ -219,6 +238,15 @@ pub fn AppsApi(comptime Service: type) type {
                 ctx.allocator.free(req.secret);
                 ctx.allocator.free(req.manifest);
             }
+            // base_url 出站校验（SSRF 基线）：默认拒绝字面内网/回环地址；本机 sidecar
+            // 需显式打开 ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL（只校验 http(s) 形状）。
+            if (req.base_url.len > 0) {
+                const ok = if (self.allow_private_base_url) url_guard.isHttpUrl(req.base_url) else url_guard.isAcceptableOutboundUrl(req.base_url);
+                if (!ok) {
+                    try ctx.sendErrorResponse(400, 400, "base_url 必须是 http(s) 地址且不能指向内网/回环（本机 sidecar 请设 ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=true）");
+                    return;
+                }
+            }
             const id = self.svc.register(tid, .{
                 .slug = req.slug,
                 .name = req.name,
@@ -232,6 +260,17 @@ pub fn AppsApi(comptime Service: type) type {
                 try sendErr(ctx, err);
                 return;
             };
+            // manifest.permissions → RBAC：否则非 admin 的菜单/权限码永远匹配不上。
+            if (self.role_store) |rs| {
+                if (manifest_mod.parse(ctx.allocator, req.manifest)) |parsed| {
+                    defer parsed.deinit();
+                    if (parsed.value.permissions.len > 0) {
+                        _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
+                            std.log.warn("[apps] manifest 权限补种失败 slug={s} err={s}", .{ req.slug, @errorName(err) });
+                        };
+                    }
+                } else |_| {}
+            }
             try ctx.okValue(.{ .id = id, .slug = req.slug });
             var abuf: [200]u8 = undefined;
             const adet = std.fmt.bufPrint(&abuf, "register app {s}", .{req.slug}) catch "";
@@ -558,6 +597,13 @@ pub fn AppsApi(comptime Service: type) type {
             type: []const u8,
         };
 
+        fn isSecretSetting(settings: []const SettingDto, key: []const u8) bool {
+            for (settings) |s| {
+                if (std.mem.eql(u8, s.key, key) and std.mem.eql(u8, s.type, "secret")) return true;
+            }
+            return false;
+        }
+
         fn getConfig(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
@@ -597,7 +643,12 @@ pub fn AppsApi(comptime Service: type) type {
             var vals = std.ArrayList(ConfigDto).empty;
             defer vals.deinit(ctx.allocator);
             for (rows) |r| {
-                try vals.append(ctx.allocator, .{ .key = r.config_key, .value = r.config_value });
+                // secret 类型的值不回明文（只回占位符）；PUT 传回占位符 = 不修改。
+                const secret = isSecretSetting(settings.items, r.config_key);
+                try vals.append(ctx.allocator, .{
+                    .key = r.config_key,
+                    .value = if (secret and r.config_value.len > 0) SECRET_MASK else r.config_value,
+                });
             }
             try ctx.okValue(.{ .settings = settings.items, .values = vals.items });
         }
@@ -613,6 +664,11 @@ pub fn AppsApi(comptime Service: type) type {
             defer {
                 ctx.allocator.free(req.key);
                 ctx.allocator.free(req.value);
+            }
+            if (std.mem.eql(u8, req.value, SECRET_MASK)) {
+                // 占位符 = 不修改（GET config 对 secret 值只返回占位符）。
+                try ctx.okValue(.{ .key = req.key, .saved = true });
+                return;
             }
             self.svc.setConfig(tid, slug, req.key, req.value) catch |err| switch (err) {
                 error.InvalidSetting => {
@@ -672,7 +728,6 @@ pub fn AppsApi(comptime Service: type) type {
                 try ctx.okValue(.{ .ok = false, .status = @as(u16, 0), .url = url, .err = @errorName(err) });
             }
         }
-
 
         const SubscribeV3Req = struct {
             plan_code: []const u8,
@@ -824,6 +879,10 @@ pub fn AppsApi(comptime Service: type) type {
                     try ctx.sendErrorResponse(404, 404, "订单不存在");
                     return;
                 },
+                error.OrderExpired => {
+                    try ctx.sendErrorResponse(410, 410, "订单已过期，请重新下单");
+                    return;
+                },
                 else => {
                     try sendErr(ctx, err);
                     return;
@@ -835,6 +894,26 @@ pub fn AppsApi(comptime Service: type) type {
             }
             self.auditDo(ctx, "apps.order.complete", order_no);
             try ctx.okValue(.{ .paid = true, .order_no = order_no });
+        }
+
+        /// 取消一张 pending 的订阅订单（pending → closed）。
+        fn closeOrder(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const order_no = ctx.paramStr("order_no") catch null orelse {
+                try ctx.sendErrorResponse(400, 400, "缺少订单号");
+                return;
+            };
+            const closed = self.svc.cancelOrder(tid, order_no) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            if (!closed) {
+                try ctx.sendErrorResponse(409, 409, "订单不存在或已处理");
+                return;
+            }
+            self.auditDo(ctx, "apps.order.close", order_no);
+            try ctx.okValue(.{ .closed = true, .order_no = order_no });
         }
 
         fn listOrders(ctx: *http.Context) !void {
@@ -854,7 +933,6 @@ pub fn AppsApi(comptime Service: type) type {
             for (rows) |r| try dtos.append(ctx.allocator, orderDto(r));
             try ctx.okValue(.{ .items = dtos.items });
         }
-
 
         /// 小程序 web-view 容器入口：返回 App 的 H5 地址（manifest.webview_url）。
         /// .auth = .optional：带合法 fan token 更好，匿名也可读；只要租户订阅有效。
@@ -894,7 +972,6 @@ pub fn AppsApi(comptime Service: type) type {
             try ctx.okValue(.{ .slug = slug, .name = app.name, .title = app.name, .url = url });
         }
 
-
         const WebAppDto = struct {
             slug: []const u8,
             name: []const u8,
@@ -933,7 +1010,6 @@ pub fn AppsApi(comptime Service: type) type {
             }
             try ctx.okValue(.{ .items = out.items });
         }
-
 
         /// sidecar 日志尾部：GET /api/v1/apps/{slug}/logs?bytes=4096
         fn logs(ctx: *http.Context) !void {

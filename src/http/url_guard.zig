@@ -17,34 +17,40 @@ const std = @import("std");
 /// - 不做 DNS 解析：域名解析到内网 IP（含 DNS rebinding）的情况防不住；
 /// - 不识别 IP 的等价写法（十进制/十六进制整数形式、IPv6 映射地址等）；
 /// - 完整防护需在出站连接层按解析后的真实 IP 二次拦截（egress 代理/网络策略）。
+/// 只校验 URL 形状：scheme 必须 http/https、host 非空（不看是否内网地址）。
+/// 给「显式允许本机 sidecar」的场景用（配合开关 ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL）。
+pub fn isHttpUrl(url: []const u8) bool {
+    return parseHost(url) != null;
+}
+
 pub fn isAcceptableOutboundUrl(url: []const u8) bool {
-    // scheme 只认 http/https（大小写不敏感），其余（ftp/file/无 scheme 等）一律拒绝。
+    const host = parseHost(url) orelse return false;
+    return !isLiteralPrivateHost(host);
+}
+
+/// 解析 authority 里的 host；scheme 不是 http/https 或 host 为空 → null。
+fn parseHost(url: []const u8) ?[]const u8 {
     const rest = if (std.ascii.startsWithIgnoreCase(url, "https://"))
         url["https://".len..]
     else if (std.ascii.startsWithIgnoreCase(url, "http://"))
         url["http://".len..]
     else
-        return false;
+        return null;
 
-    // authority 段到首个 / ? # 为止。
     const authority_end = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
     var authority = rest[0..authority_end];
-
-    // 剥离 userinfo（user:pass@host）：取最后一个 '@' 之后，防 http://x@127.0.0.1/ 字面绕过。
     if (std.mem.lastIndexOfScalar(u8, authority, '@')) |at| authority = authority[at + 1 ..];
 
-    // host 段：IPv6 字面量带 [] 整段取；否则取到首个 ':'（端口分隔符）前。
     var host: []const u8 = undefined;
     if (authority.len > 0 and authority[0] == '[') {
-        const close = std.mem.indexOfScalar(u8, authority, ']') orelse return false;
+        const close = std.mem.indexOfScalar(u8, authority, ']') orelse return null;
         host = authority[0 .. close + 1];
     } else {
         const colon = std.mem.indexOfScalar(u8, authority, ':') orelse authority.len;
         host = authority[0..colon];
     }
-    if (host.len == 0) return false;
-
-    return !isLiteralPrivateHost(host);
+    if (host.len == 0) return null;
+    return host;
 }
 
 /// 字面回环/内网地址判断（不解析、不做 DNS）：

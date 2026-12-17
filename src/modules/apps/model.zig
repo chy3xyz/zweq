@@ -93,6 +93,8 @@ pub const AppOrder = Schema("AppOrder", .{
         field.String("status").Default("pending"), // pending | paid | closed
         field.String("openid").Default(""),
         field.Int("paid_at").Default(0),
+        // 订单有效期（Unix 秒；0 = 不过期）。默认 2h，与微信 JSAPI 订单默认有效期一致。
+        field.Int("expires_at").Default(0),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

@@ -19,6 +19,7 @@ pub const AppsError = error{
     InvalidPlan,
     InvalidManifest,
     InvalidSetting,
+    OrderExpired,
     NotFound,
     AlreadySubscribed,
     NoTrial,
@@ -271,7 +272,9 @@ pub const AppsService = struct {
 
         const order_no = self.genOrderNo(self.allocator) catch return error.Unexpected;
         defer self.allocator.free(order_no);
-        _ = self.store.createAppOrder(tenant_id, slug, plan_code, order_no, plan.price_cents, plan.days, openid, self.now()) catch |e| return toAppsError(e);
+        const now_ts = self.now();
+        // 2h 有效期（与微信 JSAPI 订单默认有效期一致）。
+        _ = self.store.createAppOrder(tenant_id, slug, plan_code, order_no, plan.price_cents, plan.days, openid, now_ts + 7200, now_ts) catch |e| return toAppsError(e);
         const row_opt = self.store.getAppOrderByNo(tenant_id, order_no) catch |e| return toAppsError(e);
         return row_opt orelse error.Unexpected;
     }
@@ -287,6 +290,7 @@ pub const AppsService = struct {
         const row = row_opt orelse return error.NotFound;
         defer row.free(self.allocator);
         if (!std.mem.eql(u8, row.status, "pending")) return false;
+        if (row.expires_at > 0 and self.now() > row.expires_at) return error.OrderExpired;
 
         const paid = self.store.markAppOrderPaid(tenant_id, order_no, self.now()) catch |e| return toAppsError(e);
         if (!paid) return false;
@@ -299,6 +303,11 @@ pub const AppsService = struct {
             res.receipt.free(self.allocator);
         }
         return true;
+    }
+
+    /// 取消一张 pending 订单（pending → closed）。已 paid/closed → false。
+    pub fn cancelOrder(self: *AppsService, tenant_id: i64, order_no: []const u8) AppsError!bool {
+        return self.store.closeAppOrder(tenant_id, order_no, self.now()) catch |e| return toAppsError(e);
     }
 
     /// 微信 v3 回调明文 → 如果是 App 订阅订单则完成它。非 App 订单返回 false。
@@ -318,7 +327,6 @@ pub const AppsService = struct {
 };
 
 fn toAppsError(e: anyerror) AppsError {
-
     return switch (e) {
         error.InvalidSlug => error.InvalidSlug,
         error.InvalidName => error.InvalidName,

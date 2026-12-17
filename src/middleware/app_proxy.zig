@@ -14,18 +14,46 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const apps = @import("../modules/apps/root.zig");
 const auth_mw = @import("auth.zig");
+const mw_rate = @import("rate_limit.zig");
+const url_guard = @import("../http/url_guard.zig");
 
 const PREFIX = "/api/v1/apps/";
 
 const State = struct {
     var svc: ?*apps.service.AppsService = null;
     var default_tenant_id: i64 = 1;
+    var allow_private_base_url: bool = false;
+    var limiter: ?*mw_rate.PerIpLimiter = null;
 };
 
-pub fn appProxy(svc: *apps.service.AppsService, default_tenant_id: i64) http.Middleware {
+pub fn appProxy(
+    svc: *apps.service.AppsService,
+    default_tenant_id: i64,
+    allow_private_base_url: bool,
+    limiter: ?*mw_rate.PerIpLimiter,
+) http.Middleware {
     State.svc = svc;
     State.default_tenant_id = default_tenant_id;
+    State.allow_private_base_url = allow_private_base_url;
+    State.limiter = limiter;
     return .{ .func = proxyFn, .user_data = null };
+}
+
+/// app proxy 的 per-IP 限流：与 mw_rate.perIpRateLimit 同语义（registry 令牌桶 /
+/// redis 固定窗口），但只在命中 /api/v1/apps/{slug}/x/* 时计数——全局中间件不能
+/// 直接挂 v1 scope 的 limiter（那条链只跑已匹配的路由）。内部错误 fail-open。
+fn allowByRate(ctx: *http.Context, limiter: *mw_rate.PerIpLimiter) bool {
+    const ip = zigmodu.http.RequestUtil.getRealIp(ctx);
+    return switch (limiter.backend) {
+        .registry => |r| blk: {
+            const lim = r.getOrCreateForClient(ip, limiter.max, limiter.refill_rate) catch break :blk true;
+            break :blk lim.tryAcquire();
+        },
+        .redis => |redis| blk: {
+            var rl = zigmodu.data.redis_rate_limit.RateLimiter.init(redis);
+            break :blk rl.allow(ip, limiter.max, limiter.window_seconds) catch true;
+        },
+    };
 }
 
 fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
@@ -72,6 +100,21 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
     if (!ctx.permissionMatches("apps:use")) {
         try ctx.sendErrorResponse(403, 403, "无该 App 的调用权限（apps:use）");
         return;
+    }
+
+    // base_url 出站复核（注册时已校验，防存量数据绕过）。
+    if (!State.allow_private_base_url and !url_guard.isAcceptableOutboundUrl(app.base_url)) {
+        std.log.warn("[app-proxy] base_url 不在允许出站范围 slug={s}", .{slug});
+        try ctx.sendErrorResponse(502, 502, "App base_url 不在允许的出站范围");
+        return;
+    }
+
+    // 代理调用限流（per-IP）：proxy 是全局中间件、不走 v1 scope 的 limiter。
+    if (State.limiter) |lim| {
+        if (!allowByRate(ctx, lim)) {
+            try ctx.sendErrorResponse(429, 429, "Too Many Requests");
+            return;
+        }
     }
 
     // 组装上游 URL：base_url + "/" + tail（tail 已含原查询串）。

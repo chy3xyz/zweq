@@ -69,7 +69,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 
 echo "== start server on $PORT =="
-ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
+ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=1 ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
 SRV_PID=$!
 for _ in $(seq 1 60); do
   curl -sf -o /dev/null "$BASE/health/live" && break
@@ -103,8 +103,24 @@ print(json.dumps(payload, ensure_ascii=False))
 PY
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' --data-binary @"$TMP/app.json")
 [ "$c" = "200" ] && ok "POST /apps → 200（带 manifest）" || bad "POST /apps → $c ($(cat "$TMP/out.json"))"
+
+echo "== manifest.permissions → RBAC =="
+c=$(code "$BASE/api/v1/permissions?page=1&page_size=100")
+cp "$TMP/out.json" "$TMP/perms1.json"
+c=$(code "$BASE/api/v1/permissions?page=2&page_size=100")
+cp "$TMP/out.json" "$TMP/perms2.json"
+python3 - "$TMP/perms1.json" "$TMP/perms2.json" <<'PY2'
+import json, sys
+items = []
+for f in sys.argv[1:]:
+    items += json.load(open(f))["data"].get("list", [])
+assert any(i.get("module") == "sanyuan" and i.get("action") == "session:read" for i in items), len(items)
+PY2
+[ $? = 0 ] && ok "manifest.permissions 进 RBAC 权限表" || bad "manifest.permissions 未进权限表"
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-manifest","name":"x","manifest":"{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}"}')
 [ "$c" = "400" ] && ok "坏 manifest → 400" || bad "坏 manifest → $c"
+c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-url","name":"x","base_url":"ftp://evil/x"}')
+[ "$c" = "400" ] && ok "非法 base_url → 400" || bad "非法 base_url → $c"
 
 echo "== supervisor: start → running → kill -9 自动重启 → stop =="
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/start")
@@ -164,9 +180,12 @@ c=$(code "$BASE/api/v1/apps/sanyuan-healing/config")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys
 d = json.load(open(sys.argv[1]))["data"]
-assert any(v["key"] == "api_key" and v["value"] == "sk-123" for v in d["values"]), d
+vals = {v["key"]: v["value"] for v in d["values"]}
+assert vals.get("api_key") == "********", vals
 PY2
-[ $? = 0 ] && ok "GET config 读到值" || bad "GET config 未读到"
+[ $? = 0 ] && ok "GET config secret 掩码（不回明文）" || bad "GET config secret 未掩码"
+c=$(code -X PUT "$BASE/api/v1/apps/sanyuan-healing/config" -H 'Content-Type: application/json' -d '{"key":"api_key","value":"********"}')
+[ "$c" = "200" ] && ok "PUT 占位符 = 不修改 → 200" || bad "PUT 占位符 → $c"
 c=$(code -X PUT "$BASE/api/v1/apps/sanyuan-healing/config" -H 'Content-Type: application/json' -d '{"key":"not_declared","value":"x"}')
 [ "$c" = "400" ] && ok "未声明 key → 400" || bad "未声明 key → $c"
 
@@ -282,6 +301,14 @@ assert any(r["note"].startswith("online:") for r in items), [r["note"] for r in 
 PY2
 [ $? = 0 ] && ok "receipt 记录 online:<order_no>" || bad "receipt 无 online 记录"
 
+echo "== 订单取消（pending → closed） =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/subscribe/v3" -H 'Content-Type: application/json' -d '{"plan_code":"month","openid":"o_test"}')
+ORDER2=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["order_no"])' "$TMP/out.json")
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/orders/$ORDER2/close")
+[ "$c" = "200" ] && ok "close pending 订单 → 200" || bad "close 订单 → $c"
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/orders/$ORDER2/complete")
+[ "$c" = "409" ] && ok "closed 订单 complete → 409" || bad "closed 订单 complete → $c"
+
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')
 [ "$c" = "200" ] && ok "注册 module 行 → 200" || bad "注册 module 行 → $c"
@@ -298,6 +325,7 @@ echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done
 wait "$SRV_PID" 2>/dev/null; SRV_PID=""
+cp "$SRV_LOG" /tmp/zweq_app_gate_srv.log 2>/dev/null || true
 if grep -qi "leaked\|panic" "$SRV_LOG" 2>/dev/null; then
   bad "停机日志有 leaked/panic"; grep -ni "leaked\|panic" "$SRV_LOG" | head -5
 else

@@ -616,6 +616,16 @@ pub fn main(init: std.process.Init) !void {
         // C 端下单属经济接口：后端故障按 fail-open 放行并 log.warn，保可用性。
         .on_internal_error = .open,
     };
+    // App 代理限流（per-IP）：app_proxy 是全局中间件（未匹配路由），不走 v1 scope 的 limiter。
+    var apps_registry = zigmodu.RateLimiterRegistry.initWithCapacity(allocator, 30, 1, mw_rate.registry_max_keys);
+    defer apps_registry.deinit();
+    var apps_limiter = mw_rate.PerIpLimiter{
+        .backend = if (redis_ptr) |r| .{ .redis = r } else .{ .registry = &apps_registry },
+        .max = 120,
+        .window_seconds = 60,
+        .refill_rate = 2,
+        .on_internal_error = .open,
+    };
     // C 端 fan 经济接口 per-openid 限流（挂载点见下方 fan_limited scope）。
     // 与 auth/shop 共用 Redis/registry 后端选择；阈值表为文件级 fan_econ_rules。
     var fan_registry = zigmodu.RateLimiterRegistry.initWithCapacity(allocator, 10, 1, mw_rate.registry_max_keys);
@@ -632,6 +642,8 @@ pub fn main(init: std.process.Init) !void {
     apps_api.withSupervisor(&apps_supervisor);
     apps_api.withAudit(&audit_svc);
     apps_api.withPayment(&payment_svc, &setting_store);
+    apps_api.withBaseUrlPolicy(cfg.apps_allow_private_base_url);
+    apps_api.withPermissionStore(&role_store);
     // 启动期把「已启用 + manifest 声明 server.cmd」的 App sidecar 拉起来（default tenant）。
     if (apps_svc.list(default_tenant_id)) |app_rows| {
         for (app_rows) |r| {
@@ -761,7 +773,7 @@ pub fn main(init: std.process.Init) !void {
     // 必须在 JWT 之后（tenant 来自 JWT 的 aud attr）。
     try server.addMiddleware(module_gate_mw.moduleGate(&slot, &module_svc, default_tenant_id));
     // App 反向代理：/api/v1/apps/{slug}/x/{rest} → sidecar（订阅闸门 + 身份头 + HMAC）。
-    try server.addMiddleware(app_proxy_mw.appProxy(&apps_svc, default_tenant_id));
+    try server.addMiddleware(app_proxy_mw.appProxy(&apps_svc, default_tenant_id, cfg.apps_allow_private_base_url, &apps_limiter));
 
     var app_state: void = {};
     var router = zigmodu.http.Router(void).init(io, allocator, &server, &app_state);
@@ -1071,7 +1083,7 @@ pub fn main(init: std.process.Init) !void {
         const reap_now = zigmodu.time.wallClockSeconds(io);
         if (reap_now - last_rate_reap >= 300) {
             last_rate_reap = reap_now;
-            mw_rate.reapIdle(&.{ &auth_registry, &shop_registry, &fan_registry });
+            mw_rate.reapIdle(&.{ &auth_registry, &shop_registry, &fan_registry, &apps_registry });
         }
         // 每分钟做一次池自维护：ping 空闲连接 + 按 max_idle_secs 回收久置的
         // （zent 池没有后台 reaper，BEST_PRACTICES §5f 要求调用方自己起定时器）。

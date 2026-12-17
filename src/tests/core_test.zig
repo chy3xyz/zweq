@@ -500,4 +500,11 @@ test "url_guard: 出站 URL 校验（SSRF 基线）" {
     // 边界：172.15 / 172.32 不在私网段，字面判断下放行。
     try std.testing.expect(url_guard.isAcceptableOutboundUrl("http://172.15.0.1/hook"));
     try std.testing.expect(url_guard.isAcceptableOutboundUrl("http://172.32.0.1/hook"));
+    // isHttpUrl：只校验 http(s) 形状，允许内网/回环（App sidecar 本机地址场景）。
+    try std.testing.expect(url_guard.isHttpUrl("http://127.0.0.1:9100"));
+    try std.testing.expect(url_guard.isHttpUrl("http://localhost:9100/x"));
+    try std.testing.expect(url_guard.isHttpUrl("https://example.com"));
+    try std.testing.expect(!url_guard.isHttpUrl("ftp://example.com"));
+    try std.testing.expect(!url_guard.isHttpUrl("http://"));
+    try std.testing.expect(!url_guard.isHttpUrl(""));
 }
