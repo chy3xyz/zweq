@@ -39,7 +39,7 @@ kill $BOOT 2>/dev/null; wait $BOOT 2>/dev/null
 
 ZWEQ_SQLITE_PATH="$DB" ./zig-out/bin/zweq-admin create-admin --email "$EMAIL" --password "$PASSWORD" --name App >/dev/null 2>&1 || { echo "create-admin failed"; exit 1; }
 
-echo "== start sidecar =="
+echo "== write sidecar (supervisor will spawn it) =="
 cat >"$TMP/side.py" <<'PY'
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import json, sys
@@ -66,9 +66,6 @@ class H(BaseHTTPRequestHandler):
 
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
-python3 "$TMP/side.py" "$SIDE" >"$SIDE_LOG" 2>&1 &
-SIDE_PID=$!
-sleep 1
 
 echo "== start server on $PORT =="
 ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
@@ -87,7 +84,7 @@ AUTH="Authorization: Bearer $TOKEN"
 code() { curl -s -o "$TMP/out.json" -w '%{http_code}' -H "$AUTH" "$@"; }
 
 echo "== register app =="
-python3 - "$SIDE" >"$TMP/app.json" <<'PY'
+python3 - "$SIDE" "$TMP" >"$TMP/app.json" <<'PY'
 import json, sys
 payload = {
     "slug": "sanyuan-healing", "name": "三源疗愈", "version": "1.0.0",
@@ -97,13 +94,52 @@ payload = {
         "menus": [{"group": "应用", "label": "三源疗愈", "href": "/apps/sanyuan-healing",
                    "permission": "sanyuan:session:read"}],
         "events": ["order.paid"],
-        "server": {"cmd": "bin/sanyuan-healing", "health": "/healthz"},
+        "server": {"cmd": f"python3 {sys.argv[2]}/side.py {sys.argv[1]}", "health": "/healthz"},
     }),
 }
 print(json.dumps(payload, ensure_ascii=False))
 PY
 c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' --data-binary @"$TMP/app.json")
 [ "$c" = "200" ] && ok "POST /apps → 200（带 manifest）" || bad "POST /apps → $c ($(cat "$TMP/out.json"))"
+c=$(code -X POST "$BASE/api/v1/apps" -H 'Content-Type: application/json' -d '{"slug":"bad-manifest","name":"x","manifest":"{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}"}')
+[ "$c" = "400" ] && ok "坏 manifest → 400" || bad "坏 manifest → $c"
+
+echo "== supervisor: start → running → kill -9 自动重启 → stop =="
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/start")
+[ "$c" = "200" ] && ok "POST start → 200" || bad "POST start → $c"
+for _ in $(seq 1 60); do curl -sf -o /dev/null "http://127.0.0.1:$SIDE/" && break; sleep 0.25; done
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
+PID=$(python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["running"] is True and d["pid"] > 0, d
+print(d["pid"])
+PY2
+)
+[ -n "$PID" ] && ok "runtime running pid=$PID" || bad "runtime 未 running"
+kill -9 "$PID" 2>/dev/null
+sleep 5
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["running"] is True and d["restarts"] >= 1, d
+PY2
+[ $? = 0 ] && ok "kill -9 后自动重启（restarts>=1）" || bad "自动重启失败"
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/stop")
+[ "$c" = "200" ] && ok "POST stop → 200" || bad "POST stop → $c"
+sleep 1
+c=$(code "$BASE/api/v1/apps/sanyuan-healing/runtime")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["running"] is False, d
+PY2
+[ $? = 0 ] && ok "stop 后 runtime running=false" || bad "stop 后仍 running"
+c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/start")
+[ "$c" = "200" ] && ok "再次 start → 200" || bad "再次 start → $c"
+for _ in $(seq 1 60); do curl -sf -o /dev/null "http://127.0.0.1:$SIDE/" && break; sleep 0.25; done
+
 
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/plans" -H 'Content-Type: application/json' -d '{"code":"month","title":"月付","price_cents":9900,"days":30}')
 [ "$c" = "200" ] && ok "POST plans → 200" || bad "POST plans → $c"

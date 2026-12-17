@@ -101,8 +101,8 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 ## 6. 已知边界 / 下一步
 
-- sidecar 的**进程托管**还没做：今天由部署方用 systemd / docker compose / supervisor 拉起；
-  宿主只认 `base_url`。下一步可按 manifest 里的 `server.cmd` 启停、探活、崩了重拉。
+- sidecar 的**进程托管**已接：`server.cmd` 起停 / 崩了重拉 / 停机清理（见 §8）。
+  仍缺的是**健康探针**（`server.health` 只解析未使用）与日志捕获（子进程 inherit 宿主 stdout）。
 - manifest 已类型化并校验（`src/modules/apps/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
 - App 菜单已并入 `GET /api/v1/admin/nav`：只列「租户有有效订阅」的 App，按菜单 permission 过滤
   （admin 超级用户放行）；未订阅时菜单不出现。
@@ -129,3 +129,31 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
   「租户有有效订阅」的 App 的 `manifest.menus`；菜单带 `permission` 时要求用户有该权限码
   （admin 超级用户放行）；未订阅 / 已过期 → 菜单不出现。
   （`ModuleApi.withApps(&apps_svc)` 注入；module → apps 的依赖边由 lint 强制。）
+
+## 8. sidecar 进程托管（Supervisor）
+
+`src/modules/apps/supervisor.zig`：App 的 manifest 声明了 `server.cmd` 时，宿主可以
+自己起这个 sidecar（不用外部 systemd/docker）。
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/v1/apps/{slug}/start` | 启动 sidecar（已在跑 → no-op；无 `server.cmd` → 400） |
+| `POST /api/v1/apps/{slug}/stop` | SIGTERM + join 线程，摘掉 entry（之后可以再 start） |
+| `GET  /api/v1/apps/{slug}/runtime` | `{running, pid, restarts, cmd}` |
+
+行为：
+
+- **每个 App 一条线程**：`spawn → child.wait(io) → 退出 → 等 3s → 再 spawn`；
+  `restarts` 计数可观测；主线程通过 atomic 的 `stop` 标志 + SIGTERM 停机。
+- **启动期自动拉起**（default tenant）：`main.zig` 对 `status=active` 且 `server.cmd`
+  非空的 App 调 `supervisor.start()`。
+- **停机**：`defer supervisor.deinit()` → `stopAll()`（SIGTERM + join），不遗留子进程
+  （端到端闸门验证：停机后没有残留的 side.py 进程）。
+- `server.cmd` 按空格 tokenize（不支持引号/参数转义 —— 需要复杂参数就包一层脚本）。
+- 安全边界：能登记 App 的人本身有 `apps:write`（管理员），`cmd` 以服务进程身份执行；
+  生产部署若要更严可改成只允许绝对路径 / 白名单二进制。
+- 还没有做的：`server.health` 探活（现在只解析）、stdout 日志采集、重启退避上限。
+
+端到端闸门新增（`scripts/check_app_platform.sh`）：host `start` → `runtime.running=true`
+→ `kill -9 <pid>` → 5s 后 `runtime.running=true` 且 `restarts >= 1` → `stop` →
+`running=false` → 再 `start` → 代理 200。

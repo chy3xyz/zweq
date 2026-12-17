@@ -284,6 +284,8 @@ pub fn main(init: std.process.Init) !void {
     try module_svc.seedBuiltins(default_tenant_id);
     var apps_store = apps.persistence.AppsStore.init(allocator, store_env.client);
     var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
+    var apps_supervisor = apps.supervisor.Supervisor.init(allocator, io);
+    defer apps_supervisor.deinit();
     std.log.info("[module] built-in modules seeded", .{});
     var payment_store = payment.persistence.PaymentStore.init(allocator, store_env.client);
     var payment_svc = payment.service.PaymentService.init(allocator, io, &payment_store);
@@ -619,6 +621,20 @@ pub fn main(init: std.process.Init) !void {
     var menu_api = menu.api.MenuApi(@TypeOf(menu_svc), @TypeOf(user_svc)).init(&menu_svc, &user_svc, &audit_svc, default_tenant_id);
     var points_api = points.api.PointsApi(@TypeOf(points_svc), @TypeOf(user_svc)).init(&points_svc, &user_svc, &audit_svc, default_tenant_id);
     var apps_api = apps.api.AppsApi(@TypeOf(apps_svc)).init(&apps_svc, default_tenant_id);
+    apps_api.withSupervisor(&apps_supervisor);
+    // 启动期把「已启用 + manifest 声明 server.cmd」的 App sidecar 拉起来（default tenant）。
+    if (apps_svc.list(default_tenant_id)) |app_rows| {
+        for (app_rows) |r| {
+            if (!std.mem.eql(u8, r.status, "active")) continue;
+            apps_supervisor.start(r.slug, r.manifest) catch |err| switch (err) {
+                error.NoServerCmd => {},
+                error.InvalidManifest => {},
+                else => std.log.warn("[apps] 启动期 sidecar 启动失败 slug={s} err={s}", .{ r.slug, @errorName(err) }),
+            };
+        }
+        for (app_rows) |r| r.free(apps_svc.allocator);
+        apps_svc.allocator.free(app_rows);
+    } else |_| {}
     var audit_api = audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)).init(&audit_svc, &user_svc);
     var mail_template_api = mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)).init(&template_svc, &user_svc);
     var ai_api = ai.api.AiApi(@TypeOf(ai_svc), @TypeOf(user_svc)).init(&ai_svc, &user_svc);

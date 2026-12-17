@@ -82,6 +82,8 @@ pub fn AppsApi(comptime Service: type) type {
         const Self = @This();
         svc: *Service,
         default_tenant_id: i64,
+        /// sidecar 进程托管（可选）：不注入 → start/stop/runtime 返回 503。
+        supervisor: ?*@import("supervisor.zig").Supervisor = null,
 
         pub const module_name = "apps";
         pub const nest: []const []const u8 = &.{};
@@ -101,10 +103,17 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .POST, .path = "apps/{slug}/cancel", .handler = http.wrapHandler(Self, cancel), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}/subscription", .handler = http.wrapHandler(Self, subscription), .meta = .{ .permission = "apps:read" } },
             .{ .method = .GET, .path = "apps/{slug}/receipts", .handler = http.wrapHandler(Self, receipts), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .POST, .path = "apps/{slug}/start", .handler = http.wrapHandler(Self, startSidecar), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .POST, .path = "apps/{slug}/stop", .handler = http.wrapHandler(Self, stopSidecar), .meta = .{ .permission = "apps:write" } },
+            .{ .method = .GET, .path = "apps/{slug}/runtime", .handler = http.wrapHandler(Self, runtime), .meta = .{ .permission = "apps:read" } },
         };
 
         pub fn init(svc: *Service, default_tenant_id: i64) Self {
             return .{ .svc = svc, .default_tenant_id = default_tenant_id };
+        }
+
+        pub fn withSupervisor(self: *Self, sup: *@import("supervisor.zig").Supervisor) void {
+            self.supervisor = sup;
         }
 
         fn tenantScope(ctx: *http.Context, self: *Self) i64 {
@@ -430,6 +439,63 @@ pub fn AppsApi(comptime Service: type) type {
                 try dtos.append(ctx.allocator, .{ .id = r.id, .slug = r.slug, .plan_code = r.plan_code, .amount_cents = r.amount_cents, .days = r.days, .note = r.note, .created_at = r.created_at });
             }
             try ctx.okValue(.{ .items = dtos.items });
+        }
+
+        fn startSidecar(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const sup = self.supervisor orelse {
+                try ctx.sendErrorResponse(503, 503, "supervisor 未启用");
+                return;
+            };
+            const row_opt = self.svc.get(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            const row = row_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "App 不存在");
+                return;
+            };
+            defer row.free(self.svc.allocator);
+            sup.start(slug, row.manifest) catch |err| switch (err) {
+                error.NoServerCmd => {
+                    try ctx.sendErrorResponse(400, 400, "manifest 未声明 server.cmd");
+                    return;
+                },
+                error.InvalidManifest => {
+                    try ctx.sendErrorResponse(400, 400, "manifest 不合法");
+                    return;
+                },
+                error.ShuttingDown => {
+                    try ctx.sendErrorResponse(503, 503, "服务正在停机");
+                    return;
+                },
+                else => {
+                    try ctx.sendErrorResponse(500, 500, "启动 sidecar 失败");
+                    return;
+                },
+            };
+            try ctx.okValue(.{ .slug = slug, .started = true });
+        }
+
+        fn stopSidecar(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const slug = slugOf(ctx) orelse return;
+            if (self.supervisor) |sup| sup.stop(slug);
+            try ctx.okValue(.{ .slug = slug, .stopped = true });
+        }
+
+        fn runtime(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const slug = slugOf(ctx) orelse return;
+            const sup = self.supervisor orelse {
+                try ctx.sendErrorResponse(503, 503, "supervisor 未启用");
+                return;
+            };
+            var buf: [256]u8 = undefined;
+            const st = sup.status(slug, &buf);
+            try ctx.okValue(.{ .slug = slug, .running = st.running, .pid = st.pid, .restarts = st.restarts, .cmd = st.cmd });
         }
 
         fn sendErr(ctx: *http.Context, err: anyerror) !void {
