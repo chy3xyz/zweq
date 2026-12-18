@@ -7,6 +7,7 @@ const manifest_mod = @import("manifest.zig");
 const db_mod = @import("../../db.zig");
 const task_service = @import("../task/service.zig");
 const installer = @import("installer.zig");
+const event_hub = @import("event_hub.zig");
 
 pub const AppRow = persist.AppRow;
 pub const AppPlanRow = persist.AppPlanRow;
@@ -14,6 +15,8 @@ pub const AppSubscriptionRow = persist.AppSubscriptionRow;
 pub const AppReceiptRow = persist.AppReceiptRow;
 pub const AppConfigRow = persist.AppConfigRow;
 pub const AppOrderRow = persist.AppOrderRow;
+pub const HostEvent = event_hub.HostEvent;
+pub const HostEventBus = zigmodu.ThreadSafeEventBus(HostEvent);
 
 pub const AppsError = error{
     InvalidSlug,
@@ -59,6 +62,9 @@ pub const AppsService = struct {
     store: *persist.AppsStore,
     /// 任务队列（可选）：manifest.events 声明的宿主事件经它异步投递（apps.event.deliver）。
     task_svc: ?*task_service.TaskService = null,
+    /// 宿主事件 bus（zmodu.EventRegistry 的 ThreadSafeEventBus(HostEvent)）。
+    /// null（单测 / 未接线）时 emitHostEvent 仍直走同一投递路径，保持旧行为。
+    event_bus: ?*HostEventBus = null,
     /// 包安装根目录（zip 解压到 <install_dir>/<slug>/，默认 data/apps）。
     install_dir: []const u8 = "data/apps",
     /// App 私有 SQLite 数据目录（<data_dir>/<slug>.db；默认 <install_dir>/.data）。
@@ -187,47 +193,34 @@ pub const AppsService = struct {
         return subscriptionValid(sub, self.now());
     }
 
-    /// 向 App 的 sidecar 投递一个宿主事件（仅当 manifest.events 声明了它）。
-    /// 走 task 队列（apps.event.deliver）→ 异步 POST {base_url}/hooks/{event}，带 HMAC。
-    /// 入队失败只记日志，不影响订阅/支付主流程。
-    pub fn emitEvent(self: *AppsService, tenant_id: i64, slug: []const u8, event: []const u8, data_json: []const u8) void {
-        const ts = self.task_svc orelse return;
-        const app_opt = self.store.getApp(tenant_id, slug) catch return;
-        const app = app_opt orelse return;
-        defer app.free(self.allocator);
-        if (!std.mem.eql(u8, app.status, "active")) return;
-        if (app.base_url.len == 0) return;
-        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch return;
-        defer parsed.deinit();
-        var subscribed = false;
-        for (parsed.value.events) |e| {
-            if (std.mem.eql(u8, e, event)) {
-                subscribed = true;
-                break;
-            }
+    /// 宿主事件（typed）发布入口：接上 zmodu bus 时走 bus.publish（listener 同步
+    /// 匹配 manifest.events → 入队 apps.event.deliver）；未接线时直接走同一条
+    /// 投递路径（单测 / 独立调用保持旧行为）。入队失败只记日志，不影响主流程。
+    pub fn emitHostEvent(self: *AppsService, event: HostEvent) void {
+        if (self.event_bus) |bus| {
+            bus.publish(event);
+        } else {
+            self.deliverHostEvent(event);
         }
-        if (!subscribed) return;
+    }
 
-        const base = std.mem.trimEnd(u8, app.base_url, "/");
-        const endpoint = std.fmt.allocPrint(self.allocator, "{s}/hooks/{s}", .{ base, event }) catch return;
-        defer self.allocator.free(endpoint);
-        const payload = std.fmt.allocPrint(self.allocator, "{f}", .{std.json.fmt(.{
-            .endpoint = endpoint,
-            .event = event,
-            .secret = app.secret,
-            .payload = data_json,
-        }, .{})}) catch return;
-        defer self.allocator.free(payload);
-        _ = ts.enqueueNow("apps.event.deliver", payload, tenant_id) catch |err| {
-            std.log.warn("[apps] event 投递任务入队失败 slug={s} event={s} err={s}", .{ slug, event, @errorName(err) });
-        };
+    /// bus 订阅者回调入口：只做 manifest 匹配 + task 入队，不做 blocking HTTP。
+    pub fn deliverHostEvent(self: *AppsService, event: HostEvent) void {
+        event_hub.deliver(self.allocator, self.store, self.task_svc, event);
+    }
+
+    /// 注入 zmodu 的共享 HostEvent bus（main 在 app.start() 后接线）。
+    pub fn withEventBus(self: *AppsService, bus: *HostEventBus) void {
+        self.event_bus = bus;
     }
 
     fn emitSubscriptionChanged(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, expires_at: i64) void {
-        if (std.fmt.allocPrint(self.allocator, "{{\"slug\":\"{s}\",\"plan_code\":\"{s}\",\"expires_at\":{d}}}", .{ slug, plan_code, expires_at })) |data| {
-            defer self.allocator.free(data);
-            self.emitEvent(tenant_id, slug, "subscription.changed", data);
-        } else |_| {}
+        self.emitHostEvent(.{ .subscription_changed = .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .expires_at = expires_at,
+        } });
     }
 
     /// 开通 / 续费：按 plan.days 延长。已有有效订阅时从 expires_at 续；
@@ -306,7 +299,7 @@ pub const AppsService = struct {
         const sub = sub_opt orelse return error.NotFound;
         defer sub.free(self.allocator);
         _ = self.store.upsertSubscription(tenant_id, slug, sub.plan_code, "cancelled", sub.started_at, sub.expires_at, sub.trial, self.now()) catch |e| return toAppsError(e);
-        self.emitEvent(tenant_id, slug, "subscription.cancelled", "{}");
+        self.emitHostEvent(.{ .subscription_cancelled = .{ .tenant_id = tenant_id, .slug = slug } });
     }
 
     pub fn receipts(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppReceiptRow {
@@ -426,10 +419,13 @@ pub const AppsService = struct {
             res.subscription.free(self.allocator);
             res.receipt.free(self.allocator);
         }
-        if (std.fmt.allocPrint(self.allocator, "{{\"slug\":\"{s}\",\"order_no\":\"{s}\",\"amount_cents\":{d},\"days\":{d}}}", .{ row.slug, order_no, row.amount_cents, row.days })) |data| {
-            defer self.allocator.free(data);
-            self.emitEvent(tenant_id, row.slug, "order.paid", data);
-        } else |_| {}
+        self.emitHostEvent(.{ .order_paid = .{
+            .tenant_id = tenant_id,
+            .slug = row.slug,
+            .order_no = order_no,
+            .amount_cents = row.amount_cents,
+            .days = row.days,
+        } });
         return true;
     }
 

@@ -652,6 +652,16 @@ zmodu 有的：
   多实例需要 lease 去重；event 带 `id` + `schema_version`，app 端幂等。
 - **不能**拿 event 替代 G2 的 bridge：事件是单向异步，拿不到 result（payment 要返回支付参数）。
 
+**已落地（minimal refactor）**：`src/modules/apps/event_hub.zig` 定义 typed
+`HostEvent`（subscription_changed / subscription_cancelled / order_paid）；
+`main.zig` 在 `app.start()` 后 `app.eventBus(HostEvent)` 并 attach delivery
+listener，向 AppsService 注入 bus；旧 `emitEvent` 手写调用改成
+`emitHostEvent` → `bus.publish(...)`。listener 只做 manifest.events 匹配 →
+入队 `apps.event.deliver`（HTTP 仍由 task worker 跑），事件名与 data_json /
+payload 逐字节不变。**未做**：durable outbox（zmodu.outbox：同事务写行 +
+poller 重试 + 多实例 lease）未接入 —— 当前 bus 同步、进程内、无持久化，
+crash 会丢事件。
+
 ### 推荐顺序 / 工作量
 
 | | 缺口 | 依赖 | 量 |
