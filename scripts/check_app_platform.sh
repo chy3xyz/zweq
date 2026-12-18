@@ -796,9 +796,19 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 with zipfile.ZipFile(f"{tmp}/modapp.zip", "w") as z:
     z.writestr("manifest.json", json.dumps(manifest))
     z.writestr("side.py", side)
+    z.writestr("migrations/alpha/001_alpha.sql", "CREATE TABLE IF NOT EXISTS modapp_alpha (id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO modapp_alpha (name) VALUES ('a');\n")
 PY
 c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/modapp.zip")
 [ "$c" = "200" ] && ok "安装模块化 App → 200" || bad "安装模块化 App → $c ($(cat "$TMP/out.json"))"
+python3 - "$DB" <<'PY2'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+rows = con.execute("select name from sqlite_master where type='table' and name='modapp_alpha'").fetchall()
+assert rows, 'module migration table missing'
+mods = [r[0] for r in con.execute("select module from app_migration where slug='modapp'").fetchall()]
+assert 'alpha' in mods, mods
+PY2
+[ $? = 0 ] && ok "模块迁移 migrations/alpha/*.sql 执行 + AppMigration.module=alpha" || bad "模块迁移未执行/未记 module"
 c=$(code "$BASE/api/v1/apps/modapp/modules")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys
@@ -846,6 +856,29 @@ assert m[0].get("module") == "apps", m[0]
 assert m[0].get("permission") == "modapp:alpha:read", m[0]
 PY2
 [ $? = 0 ] && ok "modular manifest 的 menus 归一化后进 nav" || bad "modular menus 未进 nav"
+
+echo "== 套餐按 module 授权（plan.modules） =="
+c=$(code -X POST "$BASE/api/v1/apps/modapp/plans" -H 'Content-Type: application/json' -d '{"code":"alpha-only","title":"仅 Alpha","price_cents":0,"days":30,"modules":"alpha"}')
+[ "$c" = "200" ] && ok "建 plan modules=alpha → 200" || bad "建 plan → $c"
+c=$(code "$BASE/api/v1/apps/modapp/plans")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+p = [i for i in items if i["code"] == "alpha-only"]
+assert p and p[0].get("modules") == "alpha", p
+PY2
+[ $? = 0 ] && ok "plans 列表带 modules=alpha" || bad "plans modules 字段不对"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"alpha-only","note":"gate"}')
+[ "$c" = "200" ] && ok "订阅 alpha-only → 200" || bad "订阅 alpha-only → $c"
+c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
+[ "$c" = "200" ] && ok "alpha 在套餐内 → 200" || bad "alpha 套餐内 → $c"
+c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
+[ "$c" = "403" ] && ok "beta 不在套餐 → 403" || bad "beta 不在套餐 → $c"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/plans" -H 'Content-Type: application/json' -d '{"code":"all","title":"全部","price_cents":0,"days":30,"modules":""}')
+c=$(code -X POST "$BASE/api/v1/apps/modapp/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"all","note":"gate"}')
+c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
+[ "$c" = "200" ] && ok "换成 modules 空（全部）的套餐 → beta 200" || bad "全 module 套餐 → $c"
+
 
 
 

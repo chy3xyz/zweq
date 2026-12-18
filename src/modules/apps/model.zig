@@ -40,6 +40,8 @@ pub const AppPlan = Schema("AppPlan", .{
         field.String("title").Default(""),
         field.Int("price_cents").Default(0),
         field.Int("days").Default(30),
+        // 逗号分隔的 module 名（"session,course"）；空 = 该套餐包含全部 module。
+        field.String("modules").Default(""),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -108,6 +110,8 @@ pub const AppMigration = Schema("AppMigration", .{
         field.Int("tenant_id").Default(1),
         field.String("slug"),
         field.String("name"),
+        // 归属的 app module（migrations/<module>/*.sql 的目录名；顶层 flat 迁移 = ""）。
+        field.String("module").Default(""),
         field.Int("applied_at").Default(0),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},

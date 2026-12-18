@@ -902,7 +902,7 @@ pub fn AppsApi(comptime Service: type) type {
             var plan_dtos = std.ArrayList(api_dto.PlanDto).empty;
             defer plan_dtos.deinit(ctx.allocator);
             for (plans) |p| {
-                try plan_dtos.append(ctx.allocator, .{ .id = p.id, .slug = p.slug, .code = p.code, .title = p.title, .price_cents = p.price_cents, .days = p.days });
+                try plan_dtos.append(ctx.allocator, .{ .id = p.id, .slug = p.slug, .code = p.code, .title = p.title, .price_cents = p.price_cents, .days = p.days, .modules = p.modules });
             }
 
             var sub_dto: ?api_dto.SubscriptionDto = null;
@@ -992,7 +992,7 @@ pub fn AppsApi(comptime Service: type) type {
             var dtos = std.ArrayList(api_dto.PlanDto).empty;
             defer dtos.deinit(ctx.allocator);
             for (plans) |p| {
-                try dtos.append(ctx.allocator, .{ .id = p.id, .slug = p.slug, .code = p.code, .title = p.title, .price_cents = p.price_cents, .days = p.days });
+                try dtos.append(ctx.allocator, .{ .id = p.id, .slug = p.slug, .code = p.code, .title = p.title, .price_cents = p.price_cents, .days = p.days, .modules = p.modules });
             }
             try ctx.okValue(.{ .items = dtos.items });
         }
@@ -1008,11 +1008,18 @@ pub fn AppsApi(comptime Service: type) type {
             defer {
                 ctx.allocator.free(req.code);
                 ctx.allocator.free(req.title);
+                if (req.modules) |m| ctx.allocator.free(m);
             }
             const id = self.svc.upsertPlan(tid, slug, req.code, req.title, req.price_cents, req.days) catch |err| {
                 try sendErr(ctx, err);
                 return;
             };
+            if (req.modules) |m| {
+                self.svc.setPlanModules(tid, slug, req.code, m) catch |err| {
+                    try sendErr(ctx, err);
+                    return;
+                };
+            }
             try ctx.okValue(.{ .id = id, .code = req.code });
             self.auditDo(ctx, "apps.plan", req.code);
         }

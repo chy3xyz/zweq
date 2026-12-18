@@ -472,3 +472,22 @@ test "apps: module 启停状态（AppModuleState）" {
     try std.testing.expect(try svc.isModuleEnabled(1, "modx", "alpha"));
     try std.testing.expectError(error.ModuleNotFound, svc.setModuleEnabled(1, "modx", "nope", false));
 }
+
+test "apps: plan.modules 写入 / listPlans 返回" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "pm", .name = "PM" });
+    _ = try svc.upsertPlan(1, "pm", "basic", "基础", 0, 30);
+    try svc.setPlanModules(1, "pm", "basic", "alpha,beta");
+    const plans = try svc.listPlans(1, "pm");
+    defer {
+        for (plans) |pl| pl.free(allocator);
+        allocator.free(plans);
+    }
+    try std.testing.expectEqual(@as(usize, 1), plans.len);
+    try std.testing.expectEqualStrings("alpha,beta", plans[0].modules);
+}

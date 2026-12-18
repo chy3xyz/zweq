@@ -24,6 +24,8 @@ pub const PlanDto = struct {
     title: []const u8,
     price_cents: i64,
     days: i64,
+    /// 逗号分隔的 module 名；空 = 全部。
+    modules: []const u8 = "",
 };
 
 pub const SubscriptionDto = struct {
@@ -62,6 +64,8 @@ pub const PlanReq = struct {
     title: []const u8 = "",
     price_cents: i64,
     days: i64 = 30,
+    /// null = 不改；"" = 全部 module；"alpha,beta" = 限定。
+    modules: ?[]const u8 = null,
 };
 
 pub const SubscribeReq = struct {

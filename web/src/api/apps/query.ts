@@ -31,6 +31,7 @@ import type {
   AppHealth,
   AppInstallResult,
   AppItem,
+  AppModuleItem,
   AppPlanItem,
   AppPreflight,
   AppReceipt,
@@ -87,6 +88,15 @@ export async function setAppStatus(slug: string, status: string): Promise<void> 
 export async function listAppPlans(slug: string): Promise<AppPlanItem[]> {
   const res = await getEnvelope<{ items: AppPlanItem[] }>(appPlansPath(slug));
   return res.items ?? [];
+}
+
+export async function listAppModules(slug: string): Promise<{ items: AppModuleItem[]; modular: boolean }> {
+  const res = await getEnvelope<{ items: AppModuleItem[]; modular?: boolean }>(appPath(slug) + '/modules')
+  return { items: res.items ?? [], modular: res.modular ?? (res.items?.length ?? 0) > 0 }
+}
+
+export async function setAppModuleEnabled(slug: string, module: string, enabled: boolean): Promise<unknown> {
+  return postEnvelope<unknown>(appPath(slug) + '/modules/' + encodeURIComponent(module), { enabled })
 }
 
 export async function upsertAppPlan(slug: string, body: UpsertPlanRequest): Promise<{ id: number }> {

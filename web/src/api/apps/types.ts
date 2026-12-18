@@ -107,6 +107,14 @@ export interface UpsertPlanRequest {
   title?: string
   price_cents: number
   days: number
+  /** 逗号分隔的 module 名；"" = 全部 module */
+  modules?: string
+}
+
+export interface AppModuleItem {
+  name: string
+  title: string
+  enabled: boolean
 }
 
 export interface AppPreflightCheck {

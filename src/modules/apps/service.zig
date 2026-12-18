@@ -139,6 +139,15 @@ pub const AppsService = struct {
         }
     }
 
+    pub fn getPlan(self: *AppsService, tenant_id: i64, slug: []const u8, code: []const u8) !?AppPlanRow {
+        return self.store.getPlan(tenant_id, slug, code) catch |e| db_mod.toServiceError(e);
+    }
+
+    /// 设置套餐包含的 module（逗号分隔；"" = 全部）。
+    pub fn setPlanModules(self: *AppsService, tenant_id: i64, slug: []const u8, code: []const u8, modules: []const u8) !void {
+        return self.store.setPlanModules(tenant_id, slug, code, modules, self.now()) catch |e| toAppsError(e);
+    }
+
     pub fn listPlans(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppPlanRow {
         return self.store.listPlans(tenant_id, slug) catch |e| db_mod.toServiceError(e);
     }

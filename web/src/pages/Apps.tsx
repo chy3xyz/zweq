@@ -9,6 +9,8 @@ import {
   getAppLogs,
   getAppPreflight,
   getAppRuntime,
+  listAppModules,
+  setAppModuleEnabled,
   installAppPackage,
   upgradeAppPackage,
   listApps,
@@ -23,6 +25,7 @@ import {
   type AppConfigResponse,
   type AppDetail,
   type AppHealth,
+  type AppModuleItem,
   type AppItem,
   type AppPlanItem,
   type AppPreflight,
@@ -36,7 +39,7 @@ import Tabs from '#ui/components/Tabs';
 import { useFeedback, usePaged } from '#ui/hooks';
 import { formatDateTime } from '#ui/utils';
 
-const DETAIL_TABS = ['订阅', '套餐', '配置', '运行', '日志'] as const;
+const DETAIL_TABS = ['订阅', '套餐', '配置', '模块', '运行', '日志'] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
 
 function yuan(cents: number) {
@@ -173,6 +176,8 @@ function Apps() {
   const [logs, setLogs] = createSignal('');
   const [health, setHealth] = createSignal<AppHealth | null>(null);
   const [preflight, setPreflight] = createSignal<AppPreflight | null>(null);
+  const [appModules, setAppModules] = createSignal<AppModuleItem[]>([]);
+  const [modular, setModular] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
 
   const refreshDetail = async (slugValue: string) => {
@@ -215,6 +220,15 @@ function Apps() {
       return;
     if (tab === '配置')
       await loadCfg(d.slug);
+    if (tab === '模块') {
+      try {
+        const r = await listAppModules(d.slug);
+        setAppModules(r.items);
+        setModular(r.modular);
+      } catch (err) {
+        feedback.toast(errorText(err), 'error');
+      }
+    }
     if (tab === '运行') {
       try {
         setRuntime(await getAppRuntime(d.slug));
@@ -228,6 +242,24 @@ function Apps() {
       } catch (err) {
         feedback.toast(errorText(err), 'error');
       }
+    }
+  };
+
+  const toggleModule = async (m: AppModuleItem) => {
+    const d = detail();
+    if (!d || busy())
+      return;
+    setBusy(true);
+    try {
+      await setAppModuleEnabled(d.slug, m.name, !m.enabled);
+      feedback.toast(m.enabled ? '已停用模块 ' + m.name : '已启用模块 ' + m.name);
+      const r = await listAppModules(d.slug);
+      setAppModules(r.items);
+      setModular(r.modular);
+    } catch (err) {
+      feedback.toast(errorText(err), 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -284,6 +316,7 @@ function Apps() {
   const [planTitle, setPlanTitle] = createSignal('');
   const [planPrice, setPlanPrice] = createSignal(0);
   const [planDays, setPlanDays] = createSignal(30);
+  const [planModules, setPlanModules] = createSignal('');
 
   const doAddPlan = async () => {
     const d = detail();
@@ -296,6 +329,7 @@ function Apps() {
         title: planTitle().trim(),
         price_cents: Number(planPrice()) || 0,
         days: Number(planDays()) || 30,
+        modules: planModules().trim(),
       });
       feedback.toast('套餐已保存');
       setPlanCode('');
@@ -656,6 +690,10 @@ function Apps() {
                     <span class="label-text mb-1">天数</span>
                     <input type="number" class="input input-bordered input-sm w-24" value={planDays()} onInput={(e) => setPlanDays(Number(e.currentTarget.value))} />
                   </label>
+                  <label class="form-control">
+                    <span class="label-text mb-1">modules（逗号分隔，空=全部）</span>
+                    <input class="input input-bordered input-sm w-44" value={planModules()} onInput={(e) => setPlanModules(e.currentTarget.value)} />
+                  </label>
                   <button type="button" class="btn btn-primary btn-sm" disabled={busy()} onClick={() => void doAddPlan()}>
                     保存套餐
                   </button>
@@ -716,6 +754,38 @@ function Apps() {
                   </div>
                 </div>
               </Show>
+            </Show>
+
+            <Show when={detailTab() === '模块'}>
+              <div class="space-y-3">
+                <Show
+                  when={modular()}
+                  fallback={
+                    <p class="text-sm text-base-content/60">
+                      该 App 的 manifest 未声明 modules（legacy：隐式单模块，不做 module gate）。
+                    </p>
+                  }
+                >
+                  <For each={appModules()}>
+                    {(m) => (
+                      <div class="flex items-center justify-between rounded-lg border border-base-300 p-2">
+                        <div>
+                          <span class="font-mono">{m.name}</span>
+                          <span class="ml-2 text-sm text-base-content/60">{m.title}</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          <span class={m.enabled ? 'badge badge-success badge-sm' : 'badge badge-ghost badge-sm'}>
+                            {m.enabled ? '已启用' : '已停用'}
+                          </span>
+                          <button type="button" class="btn btn-ghost btn-xs" disabled={busy()} onClick={() => void toggleModule(m)}>
+                            {m.enabled ? '停用' : '启用'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+              </div>
             </Show>
 
             <Show when={detailTab() === '运行'}>

@@ -251,6 +251,19 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
                 try ctx.sendErrorResponse(403, 403, "模块未启用");
                 return;
             }
+
+            // 套餐是否包含该 module：plan.modules 逗号分隔，空 = 全部；找不到 plan（如 trial）→ 放行。
+            if (svc.getSubscription(tid, slug) catch null) |sub| {
+                defer sub.free(svc.allocator);
+                if (svc.getPlan(tid, slug, sub.plan_code) catch null) |plan| {
+                    defer plan.free(svc.allocator);
+                    if (plan.modules.len > 0 and !csvHas(plan.modules, mod_name)) {
+                        _ = proxy_blocked_total.fetchAdd(1, .monotonic);
+                        try ctx.sendErrorResponse(403, 403, "当前套餐未包含该模块");
+                        return;
+                    }
+                }
+            }
         }
     } else |_| {}
 
@@ -301,4 +314,13 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
     if (resp.headers.get("content-type")) |ct| {
         ctx.setHeader("Content-Type", ct) catch {};
     }
+}
+
+fn csvHas(list: []const u8, name: []const u8) bool {
+    var it = std.mem.splitScalar(u8, list, ',');
+    while (it.next()) |part| {
+        const t = std.mem.trim(u8, part, " \t");
+        if (std.mem.eql(u8, t, name)) return true;
+    }
+    return false;
 }

@@ -49,6 +49,7 @@ pub const AppPlanRow = struct {
     title: []const u8,
     price_cents: i64,
     days: i64,
+    modules: []const u8,
     created_at: i64,
     updated_at: i64,
 
@@ -56,6 +57,7 @@ pub const AppPlanRow = struct {
         allocator.free(self.slug);
         allocator.free(self.code);
         allocator.free(self.title);
+        allocator.free(self.modules);
     }
 };
 
@@ -339,11 +341,12 @@ pub const AppsStore = struct {
         return true;
     }
 
-    pub fn recordMigration(self: *AppsStore, tenant_id: i64, slug: []const u8, name: []const u8, now: i64) !i64 {
+    pub fn recordMigration(self: *AppsStore, tenant_id: i64, slug: []const u8, name: []const u8, module_name: []const u8, now: i64) !i64 {
         var row = try crud.create(self.client.app_migration, .{
             .tenant_id = tenant_id,
             .slug = slug,
             .name = name,
+            .module = module_name,
             .applied_at = now,
             .created_at = now,
             .updated_at = now,
@@ -461,6 +464,8 @@ pub const AppsStore = struct {
         errdefer self.allocator.free(code);
         const title = try self.allocator.dupe(u8, e.title);
         errdefer self.allocator.free(title);
+        const modules = try self.allocator.dupe(u8, e.modules);
+        errdefer self.allocator.free(modules);
         return .{
             .id = e.id,
             .tenant_id = e.tenant_id,
@@ -469,6 +474,7 @@ pub const AppsStore = struct {
             .title = title,
             .price_cents = e.price_cents,
             .days = e.days,
+            .modules = modules,
             .created_at = e.created_at orelse 0,
             .updated_at = e.updated_at orelse 0,
         };
@@ -493,11 +499,24 @@ pub const AppsStore = struct {
             .title = title,
             .price_cents = price_cents,
             .days = days,
+            .modules = "",
             .created_at = now,
             .updated_at = now,
         });
         defer self.client.app_plan.deinitRow(&row);
         return row.id;
+    }
+
+    pub fn setPlanModules(self: *AppsStore, tenant_id: i64, slug: []const u8, code: []const u8, modules: []const u8, now: i64) !void {
+        const preds = self.client.app_plan.predicates;
+        _ = try crud.update(self.client.app_plan, .{
+            .modules = modules,
+            .updated_at = now,
+        }, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.codeEQ(.{ .string = code }),
+        });
     }
 
     pub fn listPlans(self: *AppsStore, tenant_id: i64, slug: []const u8) ![]AppPlanRow {

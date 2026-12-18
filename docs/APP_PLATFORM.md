@@ -403,3 +403,19 @@ manifest 声明了 `modules` 时，代理尾部第一段 = module 名（`/x/{mod
 - Phase 2 `AppModuleState` + module gate + modules API ✅
 - Phase 3 权限码派生 `{slug}:{module}:{action}` ✅（归一化时生成，install 时 seed 进 permission 表）
 - Phase 4 迁移归属 / Phase 5 plan 按 module 授权 / Phase 6 web 模块页 —— 待做
+
+
+## 23. 多 module 的迁移归属 / 套餐授权 / 管理端
+
+**迁移按 module**：包内可以放 §migrations/<module>/*.sql§（按 module 目录名归属）；
+顶层 §migrations/*.sql§ 仍是 module="" 的 legacy 形式。§AppMigration§ 加 §module§ 列；
+迁移文件名 = §<module>/<file>.sql§（AppMigration.name 去重键，旧格式不变）。
+
+**套餐按 module 授权**：§AppPlan.modules§（逗号分隔，空 = 全部）。
+- §POST /api/v1/apps/{slug}/plans§ 新增 §modules§ 字段（可选，字符串）
+- app_proxy module gate 在「已启用」后再查订阅的 plan：§plan.modules§ 非空且不含该 module
+  → **403 当前套餐未包含该模块**（找不到 plan，如 trial → 放行）
+- §plan.modules§ 为空 / 未设置 → 全部 module 可用
+
+**管理端**：App 详情新增「模块」页签（列表 + 启用/停用按钮，legacy manifest 提示未声明 modules）；
+套餐表单加 §modules§ 输入框。

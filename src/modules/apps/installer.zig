@@ -287,9 +287,21 @@ fn runMigrations(
     }
     var it = migdir.iterate();
     while (try it.next(io)) |entry| {
-        if (entry.kind != .file) continue;
-        if (!std.mem.endsWith(u8, entry.name, ".sql")) continue;
-        try names.append(allocator, try allocator.dupe(u8, entry.name));
+        if (entry.kind == .file) {
+            if (!std.mem.endsWith(u8, entry.name, ".sql")) continue;
+            try names.append(allocator, try allocator.dupe(u8, entry.name));
+        } else if (entry.kind == .directory) {
+            // migrations/<module>/*.sql —— 归属该 module（module 列记目录名）。
+            if (entry.name.len == 0 or entry.name[0] == '.') continue;
+            var sub = migdir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+            defer sub.close(io);
+            var sit = sub.iterate();
+            while (try sit.next(io)) |se| {
+                if (se.kind != .file) continue;
+                if (!std.mem.endsWith(u8, se.name, ".sql")) continue;
+                try names.append(allocator, try std.fmt.allocPrint(allocator, "{s}/{s}", .{ entry.name, se.name }));
+            }
+        }
     }
     std.mem.sort([]u8, names.items, {}, struct {
         fn lt(_: void, a: []u8, b: []u8) bool {
@@ -300,6 +312,7 @@ fn runMigrations(
     var applied: usize = 0;
     for (names.items) |name| {
         if (try store.isMigrationApplied(tenant_id, slug, name)) continue;
+        const module_name: []const u8 = if (std.mem.indexOfScalar(u8, name, '/')) |slash| name[0..slash] else "";
         const sql_text = try migdir.readFileAlloc(io, name, allocator, .limited(4 * 1024 * 1024));
         defer allocator.free(sql_text);
         const stmts = try pkg.splitStatements(allocator, sql_text);
@@ -311,7 +324,7 @@ fn runMigrations(
                 return err;
             };
         }
-        _ = try store.recordMigration(tenant_id, slug, name, now);
+        _ = try store.recordMigration(tenant_id, slug, name, module_name, now);
         applied += 1;
     }
     return applied;
