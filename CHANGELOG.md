@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **bridge contract 单一契约源**：`bridge_contract.zig`（9 capability 的 name/version/method/idempotent/description）+ dispatch 按 contract 索引 switch + `GET /api/v1/apps/{slug}/bridge` discovery（api_version + capabilities）；单测 203/203。
+- **App Bridge 安装 token（ZWEQ_APP_TOKEN，swarm/token）**：宿主 spawn sidecar 时注入确定性 token `zqt.<tenant_id>.<slug>.<hex>`（hex = hex(HMAC-SHA256(app.secret, "zqt\n<tenant_id>\n<slug>"))）；bridge 接受 `Authorization: Bearer <token>`（只认 `zqt.` 前缀，验过即跳过 X-Zweq-* 四头 + ±300s 时间窗；坏 token → 401 不回退）。HMAC 四头仍是 fallback（现有闸门 code() 带的 admin JWT Authorization 不会抢认证）。`Supervisor.start/autoStart` 增 tenant_id + secret，entry 持 token 并随 `ZWEQ_APP_TOKEN` 注入（先剥掉父进程 ZWEQ_*）；entry free 时释放。manifest.bridge / status / 能力检查不变。
 - **apps/shop 本体 v0.1**：apps/shop/{manifest.json,side.py,migrations,README}；content（文章 5 路由）+ catalog（分类/商品只读 4 路由）切片，legacy_prefix=/api/v1/shop 接管旧路径；default_plan=legacy 自动订阅；19 张 shop_* 表 DDL 从 zent schema 导出到 4 个 module 迁移；闸门 13 条断言。
 - **G2 bridge v3（只读）**：payment.wallet / coupon.userlist / member_card.view / distribution.get（全部 HMAC + manifest.bridge + tenant 绑定；16 条闸门断言，含 tenant2 诱饵隔离）；含泛型 setter（anytype 函数表）绕开 module import 环。
 - **G2b App Bridge 新能力（swarm/bridge2）**：§user.get§（?id= → {id,name,email,admin} 最小安全字段、租户校验）、§member.fan§（?account_id=&openid= → {id,openid,nickname,subscribed,points}）、§task.enqueue§（POST {name,payload,delay_seconds}；name 限 §app.<slug>.<action>§ 命名空间，内部任务名 → 400）。module 依赖 +user +member（115 边）。闸门 6 条断言。

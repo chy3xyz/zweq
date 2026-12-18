@@ -243,7 +243,7 @@ pub fn AppsApi(comptime Service: type) type {
                 }
                 if (self.supervisor) |sup| {
                     sup.clearSuppression(out.slug);
-                    sup.start(out.slug, row.manifest, row.base_url) catch |err| switch (err) {
+                    sup.start(out.slug, row.manifest, row.base_url, row.tenant_id, row.secret) catch |err| switch (err) {
                         error.NoServerCmd => {},
                         error.InvalidManifest => {},
                         error.ShuttingDown => {},
@@ -352,7 +352,7 @@ pub fn AppsApi(comptime Service: type) type {
                 if (self.supervisor) |sup| {
                     // 重启 sidecar 让新代码生效。
                     sup.stop(out.slug);
-                    sup.start(out.slug, row.manifest, row.base_url) catch |err| switch (err) {
+                    sup.start(out.slug, row.manifest, row.base_url, row.tenant_id, row.secret) catch |err| switch (err) {
                         error.NoServerCmd => {},
                         error.InvalidManifest => {},
                         error.ShuttingDown => {},
@@ -638,7 +638,7 @@ pub fn AppsApi(comptime Service: type) type {
                 }
                 if (self.supervisor) |sup| {
                     sup.clearSuppression(out.slug);
-                    sup.start(out.slug, row.manifest, row.base_url) catch |err| switch (err) {
+                    sup.start(out.slug, row.manifest, row.base_url, row.tenant_id, row.secret) catch |err| switch (err) {
                         error.NoServerCmd => {},
                         error.InvalidManifest => {},
                         error.ShuttingDown => {},
@@ -1160,7 +1160,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             };
             defer row.free(self.svc.allocator);
-            sup.start(slug, row.manifest, row.base_url) catch |err| switch (err) {
+            sup.start(slug, row.manifest, row.base_url, row.tenant_id, row.secret) catch |err| switch (err) {
                 error.NoServerCmd => {
                     try ctx.sendErrorResponse(400, 400, "manifest 未声明 server.cmd");
                     return;

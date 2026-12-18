@@ -699,7 +699,7 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
 - `installer.runMigrations` 用 `zent.sql_sqlite.SQLiteDriver` 打开该库执行 SQL（**不再** `store.execRaw` 进宿主 DB）；
   `AppMigration` 记录不变。
 - sidecar spawn：clone 父进程 environ（`init.environ_map`）→ **剥掉所有 `ZWEQ_*`** → 注入
-  `ZWEQ_APP_DB`（绝对路径）/`ZWEQ_APP_SLUG`。
+  `ZWEQ_APP_DB`（绝对路径）/`ZWEQ_APP_SLUG`/`ZWEQ_APP_TOKEN`（bridge 安装 token，§33）。
 - 删 App：`service.remove` 连 `<slug>.db` / `-wal` / `-shm` 一起删。
 - 闸门：hello 的 `/x/greet/db` 能读自己的 `hello_greet_log`；sidecar 里没有 `ZWEQ_SQLITE_PATH`。
 
@@ -851,3 +851,23 @@ payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus 
 - 单测：contract 的 name 唯一 / indexOf / find；闸门：discovery 返回 9 capability + api_version。
 - 后续（按业界对标）：安装级 token（ZWEQ_APP_TOKEN Bearer）、outbox replay/DLQ、
   lifecycle events、bridge.batch / cursor / Idempotency-Key。
+## 34. App Bridge installation token（ZWEQ_APP_TOKEN）
+
+sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP_TOKEN`，请求带
+`Authorization: Bearer <token>` 即可；原来的四个 X-Zweq-* 签名头仍是 fallback。
+
+- 格式：`zqt.<tenant_id>.<slug>.<hex>`
+  - `hex = hex(HMAC-SHA256(app.secret, "zqt\n<tenant_id>\n<slug>"))`（tenant_id 十进制、slug 原文）
+  - 确定性、无过期；改 secret / 卸载 App（删行）即失效（每次请求按当前 app.secret 重算）。
+- 校验（`bridge.zig dispatch`）：`Authorization` 的 Bearer 值以 `zqt.` 开头 → 解析 tenant + slug
+  → `svc.get(tenant, slug)` → 用 `app.secret` 重算 hex 并常量时间比较；token 的 slug 必须等于路径 slug。
+  - 通过后跳过 `X-Zweq-App-Slug/Tenant/Ts/Signature`（也不再查 ±300s 时间窗）；manifest.bridge
+    白名单 / 能力路由 / `status=active` 检查与 HMAC 路径完全相同；tenant 只取自 token。
+  - token 无效（坏 hex / 错 slug / 未知 App / 空 secret）→ 401，**不回退** HMAC。
+  - 没有 `zqt.` 前缀的 Authorization（例如管理端 JWT）不算安装 token，照旧走 HMAC 四头
+    —— `scripts/check_app_platform.sh` 的 `code()` 会给每个请求带 `$AUTH`，必须保留此兼容。
+- 注入：`Supervisor.start/autoStart` 新增 `tenant_id` + `secret` 入参 → 生成 token 存进 Entry →
+  spawn 时在剥掉父进程全部 `ZWEQ_*` 后设置 `ZWEQ_APP_TOKEN`（与 `ZWEQ_APP_DB`/`ZWEQ_APP_SLUG` 同处）。
+  token 是 entry 的 owned 字符串，stop/free 时释放。
+- 测试：`apps: bridge install token（zqt.* 解析 / 验签 / 篡改 / 错 slug）` +
+  `/tmp/gate_token_block.sh` 闸门块（bridgegate，tenant 1，secret bridge-s3cret）。

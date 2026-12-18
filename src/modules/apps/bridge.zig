@@ -6,6 +6,13 @@
 //!   X-Zweq-App-Slug / X-Zweq-Tenant / X-Zweq-Ts / X-Zweq-Signature
 //!   signature = hex(HMAC-SHA256(app.secret, "{METHOD}\n{path}\n{ts}\n{tenant}"))
 //!
+//! 也接受宿主注入的安装 token（ZWEQ_APP_TOKEN，确定性、无过期）：
+//!   Authorization: Bearer zqt.<tenant_id>.<slug>.<hex>
+//!   hex = hex(HMAC-SHA256(app.secret, "zqt\n<tenant_id>\n<slug>"))
+//! 只有 `zqt.` 前缀的 Bearer 才当 token；其他 Authorization（如管理端 JWT）
+//! 照旧走 HMAC 四头。token 认证成功后跳过四头 + 时间窗检查，manifest.bridge
+//! 白名单 / 能力 / status 检查保持不变。
+//!
 //! path 是去掉 query 的请求路径（ctx.path，含 /api/v1 前缀），ts 是 Unix 秒并
 //! 允许 ±300s 偏移。capability 必须被 manifest.bridge 声明，否则 403。
 //!
@@ -297,6 +304,85 @@ pub fn verifySignature(secret: []const u8, method: []const u8, path: []const u8,
     return std.crypto.timing_safe.eql([32]u8, mac(secret, method, path, ts, tenant), given);
 }
 
+/// 安装 token 前缀：`zqt.<tenant_id>.<slug>.<hex>`。
+pub const INSTALL_TOKEN_PREFIX = "zqt.";
+
+/// 安装 token 的签名原文：`zqt\n<tenant_id>\n<slug>`（tenant_id 十进制）。
+pub fn installTokenMac(secret: []const u8, tenant_id: i64, slug: []const u8) [32]u8 {
+    var tbuf: [24]u8 = undefined;
+    const tenant_text = std.fmt.bufPrint(&tbuf, "{d}", .{tenant_id}) catch unreachable;
+    var h = std.crypto.auth.hmac.sha2.HmacSha256.init(secret);
+    h.update("zqt\n");
+    h.update(tenant_text);
+    h.update("\n");
+    h.update(slug);
+    var out: [32]u8 = undefined;
+    h.final(&out);
+    return out;
+}
+
+/// 确定性、无过期：`zqt.<tenant_id>.<slug>.<hex>`，
+/// hex = hex(HMAC-SHA256(app.secret, "zqt\n<tenant_id>\n<slug>"))。
+/// 改 secret / 卸载 App（删行）后旧 token 自然验不过。
+pub fn buildInstallToken(allocator: std.mem.Allocator, secret: []const u8, tenant_id: i64, slug: []const u8) ![]u8 {
+    var tbuf: [24]u8 = undefined;
+    const tenant_text = std.fmt.bufPrint(&tbuf, "{d}", .{tenant_id}) catch return error.InvalidInstallToken;
+    const hex = std.fmt.bytesToHex(installTokenMac(secret, tenant_id, slug), .lower);
+    return std.fmt.allocPrint(allocator, "{s}{s}.{s}.{s}", .{ INSTALL_TOKEN_PREFIX, tenant_text, slug, &hex });
+}
+
+pub const InstallToken = struct {
+    tenant_id: i64,
+    slug: []const u8,
+    mac_hex: []const u8,
+};
+
+/// 拆 `zqt.<tenant_id>.<slug>.<hex>`（hex 用 lastIndexOf 切，slug 含 '.' 也不歧义）。
+/// tenant_id 只认规范十进制（"01" 不接受）；hex 必须 64 位十六进制。
+pub fn parseInstallToken(token: []const u8) ?InstallToken {
+    if (!std.mem.startsWith(u8, token, INSTALL_TOKEN_PREFIX)) return null;
+    const rest = token[INSTALL_TOKEN_PREFIX.len..];
+    const first_dot = std.mem.indexOfScalar(u8, rest, '.') orelse return null;
+    const tenant_text = rest[0..first_dot];
+    if (tenant_text.len == 0 or tenant_text.len > 20) return null;
+    const after_tenant = rest[first_dot + 1 ..];
+    const last_dot = std.mem.lastIndexOfScalar(u8, after_tenant, '.') orelse return null;
+    const slug = after_tenant[0..last_dot];
+    const mac_hex = after_tenant[last_dot + 1 ..];
+    if (slug.len == 0 or slug.len > 128 or mac_hex.len != 64) return null;
+    for (mac_hex) |c| {
+        if (!std.ascii.isHex(c)) return null;
+    }
+    const tenant_id = std.fmt.parseInt(i64, tenant_text, 10) catch return null;
+    if (tenant_id < 0) return null;
+    var tbuf: [24]u8 = undefined;
+    const canon = std.fmt.bufPrint(&tbuf, "{d}", .{tenant_id}) catch return null;
+    if (!std.mem.eql(u8, canon, tenant_text)) return null;
+    return .{ .tenant_id = tenant_id, .slug = slug, .mac_hex = mac_hex };
+}
+
+/// 用 app.secret 重算并常量时间比较 hex；slug 必须等于请求路径里的 slug；secret 空一律失败。
+pub fn verifyInstallToken(secret: []const u8, token: []const u8, slug: []const u8) bool {
+    if (secret.len == 0) return false;
+    const parsed = parseInstallToken(token) orelse return false;
+    if (!std.mem.eql(u8, parsed.slug, slug)) return false;
+    var given: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&given, parsed.mac_hex) catch return false;
+    return std.crypto.timing_safe.eql([32]u8, installTokenMac(secret, parsed.tenant_id, parsed.slug), given);
+}
+
+/// 从 Authorization 头里取安装 token：`Bearer zqt....`（scheme 大小写不敏感）。
+/// 不是 zqt. 前缀的 Bearer 返回 null —— 那是别的凭据（如管理端 JWT），照旧走 HMAC 头。
+pub fn bearerInstallToken(header: []const u8) ?[]const u8 {
+    const trimmed = std.mem.trim(u8, header, " \t");
+    const scheme = "bearer ";
+    if (trimmed.len <= scheme.len) return null;
+    if (!std.ascii.eqlIgnoreCase(trimmed[0..scheme.len], scheme)) return null;
+    const token = std.mem.trim(u8, trimmed[scheme.len..], " \t");
+    if (!std.mem.startsWith(u8, token, INSTALL_TOKEN_PREFIX)) return null;
+    return token;
+}
+
 /// ts 必须是整数（秒），与 now 的差在 ±MAX_SKEW_SECONDS 内。
 pub fn timestampFresh(now: i64, ts_text: []const u8) bool {
     if (ts_text.len == 0 or ts_text.len > 20) return false;
@@ -406,35 +492,60 @@ pub fn Bridge(comptime Self: type) type {
                 return;
             };
 
-            const hdr_slug = ctx.header("X-Zweq-App-Slug") orelse {
-                try reject(ctx, 401, "缺少 bridge 认证头");
-                return;
-            };
-            const tenant_text = ctx.header("X-Zweq-Tenant") orelse {
-                try reject(ctx, 401, "缺少 bridge 认证头");
-                return;
-            };
-            const ts_text = ctx.header("X-Zweq-Ts") orelse {
-                try reject(ctx, 401, "缺少 bridge 认证头");
-                return;
-            };
-            const signature = ctx.header("X-Zweq-Signature") orelse {
-                try reject(ctx, 401, "缺少 bridge 认证头");
-                return;
-            };
+            // 认证二选一：
+            //   1) `Authorization: Bearer zqt....` —— 宿主注入的安装 token（见 buildInstallToken）。
+            //      只认 `zqt.` 前缀：管理端 JWT 等别的 Bearer 不算安装 token，照旧回落 HMAC
+            //      四头（闸门 code() 会给每个请求带 $AUTH，必须保持这一兼容）。
+            //   2) X-Zweq-App-Slug / X-Zweq-Tenant / X-Zweq-Ts / X-Zweq-Signature（原 HMAC 路径）。
+            // 一旦被认作安装 token 就不再回退 HMAC：坏 token → 401。
+            const install_token: ?[]const u8 = if (ctx.header("Authorization")) |auth| bearerInstallToken(auth) else null;
 
-            if (!std.mem.eql(u8, hdr_slug, slug)) {
-                try reject(ctx, 401, "bridge 认证失败");
-                return;
-            }
-            const tenant = std.fmt.parseInt(i64, tenant_text, 10) catch {
-                try reject(ctx, 401, "bridge 认证失败");
-                return;
-            };
-            const now = zigmodu.time.wallClockSeconds(self.svc.io);
-            if (!timestampFresh(now, ts_text)) {
-                try reject(ctx, 401, "bridge 时间戳超出允许窗口");
-                return;
+            var tenant_text: []const u8 = "";
+            var ts_text: []const u8 = "";
+            var signature: []const u8 = "";
+            var tenant: i64 = 0;
+
+            if (install_token) |tok| {
+                const token_parsed = parseInstallToken(tok) orelse {
+                    try reject(ctx, 401, "bridge token 认证失败");
+                    return;
+                };
+                if (!std.mem.eql(u8, token_parsed.slug, slug)) {
+                    try reject(ctx, 401, "bridge token 认证失败");
+                    return;
+                }
+                tenant = token_parsed.tenant_id;
+            } else {
+                const hdr_slug = ctx.header("X-Zweq-App-Slug") orelse {
+                    try reject(ctx, 401, "缺少 bridge 认证头");
+                    return;
+                };
+                tenant_text = ctx.header("X-Zweq-Tenant") orelse {
+                    try reject(ctx, 401, "缺少 bridge 认证头");
+                    return;
+                };
+                ts_text = ctx.header("X-Zweq-Ts") orelse {
+                    try reject(ctx, 401, "缺少 bridge 认证头");
+                    return;
+                };
+                signature = ctx.header("X-Zweq-Signature") orelse {
+                    try reject(ctx, 401, "缺少 bridge 认证头");
+                    return;
+                };
+
+                if (!std.mem.eql(u8, hdr_slug, slug)) {
+                    try reject(ctx, 401, "bridge 认证失败");
+                    return;
+                }
+                tenant = std.fmt.parseInt(i64, tenant_text, 10) catch {
+                    try reject(ctx, 401, "bridge 认证失败");
+                    return;
+                };
+                const now = zigmodu.time.wallClockSeconds(self.svc.io);
+                if (!timestampFresh(now, ts_text)) {
+                    try reject(ctx, 401, "bridge 时间戳超出允许窗口");
+                    return;
+                }
             }
 
             const app_opt = self.svc.get(tenant, slug) catch |err| {
@@ -447,7 +558,12 @@ pub fn Bridge(comptime Self: type) type {
             };
             defer app.free(self.svc.allocator);
 
-            if (!verifySignature(app.secret, ctx.method.toString(), ctx.path, ts_text, tenant_text, signature)) {
+            if (install_token) |tok| {
+                if (!verifyInstallToken(app.secret, tok, slug)) {
+                    try reject(ctx, 401, "bridge token 认证失败");
+                    return;
+                }
+            } else if (!verifySignature(app.secret, ctx.method.toString(), ctx.path, ts_text, tenant_text, signature)) {
                 try reject(ctx, 401, "bridge 认证失败");
                 return;
             }
