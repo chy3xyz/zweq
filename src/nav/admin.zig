@@ -116,7 +116,7 @@ fn appendAppMenus(
         if (!std.mem.eql(u8, row.status, "active")) continue;
         const active = apps_svc.isActive(tenant_id, row.slug) catch false;
         if (!active) continue;
-        const parsed = apps_manifest.parse(allocator, row.manifest) catch continue;
+        const parsed = apps_manifest.parse(allocator, row.manifest, row.slug) catch continue;
         defer parsed.deinit();
         for (parsed.value.menus) |menu| {
             if (!is_admin and menu.permission.len > 0 and !hasCode(perms, menu.permission)) continue;

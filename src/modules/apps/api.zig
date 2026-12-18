@@ -13,79 +13,7 @@ const permission_seed = @import("../permission/seed.zig");
 const permission_persist = @import("../permission/persistence.zig");
 const service = @import("service.zig");
 const market_dto = @import("market_dto.zig");
-
-const AppDto = struct {
-    id: i64,
-    slug: []const u8,
-    name: []const u8,
-    version: []const u8,
-    description: []const u8,
-    base_url: []const u8,
-    status: []const u8,
-    trial_days: i64,
-    subscription_status: []const u8,
-    plan_code: []const u8,
-    expires_at: i64,
-    active: bool,
-    install_state: []const u8,
-    install_error: []const u8,
-};
-
-const PlanDto = struct {
-    id: i64,
-    slug: []const u8,
-    code: []const u8,
-    title: []const u8,
-    price_cents: i64,
-    days: i64,
-};
-
-const SubscriptionDto = struct {
-    slug: []const u8,
-    plan_code: []const u8,
-    status: []const u8,
-    started_at: i64,
-    expires_at: i64,
-    trial: bool,
-    active: bool,
-};
-
-const ReceiptDto = struct {
-    id: i64,
-    slug: []const u8,
-    plan_code: []const u8,
-    amount_cents: i64,
-    days: i64,
-    note: []const u8,
-    created_at: i64,
-};
-
-const RegisterReq = struct {
-    slug: []const u8,
-    name: []const u8,
-    version: []const u8 = "1.0.0",
-    description: []const u8 = "",
-    base_url: []const u8 = "",
-    secret: []const u8 = "",
-    trial_days: i64 = 0,
-    manifest: []const u8 = "{}",
-};
-
-const PlanReq = struct {
-    code: []const u8,
-    title: []const u8 = "",
-    price_cents: i64,
-    days: i64 = 30,
-};
-
-const SubscribeReq = struct {
-    plan_code: []const u8,
-    note: []const u8 = "",
-};
-
-const StatusReq = struct {
-    status: []const u8,
-};
+const api_dto = @import("api_dto.zig");
 
 /// secret 类型 settings 的返回值占位符：GET config 不回明文；PUT 传回占位符 = 不修改。
 const SECRET_MASK = "********";
@@ -141,6 +69,8 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "apps/{slug}/config", .handler = http.wrapHandler(Self, getConfig), .meta = .{ .permission = "apps:read" } },
             .{ .method = .PUT, .path = "apps/{slug}/config", .handler = http.wrapHandler(Self, setConfig), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}/health", .handler = http.wrapHandler(Self, health), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .GET, .path = "apps/{slug}/modules", .handler = http.wrapHandler(Self, listAppModules), .meta = .{ .permission = "apps:read" } },
+            .{ .method = .POST, .path = "apps/{slug}/modules/{module}", .handler = http.wrapHandler(Self, setAppModule), .meta = .{ .permission = "apps:write" } },
             .{ .method = .GET, .path = "apps/{slug}/preflight", .handler = http.wrapHandler(Self, preflight), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "apps/{slug}/subscribe/v3", .handler = http.wrapHandler(Self, subscribeV3), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/{slug}/orders/{order_no}/complete", .handler = http.wrapHandler(Self, completeOrder), .meta = .{ .permission = "apps:write" } },
@@ -203,7 +133,7 @@ pub fn AppsApi(comptime Service: type) type {
                 for (rows) |r| r.free(self.svc.allocator);
                 self.svc.allocator.free(rows);
             }
-            var dtos = std.ArrayList(AppDto).empty;
+            var dtos = std.ArrayList(api_dto.AppDto).empty;
             defer dtos.deinit(ctx.allocator);
             var subs = std.ArrayList(service.AppSubscriptionRow).empty;
             defer {
@@ -302,7 +232,7 @@ pub fn AppsApi(comptime Service: type) type {
             if (self.svc.get(tid, out.slug) catch null) |row| {
                 defer row.free(self.svc.allocator);
                 if (self.role_store) |rs| {
-                    if (manifest_mod.parse(ctx.allocator, row.manifest)) |parsed| {
+                    if (manifest_mod.parse(ctx.allocator, row.manifest, out.slug)) |parsed| {
                         defer parsed.deinit();
                         if (parsed.value.permissions.len > 0) {
                             _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
@@ -409,7 +339,7 @@ pub fn AppsApi(comptime Service: type) type {
             if (self.svc.get(tid, out.slug) catch null) |row| {
                 defer row.free(self.svc.allocator);
                 if (self.role_store) |rs| {
-                    if (manifest_mod.parse(ctx.allocator, row.manifest)) |parsed| {
+                    if (manifest_mod.parse(ctx.allocator, row.manifest, out.slug)) |parsed| {
                         defer parsed.deinit();
                         if (parsed.value.permissions.len > 0) {
                             _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
@@ -696,7 +626,7 @@ pub fn AppsApi(comptime Service: type) type {
             if (self.svc.get(tid, out.slug) catch null) |row| {
                 defer row.free(self.svc.allocator);
                 if (self.role_store) |rs| {
-                    if (manifest_mod.parse(ctx.allocator, row.manifest)) |parsed| {
+                    if (manifest_mod.parse(ctx.allocator, row.manifest, out.slug)) |parsed| {
                         defer parsed.deinit();
                         if (parsed.value.permissions.len > 0) {
                             _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
@@ -812,10 +742,86 @@ pub fn AppsApi(comptime Service: type) type {
             self.auditDo(ctx, "apps.market.rating.hidden", slug);
         }
 
+        // ── App modules（manifest.modules[] 的启停状态）──────────
+
+        const AppModuleDto = struct {
+            name: []const u8,
+            title: []const u8,
+            enabled: bool,
+        };
+
+        fn listAppModules(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const app_opt = self.svc.get(tid, slug) catch |err| {
+                try sendErr(ctx, err);
+                return;
+            };
+            const app = app_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "App 不存在");
+                return;
+            };
+            defer app.free(self.svc.allocator);
+            var parsed = manifest_mod.parse(ctx.allocator, app.manifest, slug) catch {
+                try ctx.sendErrorResponse(400, 400, "manifest 不合法");
+                return;
+            };
+            defer parsed.deinit();
+            var dtos = std.ArrayList(AppModuleDto).empty;
+            defer dtos.deinit(ctx.allocator);
+            for (parsed.value.modules) |m| {
+                const enabled = self.svc.isModuleEnabled(tid, slug, m.name) catch true;
+                try dtos.append(ctx.allocator, .{ .name = m.name, .title = m.title, .enabled = enabled });
+            }
+            try ctx.okValue(.{ .items = dtos.items, .modular = parsed.value.modules.len > 0 });
+        }
+
+        const AppModuleSetReq = struct { enabled: bool = true };
+
+        /// POST apps/{slug}/modules/{module} {enabled} — 启停一个 app module。
+        fn setAppModule(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = tenantScope(ctx, self);
+            const slug = slugOf(ctx) orelse return;
+            const mod_name = ctx.paramStr("module") catch null orelse {
+                try ctx.sendErrorResponse(400, 400, "缺少 module");
+                return;
+            };
+            const req = ctx.bindJson(AppModuleSetReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            self.svc.setModuleEnabled(tid, slug, mod_name, req.enabled) catch |err| switch (err) {
+                error.NotFound => {
+                    try ctx.sendErrorResponse(404, 404, "App 不存在");
+                    return;
+                },
+                error.ModuleNotFound => {
+                    try ctx.sendErrorResponse(404, 404, "该 App 没有这个 module");
+                    return;
+                },
+                error.NoModules => {
+                    try ctx.sendErrorResponse(400, 400, "该 App 的 manifest 未声明 modules");
+                    return;
+                },
+                error.InvalidManifest => {
+                    try ctx.sendErrorResponse(400, 400, "manifest 不合法");
+                    return;
+                },
+                else => {
+                    try sendErr(ctx, err);
+                    return;
+                },
+            };
+            try ctx.okValue(.{ .slug = slug, .module = mod_name, .enabled = req.enabled });
+            self.auditDo(ctx, "apps.module.status", mod_name);
+        }
+
         fn register(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
-            const req = ctx.bindJson(RegisterReq) catch {
+            const req = ctx.bindJson(api_dto.RegisterReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -852,7 +858,7 @@ pub fn AppsApi(comptime Service: type) type {
             };
             // manifest.permissions → RBAC：否则非 admin 的菜单/权限码永远匹配不上。
             if (self.role_store) |rs| {
-                if (manifest_mod.parse(ctx.allocator, req.manifest)) |parsed| {
+                if (manifest_mod.parse(ctx.allocator, req.manifest, req.slug)) |parsed| {
                     defer parsed.deinit();
                     if (parsed.value.permissions.len > 0) {
                         _ = permission_seed.ensureAppPermissions(self.svc.allocator, self.svc.io, rs, tid, parsed.value.permissions) catch |err| {
@@ -893,13 +899,13 @@ pub fn AppsApi(comptime Service: type) type {
                 for (plans) |p| p.free(self.svc.allocator);
                 self.svc.allocator.free(plans);
             }
-            var plan_dtos = std.ArrayList(PlanDto).empty;
+            var plan_dtos = std.ArrayList(api_dto.PlanDto).empty;
             defer plan_dtos.deinit(ctx.allocator);
             for (plans) |p| {
                 try plan_dtos.append(ctx.allocator, .{ .id = p.id, .slug = p.slug, .code = p.code, .title = p.title, .price_cents = p.price_cents, .days = p.days });
             }
 
-            var sub_dto: ?SubscriptionDto = null;
+            var sub_dto: ?api_dto.SubscriptionDto = null;
             // 注意：defer 必须放在函数作用域——放在 if 块里会在 okValue 之前就把
             // sub 的字符串释放掉（sub_dto 里是借用切片）→ 序列化时 use-after-free。
             const sub_opt = self.svc.getSubscription(tid, slug) catch null;
@@ -950,7 +956,7 @@ pub fn AppsApi(comptime Service: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
-            const req = ctx.bindJson(StatusReq) catch {
+            const req = ctx.bindJson(api_dto.StatusReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -983,7 +989,7 @@ pub fn AppsApi(comptime Service: type) type {
                 for (plans) |p| p.free(self.svc.allocator);
                 self.svc.allocator.free(plans);
             }
-            var dtos = std.ArrayList(PlanDto).empty;
+            var dtos = std.ArrayList(api_dto.PlanDto).empty;
             defer dtos.deinit(ctx.allocator);
             for (plans) |p| {
                 try dtos.append(ctx.allocator, .{ .id = p.id, .slug = p.slug, .code = p.code, .title = p.title, .price_cents = p.price_cents, .days = p.days });
@@ -995,7 +1001,7 @@ pub fn AppsApi(comptime Service: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
-            const req = ctx.bindJson(PlanReq) catch {
+            const req = ctx.bindJson(api_dto.PlanReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -1015,7 +1021,7 @@ pub fn AppsApi(comptime Service: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
-            const req = ctx.bindJson(SubscribeReq) catch {
+            const req = ctx.bindJson(api_dto.SubscribeReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -1120,7 +1126,7 @@ pub fn AppsApi(comptime Service: type) type {
                 for (rs) |r| r.free(self.svc.allocator);
                 self.svc.allocator.free(rs);
             }
-            var dtos = std.ArrayList(ReceiptDto).empty;
+            var dtos = std.ArrayList(api_dto.ReceiptDto).empty;
             defer dtos.deinit(ctx.allocator);
             for (rs) |r| {
                 try dtos.append(ctx.allocator, .{ .id = r.id, .slug = r.slug, .plan_code = r.plan_code, .amount_cents = r.amount_cents, .days = r.days, .note = r.note, .created_at = r.created_at });
@@ -1227,7 +1233,7 @@ pub fn AppsApi(comptime Service: type) type {
 
             var settings = std.ArrayList(SettingDto).empty;
             defer settings.deinit(ctx.allocator);
-            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+            if (manifest_mod.parse(ctx.allocator, app.manifest, slug)) |parsed| {
                 defer parsed.deinit();
                 for (parsed.value.settings) |st| {
                     try settings.append(ctx.allocator, .{
@@ -1322,7 +1328,7 @@ pub fn AppsApi(comptime Service: type) type {
             var cmd_exec_ok = false;
             var cmd_exec_detail: []const u8 = "manifest 未声明 server.cmd";
             var health_path: []const u8 = "/healthz";
-            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+            if (manifest_mod.parse(ctx.allocator, app.manifest, slug)) |parsed| {
                 defer parsed.deinit();
                 manifest_ok = true;
                 if (parsed.value.server) |srv| {
@@ -1400,7 +1406,7 @@ pub fn AppsApi(comptime Service: type) type {
             }
 
             var health_path: []const u8 = "/healthz";
-            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+            if (manifest_mod.parse(ctx.allocator, app.manifest, slug)) |parsed| {
                 defer parsed.deinit();
                 if (parsed.value.server) |srv| {
                     health_path = ctx.allocator.dupe(u8, srv.health) catch health_path;
@@ -1653,7 +1659,7 @@ pub fn AppsApi(comptime Service: type) type {
                 return;
             }
             var url: []const u8 = "";
-            if (manifest_mod.parse(ctx.allocator, app.manifest)) |parsed| {
+            if (manifest_mod.parse(ctx.allocator, app.manifest, slug)) |parsed| {
                 defer parsed.deinit();
                 if (parsed.value.webview_url.len > 0) {
                     url = ctx.allocator.dupe(u8, parsed.value.webview_url) catch "";
@@ -1691,7 +1697,7 @@ pub fn AppsApi(comptime Service: type) type {
                 if (!std.mem.eql(u8, r.status, "active")) continue;
                 const active = self.svc.isActive(tid, r.slug) catch false;
                 if (!active) continue;
-                if (manifest_mod.parse(ctx.allocator, r.manifest)) |parsed| {
+                if (manifest_mod.parse(ctx.allocator, r.manifest, r.slug)) |parsed| {
                     defer parsed.deinit();
                     if (parsed.value.webview_url.len == 0) continue;
                     try out.append(ctx.allocator, .{

@@ -106,7 +106,7 @@ pub const Supervisor = struct {
         self.clearSuppressedLocked(slug);
         if (self.findLocked(slug) != null) return;
 
-        var parsed = manifest_mod.parse(self.allocator, manifest_json) catch return error.InvalidManifest;
+        var parsed = manifest_mod.parse(self.allocator, manifest_json, slug) catch return error.InvalidManifest;
         defer parsed.deinit();
         const srv = parsed.value.server orelse return error.NoServerCmd;
         if (std.mem.trim(u8, srv.cmd, " \t").len == 0) return error.NoServerCmd;

@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating, model.AppModuleState });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -1103,5 +1103,59 @@ pub const AppsStore = struct {
     pub fn deleteMarketRating(self: *AppsStore, id: i64) !void {
         const preds = self.client.app_market_rating.predicates;
         _ = try crud.delete(self.client.app_market_rating, .{preds.idEQ(.{ .int = id })});
+    }
+
+    // ── App module 启停状态（manifest.modules[]）──────────────
+
+    pub fn getModuleState(self: *AppsStore, tenant_id: i64, slug: []const u8, module_name: []const u8) !?[]u8 {
+        const preds = self.client.app_module_state.predicates;
+        var e = (try crud.first(self.client.app_module_state, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.moduleEQ(.{ .string = module_name }),
+        })) orelse return null;
+        defer self.client.app_module_state.deinitRow(&e);
+        return try self.allocator.dupe(u8, e.status);
+    }
+
+    /// 无状态行 = 默认启用。
+    pub fn isModuleEnabled(self: *AppsStore, tenant_id: i64, slug: []const u8, module_name: []const u8) !bool {
+        const st = (try self.getModuleState(tenant_id, slug, module_name)) orelse return true;
+        defer self.allocator.free(st);
+        return std.mem.eql(u8, st, "active");
+    }
+
+    pub fn setModuleState(self: *AppsStore, tenant_id: i64, slug: []const u8, module_name: []const u8, status: []const u8, now: i64) !void {
+        const cur = try self.getModuleState(tenant_id, slug, module_name);
+        if (cur) |st| {
+            self.allocator.free(st);
+            const preds = self.client.app_module_state.predicates;
+            _ = try crud.update(self.client.app_module_state, .{
+                .status = status,
+                .updated_at = now,
+            }, .{
+                preds.tenant_idEQ(.{ .int = tenant_id }),
+                preds.slugEQ(.{ .string = slug }),
+                preds.moduleEQ(.{ .string = module_name }),
+            });
+            return;
+        }
+        var row = try crud.create(self.client.app_module_state, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .module = module_name,
+            .status = status,
+            .created_at = now,
+            .updated_at = now,
+        });
+        self.client.app_module_state.deinitRow(&row);
+    }
+
+    pub fn deleteModuleStates(self: *AppsStore, tenant_id: i64, slug: []const u8) !void {
+        const preds = self.client.app_module_state.predicates;
+        _ = try crud.delete(self.client.app_module_state, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
     }
 };

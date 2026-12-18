@@ -90,7 +90,7 @@ pub const AppsService = struct {
         if (!validSlug(in.slug)) return error.InvalidSlug;
         if (std.mem.trim(u8, in.name, " \t").len == 0) return error.InvalidName;
         // manifest 结构校验（类型化解析）：坏 manifest 在注册时就拒，别等到渲染菜单才炸。
-        var parsed = manifest_mod.parse(self.allocator, in.manifest) catch |e| switch (e) {
+        var parsed = manifest_mod.parse(self.allocator, in.manifest, in.slug) catch |e| switch (e) {
             error.InvalidManifest => return error.InvalidManifest,
             error.OutOfMemory => return error.Unexpected,
         };
@@ -170,7 +170,7 @@ pub const AppsService = struct {
         defer app.free(self.allocator);
         if (!std.mem.eql(u8, app.status, "active")) return;
         if (app.base_url.len == 0) return;
-        var parsed = manifest_mod.parse(self.allocator, app.manifest) catch return;
+        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch return;
         defer parsed.deinit();
         var subscribed = false;
         for (parsed.value.events) |e| {
@@ -306,7 +306,7 @@ pub const AppsService = struct {
         const app = app_opt orelse return error.NotFound;
         defer app.free(self.allocator);
 
-        var parsed = manifest_mod.parse(self.allocator, app.manifest) catch |e| switch (e) {
+        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch |e| switch (e) {
             error.InvalidManifest => return error.InvalidManifest,
             error.OutOfMemory => return error.Unexpected,
         };
@@ -568,6 +568,31 @@ pub const AppsService = struct {
                 self.store.addMarketRatingSum(slug, if (h) -ex.stars else ex.stars, if (h) -1 else 1, self.now()) catch |e| return db_mod.toServiceError(e);
             }
         }
+    }
+
+    // ── App module 启停（manifest.modules[]）──────────────
+
+    pub fn isModuleEnabled(self: *AppsService, tenant_id: i64, slug: []const u8, module_name: []const u8) !bool {
+        return self.store.isModuleEnabled(tenant_id, slug, module_name) catch |e| db_mod.toServiceError(e);
+    }
+
+    /// 启停一个 app module。必须在 manifest.modules 里声明过（legacy manifest 没有 modules → NoModules）。
+    pub fn setModuleEnabled(self: *AppsService, tenant_id: i64, slug: []const u8, module_name: []const u8, enabled: bool) !void {
+        const app_opt = self.store.getApp(tenant_id, slug) catch |e| return toAppsError(e);
+        const app = app_opt orelse return error.NotFound;
+        defer app.free(self.allocator);
+        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch return error.InvalidManifest;
+        defer parsed.deinit();
+        if (parsed.value.modules.len == 0) return error.NoModules;
+        var found = false;
+        for (parsed.value.modules) |m| {
+            if (std.mem.eql(u8, m.name, module_name)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return error.ModuleNotFound;
+        self.store.setModuleState(tenant_id, slug, module_name, if (enabled) "active" else "disabled", self.now()) catch |e| return toAppsError(e);
     }
 
     /// 安装成功后安装量 +1（市场里有该 slug 才计）；失败只 log。

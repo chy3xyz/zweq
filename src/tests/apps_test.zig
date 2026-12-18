@@ -131,17 +131,17 @@ test "apps: subscriptionValid —— 过期 / 取消 / 永久（expires_at=0）"
 
 test "apps: manifest 解析 + 校验（合法/坏 menus/坏 permission/坏 JSON）" {
     const allocator = std.testing.allocator;
-    var p = try apps.manifest.parse(allocator, "{\"permissions\":[\"sanyuan:session:read\"],\"menus\":[{\"label\":\"三源疗愈\",\"href\":\"/apps/sanyuan-healing\",\"permission\":\"sanyuan:session:read\"}],\"server\":{\"cmd\":\"bin/x\",\"health\":\"/healthz\"}}");
+    var p = try apps.manifest.parse(allocator, "{\"permissions\":[\"sanyuan:session:read\"],\"menus\":[{\"label\":\"三源疗愈\",\"href\":\"/apps/sanyuan-healing\",\"permission\":\"sanyuan:session:read\"}],\"server\":{\"cmd\":\"bin/x\",\"health\":\"/healthz\"}}", "sanyuan-healing");
     defer p.deinit();
     try std.testing.expectEqual(@as(usize, 1), p.value.menus.len);
     try std.testing.expectEqualStrings("/apps/sanyuan-healing", p.value.menus[0].href);
     try std.testing.expect(p.value.server != null);
 
-    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}"));
-    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"permissions\":[\"bad\"]}"));
-    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "not json"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"menus\":[{\"label\":\"x\",\"href\":\"nope\"}]}", "sanyuan-healing"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"permissions\":[\"bad\"]}", "sanyuan-healing"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "not json", "sanyuan-healing"));
 
-    var p2 = try apps.manifest.parse(allocator, "");
+    var p2 = try apps.manifest.parse(allocator, "", "sanyuan-healing");
     defer p2.deinit();
     try std.testing.expectEqual(@as(usize, 0), p2.value.menus.len);
 }
@@ -416,4 +416,59 @@ test "apps: 市场 列表/搜索/排序/评分/安装量" {
         allocator.free(p3.items);
     }
     try std.testing.expectEqualStrings("healing", p3.items[0].slug);
+}
+
+test "apps: manifest.modules 归一化 + 校验" {
+    const allocator = std.testing.allocator;
+    const j =
+        \\{
+        \\  "modules": [
+        \\    {"name": "session", "title": "疗程",
+        \\     "menus": [{"label": "疗程管理", "href": "/apps/x/session", "permission": "read"}],
+        \\     "permissions": ["read", "write"],
+        \\     "settings": [{"key": "api_key"}],
+        \\     "events": ["session.created"]},
+        \\    {"name": "course", "title": "课程"}
+        \\  ],
+        \\  "server": {"cmd": "bin/x"}
+        \\}
+    ;
+    var p = try apps.manifest.parse(allocator, j, "sanyuan-healing");
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 2), p.value.modules.len);
+    try std.testing.expectEqual(@as(usize, 1), p.value.menus.len);
+    try std.testing.expectEqualStrings("session", p.value.menus[0].module);
+    try std.testing.expectEqualStrings("sanyuan-healing:session:read", p.value.menus[0].permission);
+    try std.testing.expectEqual(@as(usize, 2), p.value.permissions.len);
+    try std.testing.expectEqualStrings("sanyuan-healing:session:write", p.value.permissions[1]);
+    try std.testing.expectEqual(@as(usize, 1), p.value.settings.len);
+    try std.testing.expectEqual(@as(usize, 1), p.value.events.len);
+
+    // 重复 module 名、顶层混写、非法名、空 title、带 ':' 的 action → InvalidManifest
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\"},{\"name\":\"a\",\"title\":\"B\"}]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"menus\":[{\"label\":\"m\",\"href\":\"/x\"}],\"modules\":[{\"name\":\"a\",\"title\":\"A\"}]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"Bad Name\",\"title\":\"A\"}]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"\"}]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"permissions\":[\"has:colon\"]}]}", "x"));
+}
+
+test "apps: module 启停状态（AppModuleState）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{
+        .slug = "modx",
+        .name = "ModX",
+        .manifest = "{\"modules\":[{\"name\":\"alpha\",\"title\":\"Alpha\",\"permissions\":[\"read\"]},{\"name\":\"beta\",\"title\":\"Beta\"}]}",
+    });
+    try std.testing.expect(try svc.isModuleEnabled(1, "modx", "alpha"));
+    try svc.setModuleEnabled(1, "modx", "alpha", false);
+    try std.testing.expect(!try svc.isModuleEnabled(1, "modx", "alpha"));
+    try std.testing.expect(try svc.isModuleEnabled(1, "modx", "beta"));
+    try svc.setModuleEnabled(1, "modx", "alpha", true);
+    try std.testing.expect(try svc.isModuleEnabled(1, "modx", "alpha"));
+    try std.testing.expectError(error.ModuleNotFound, svc.setModuleEnabled(1, "modx", "nope", false));
 }

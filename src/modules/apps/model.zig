@@ -150,3 +150,14 @@ pub const AppMarketRating = Schema("AppMarketRating", .{
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
+
+/// App module（manifest.modules[]）的租户级启停状态：无行 = 默认启用。
+pub const AppModuleState = Schema("AppModuleState", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("module"),
+        field.String("status").Default("active"), // active | disabled
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});

@@ -350,3 +350,56 @@ side.py ...              # sidecar 文件
   - `POST /api/v1/app-market/{slug}/ratings/{id}/hidden` `{hidden}` → 审核屏蔽/恢复（屏蔽的分数不计入平均分）。
 - 管理端市场页：状态列 + 「上架/下架」「编辑」（复用上架表单，预填）按钮；
   详情弹窗：删除我的评分、每条评分的回复输入框 + 「回复」「屏蔽/恢复」。
+
+
+## 22. App 内多 module（manifest.modules[]）
+
+**两层边界**：App = 发行/计费/进程边界（slug、zip、sidecar、订阅、install_state）；
+module = 能力边界（菜单 / 权限 / settings / events / 启停）。
+
+### manifest
+
+```json
+{
+  "slug": "sanyuan-healing",
+  "modules": [
+    {"name": "session", "title": "疗程",
+     "menus": [{"label": "疗程管理", "href": "/apps/sanyuan-healing/session", "permission": "read"}],
+     "permissions": ["read", "write"],
+     "settings": [{"key": "api_key", "type": "secret"}],
+     "events": ["session.created"]},
+    {"name": "course", "title": "课程"}
+  ],
+  "server": {"cmd": "python3 …", "health": "/healthz"}
+}
+```
+
+- module 名 `^[a-z][a-z0-9_-]{0,31}$`、唯一、≤32 个；`title` 必填。
+- 顶层 menus/settings/events/permissions 与 `modules` **只能二选一**（混写 → 400）。
+- **归一化**（`manifest.parse(allocator, json, slug)`）：modules → 顶层扁平视图，旧代码照旧读：
+  - `menus` 合并，`menu.module` 填归属；`menu.permission` 是不含 `:` 的**动作名**时展开为
+    `{slug}:{module}:{action}`（含 `:` 的按绝对码原样）；
+  - `permissions` = `{slug}:{module}:{action}`（来自 `module.permissions` 的动作名）；
+  - `settings` / `events` 合并。
+- 没有 `modules` 的老 manifest 原样通过（隐式单 module，**不做 module gate**）。
+
+### 状态表 + API
+
+- `AppModuleState(tenant_id, slug, module, status)` —— 无行 = 默认启用。
+- `GET /api/v1/apps/{slug}/modules`（apps:read）→ `{items:[{name,title,enabled}], modular}`
+- `POST /api/v1/apps/{slug}/modules/{module}` `{enabled: bool}`（apps:write）→ 启停（未声明 → 404，legacy 无 modules → 400 `NoModules`）
+
+### 代理 gate（app_proxy）
+
+manifest 声明了 `modules` 时，代理尾部第一段 = module 名（`/x/{module}/…`）：
+
+- 第一段不是已声明 module → **404 未知模块**
+- module 被停用（`AppModuleState.status = disabled`）→ **403 模块未启用**（fail-open 读库失败）
+- legacy manifest（无 modules）→ 跳过 gate
+
+### 实施状态
+
+- Phase 1 manifest 归一化 + 校验 ✅
+- Phase 2 `AppModuleState` + module gate + modules API ✅
+- Phase 3 权限码派生 `{slug}:{module}:{action}` ✅（归一化时生成，install 时 seed 进 permission 表）
+- Phase 4 迁移归属 / Phase 5 plan 按 module 授权 / Phase 6 web 模块页 —— 待做

@@ -119,7 +119,7 @@ pub fn install(
     if (!pkg.isValidSlug(slug)) return error.InvalidSlug;
     if (std.mem.trim(u8, meta.value.name, " \t").len == 0) return error.InvalidName;
 
-    var mp = manifest_mod.parse(allocator, manifest_text) catch return error.PackageInvalidManifest;
+    var mp = manifest_mod.parse(allocator, manifest_text, meta.value.slug) catch return error.PackageInvalidManifest;
     defer mp.deinit();
 
     if (try store.getApp(tenant_id, slug)) |row| {
@@ -197,7 +197,7 @@ pub fn upgrade(
     if (!std.mem.eql(u8, meta.value.slug, slug_expected)) return error.SlugMismatch;
     if (std.mem.trim(u8, meta.value.name, " \t").len == 0) return error.InvalidName;
 
-    var mp = manifest_mod.parse(allocator, manifest_text) catch return error.PackageInvalidManifest;
+    var mp = manifest_mod.parse(allocator, manifest_text, meta.value.slug) catch return error.PackageInvalidManifest;
     defer mp.deinit();
 
     const row_opt = try store.getApp(tenant_id, slug_expected);

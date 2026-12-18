@@ -226,6 +226,34 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
         }
     }
 
+    // module gate：manifest 声明了 modules 时，代理尾部第一段 = module 名；
+    // 必须是已声明且已启用的 module（legacy manifest 无 modules → 跳过）。
+    if (apps.manifest.parse(ctx.allocator, app.manifest, slug)) |parsed| {
+        defer parsed.deinit();
+        if (parsed.value.modules.len > 0) {
+            const seg_end = std.mem.indexOfAny(u8, tail, "/?") orelse tail.len;
+            const mod_name = tail[0..seg_end];
+            var declared = false;
+            for (parsed.value.modules) |mod| {
+                if (std.mem.eql(u8, mod.name, mod_name)) {
+                    declared = true;
+                    break;
+                }
+            }
+            if (!declared) {
+                _ = proxy_blocked_total.fetchAdd(1, .monotonic);
+                try ctx.sendErrorResponse(404, 404, "未知模块");
+                return;
+            }
+            const enabled = svc.isModuleEnabled(tid, slug, mod_name) catch true; // fail-open（同 module_gate）
+            if (!enabled) {
+                _ = proxy_blocked_total.fetchAdd(1, .monotonic);
+                try ctx.sendErrorResponse(403, 403, "模块未启用");
+                return;
+            }
+        }
+    } else |_| {}
+
     // 组装上游 URL：base_url + "/" + tail（tail 已含原查询串）。
     const base = std.mem.trimEnd(u8, app.base_url, "/");
     const url = std.fmt.allocPrint(ctx.allocator, "{s}/{s}", .{ base, tail }) catch {

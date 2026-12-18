@@ -766,6 +766,88 @@ PY2
 c=$(code -X DELETE "$BASE/api/v1/app-market/pkgapp/rate")
 [ "$c" = "404" ] && ok "再次删除 → 404" || bad "再次删除 → $c"
 
+echo "== App modules（manifest.modules[]）：列表 / 启停 / 代理 gate =="
+python3 - "$TMP" <<'PY'
+import json, zipfile, sys
+tmp = sys.argv[1]
+port = 38514
+install_dir = f"{tmp}/apps-install"
+manifest = {
+    "slug": "modapp", "name": "模块化 App", "version": "1.0.0", "trial_days": 3,
+    "base_url": f"http://127.0.0.1:{port}", "secret": "s6",
+    "modules": [
+        {"name": "alpha", "title": "Alpha", "menus": [{"label": "Alpha 菜单", "href": "/apps/modapp/alpha", "permission": "read"}],
+         "permissions": ["read"], "events": ["alpha.created"]},
+        {"name": "beta", "title": "Beta"},
+    ],
+    "server": {"cmd": f"python3 {install_dir}/modapp/side.py {port}", "health": "/healthz"},
+}
+side = '''from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, sys
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True, "path": self.path}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_POST = do_GET
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+'''
+with zipfile.ZipFile(f"{tmp}/modapp.zip", "w") as z:
+    z.writestr("manifest.json", json.dumps(manifest))
+    z.writestr("side.py", side)
+PY
+c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/modapp.zip")
+[ "$c" = "200" ] && ok "安装模块化 App → 200" || bad "安装模块化 App → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/modapp/modules")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["modular"] is True and len(d["items"]) == 2, d
+assert [i["name"] for i in d["items"]] == ["alpha", "beta"], d
+assert all(i["enabled"] for i in d["items"]), d
+PY2
+[ $? = 0 ] && ok "GET modules → alpha/beta enabled，modular=true" || bad "modules 列表不对"
+
+c=$(code -X POST "$BASE/api/v1/apps/modapp/trial")
+c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
+[ "$c" = "200" ] && ok "alpha 代理 → 200" || bad "alpha 代理 → $c"
+c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
+[ "$c" = "200" ] && ok "beta 代理 → 200" || bad "beta 代理 → $c"
+c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
+[ "$c" = "404" ] && ok "未声明的 module → 404 未知模块" || bad "未声明 module → $c"
+
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/alpha" -H 'Content-Type: application/json' -d '{"enabled":false}')
+[ "$c" = "200" ] && ok "停用 module alpha → 200" || bad "停用 module alpha → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
+[ "$c" = "403" ] && ok "停用后 alpha 代理 → 403" || bad "停用后 alpha 代理 → $c"
+c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
+[ "$c" = "200" ] && ok "beta 不受影响 → 200" || bad "beta 受影响 → $c"
+c=$(code "$BASE/api/v1/apps/modapp/modules")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+st = {i["name"]: i["enabled"] for i in d["items"]}
+assert st["alpha"] is False and st["beta"] is True, st
+PY2
+[ $? = 0 ] && ok "GET modules → alpha=false / beta=true" || bad "modules 状态不对"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/alpha" -H 'Content-Type: application/json' -d '{"enabled":true}')
+c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
+[ "$c" = "200" ] && ok "重新启用 alpha → 代理 200" || bad "重新启用 alpha → $c"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/nope" -H 'Content-Type: application/json' -d '{"enabled":false}')
+[ "$c" = "404" ] && ok "启停未声明 module → 404" || bad "启停未声明 module → $c"
+c=$(code "$BASE/api/v1/admin/nav")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+m = [i for i in items if i["label"] == "Alpha 菜单"]
+assert m and m[0]["href"] == "/apps/modapp/alpha", m
+assert m[0].get("module") == "apps", m[0]
+assert m[0].get("permission") == "modapp:alpha:read", m[0]
+PY2
+[ $? = 0 ] && ok "modular manifest 的 menus 归一化后进 nav" || bad "modular menus 未进 nav"
+
+
 
 
 
