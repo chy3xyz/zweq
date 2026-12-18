@@ -390,6 +390,33 @@ c=$(code -X PUT "$BASE/api/v1/modules/$MOD_ID" -H 'Content-Type: application/jso
 c=$(code "$BASE/api/v1/coupons")
 [ "$c" = "200" ] && ok "重新启用后 /coupons → 200" || bad "重新启用后 /coupons → $c"
 
+echo "== shop 子模块 gate（RouteMeta.module = shop.<domain>，父 module 级联） =="
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "shop.products 默认 → 200" || bad "shop.products 默认 → $c"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "200" ] && ok "shop.articles 默认 → 200" || bad "shop.articles 默认 → $c"
+c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"shop.catalog","title":"商城-商品","version":"1.0.0"}')
+CAT_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json")
+c=$(code -X PUT "$BASE/api/v1/modules/$CAT_ID" -H 'Content-Type: application/json' -d '{"title":"商城-商品","version":"1.0.0","status":"disabled"}')
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "403" ] && ok "停用 shop.catalog → /shop/products 403" || bad "停用 shop.catalog → $c"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "200" ] && ok "shop.content 不受影响 → 200" || bad "shop.content 受影响 → $c"
+c=$(code -X PUT "$BASE/api/v1/modules/$CAT_ID" -H 'Content-Type: application/json' -d '{"title":"商城-商品","version":"1.0.0","status":"active"}')
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "重新启用 shop.catalog → 200" || bad "重新启用 shop.catalog → $c"
+c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"shop","title":"商城","version":"1.0.0"}')
+SHOP_MOD_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json")
+c=$(code -X PUT "$BASE/api/v1/modules/$SHOP_MOD_ID" -H 'Content-Type: application/json' -d '{"title":"商城","version":"1.0.0","status":"disabled"}')
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "403" ] && ok "停用父 module shop → /shop/products 403" || bad "停用父 module shop → $c"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "403" ] && ok "停用父 module shop → /shop/articles 403" || bad "停用父 module shop → $c"
+c=$(code -X PUT "$BASE/api/v1/modules/$SHOP_MOD_ID" -H 'Content-Type: application/json' -d '{"title":"商城","version":"1.0.0","status":"active"}')
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "父 module 重新启用 → 200" || bad "父 module 重新启用 → $c"
+
+
 
 echo "== 停用 → sidecar 停；删除 → 停进程 + 清从属数据 =="
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/status" -H 'Content-Type: application/json' -d '{"status":"disabled"}')

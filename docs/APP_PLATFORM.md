@@ -447,3 +447,27 @@ manifest 声明了 `modules` 时，代理尾部第一段 = module 名（`/x/{mod
   点击跳 `pages-sub/app/webview?slug=…&module=…`。
 - `getAppWebview(slug, module?)` → `/api/v1/apps/{slug}/webview?module=…`。
 - 管理端 App 详情「模块」页签也显示每个 module 的 webview_url。
+
+
+## 24. 内置模块的 sub-module 试点（shop）
+
+App 的 manifest.modules[] 机制（AppModuleState / 套餐 / 迁移 / webview）是运行期 App 专用；
+编译期的 zmodu 模块（shop：19 张表、66 条路由、4 个 handler 子域）**不能**直接套 App module 那套。
+但可以复用同一层「module gate」，按子域把 shop 的路由标上 RouteMeta.module：
+
+- `shop.catalog`（商品/分类/评价/收藏，9 条）
+- `shop.trade`（购物车/地址/订单/退款/统计，31 条）
+- `shop.marketing`（门店/储值/拼团/邀请，13 条）
+- `shop.content`（文章/AI 导购/商城登录，13 条）
+
+用法（不新增表，复用 AppModule 行）：
+
+    POST /api/v1/modules  {"name":"shop.catalog","title":"商城-商品","version":"1.0.0"}
+    PUT  /api/v1/modules/{id}  {"status":"disabled"}
+    → GET /api/v1/shop/products 403；/api/v1/shop/articles 仍 200
+    → 停用名字为 "shop" 的父 module → 所有 shop 子模块 403（module_gate 逐级查前缀）
+
+- 无行 = 放行（和原 module gate 语义一致，向后兼容）。
+- 命名约定 `<module>.<sub>`：module_gate 对 `mod` 依次查 `mod`、`mod.substring`…直到无 `.`。
+- 本轮未做：子模块级权限码（shop 仍只有 shop:read / shop:write）、子模块菜单绑定、套餐授权。
+- 没有把 shop 变成 App：它没有 slug/manifest/sidecar，也不该有。

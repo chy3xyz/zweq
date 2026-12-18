@@ -41,13 +41,21 @@ fn gateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!voi
     const mod = cat.moduleFor(ctx.path) orelse return next(ctx);
 
     const tid = auth_mw.authTenantId(ctx) orelse State.default_tenant_id;
-    const enabled = svc.isEnabled(tid, mod) catch |err| {
-        std.log.warn("[module-gate] 读模块状态失败 tenant={d} module={s} err={s}（fail-open）", .{ tid, mod, @errorName(err) });
-        return next(ctx);
-    };
-    if (!enabled) {
-        try ctx.sendErrorResponse(403, 403, "模块未启用，请联系管理员");
-        return;
+
+    // 子模块（如 shop.catalog）→ 一级级往上查父模块（shop）：父级停用也 403。
+    // 命名约定 "<module>.<sub>"（RouteMeta.module 指定）；无 '.' 时只查自身。
+    var cur = mod;
+    while (true) {
+        const enabled = svc.isEnabled(tid, cur) catch |err| {
+            std.log.warn("[module-gate] 读模块状态失败 tenant={d} module={s} err={s}（fail-open）", .{ tid, cur, @errorName(err) });
+            return next(ctx);
+        };
+        if (!enabled) {
+            try ctx.sendErrorResponse(403, 403, "模块未启用，请联系管理员");
+            return;
+        }
+        const dot = std.mem.lastIndexOfScalar(u8, cur, '.') orelse break;
+        cur = cur[0..dot];
     }
     try next(ctx);
 }
