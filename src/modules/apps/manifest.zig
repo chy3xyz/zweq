@@ -65,6 +65,8 @@ pub const Manifest = struct {
     modules: []const Module = &.{},
     /// 安装后若没有有效订阅 → 自动按此 plan 开通（plan 不存在则建 0 元 / days=0 的免费永久 plan）。
     default_plan: []const u8 = "",
+    /// G2 App Bridge 能力白名单：sidecar 只能调用声明过的 capability（未声明 → 403）。
+    bridge: []const []const u8 = &.{},
 };
 
 pub const ManifestError = error{ InvalidManifest, OutOfMemory };
@@ -113,6 +115,27 @@ fn validateEvents(events: []const []const u8) ManifestError!void {
     }
 }
 
+/// G2 bridge capability token：^[a-z][a-z0-9_.-]{0,63}$。
+pub fn validBridgeCapability(token: []const u8) bool {
+    if (token.len == 0 or token.len > 64) return false;
+    if (!(token[0] >= 'a' and token[0] <= 'z')) return false;
+    for (token[1..]) |c| {
+        const ok = (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '_' or c == '.' or c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+fn validateBridge(bridge: []const []const u8) ManifestError!void {
+    if (bridge.len > 32) return error.InvalidManifest;
+    for (bridge, 0..) |cap, i| {
+        if (!validBridgeCapability(cap)) return error.InvalidManifest;
+        for (bridge[0..i]) |prev| {
+            if (std.mem.eql(u8, prev, cap)) return error.InvalidManifest;
+        }
+    }
+}
+
 pub fn validate(m: Manifest) ManifestError!void {
     if (m.webview_url.len > 0) {
         if (!std.mem.startsWith(u8, m.webview_url, "http://") and !std.mem.startsWith(u8, m.webview_url, "https://")) return error.InvalidManifest;
@@ -125,6 +148,7 @@ pub fn validate(m: Manifest) ManifestError!void {
     try validateMenus(m.menus);
     try validateSettings(m.settings);
     try validateEvents(m.events);
+    try validateBridge(m.bridge);
     if (m.server) |srv| {
         if (srv.health.len == 0 or srv.health[0] != '/') return error.InvalidManifest;
     }

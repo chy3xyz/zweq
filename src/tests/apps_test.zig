@@ -533,3 +533,84 @@ test "apps: manifest.modules access 校验（tenant|user|public）" {
     try std.testing.expectEqualStrings("tenant", p2.value.modules[0].access);
     try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"access\":\"root\"}]}", "x"));
 }
+
+test "apps: manifest.bridge 能力声明（合法 / 非法 / 重复 / 数量上限）" {
+    const allocator = std.testing.allocator;
+    var p = try apps.manifest.parse(allocator, "{\"bridge\":[\"audit.log\",\"setting.get\"]}", "x");
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 2), p.value.bridge.len);
+    try std.testing.expectEqualStrings("audit.log", p.value.bridge[0]);
+
+    // 顶层 bridge 与 modules 可以共存（不属于互斥的扁平字段）。
+    var pm = try apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\"}],\"bridge\":[\"audit.log\"]}", "x");
+    defer pm.deinit();
+    try std.testing.expectEqual(@as(usize, 1), pm.value.bridge.len);
+
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"bridge\":[\"audit.log\",\"audit.log\"]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"bridge\":[\"Audit.log\"]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"bridge\":[\"1bad\"]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"bridge\":[\"bad cap\"]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"bridge\":[\"bad/cap\"]}", "x"));
+
+    var long_buf: [65]u8 = undefined;
+    @memset(&long_buf, 'a');
+    const long_json = try std.fmt.allocPrint(allocator, "{{\"bridge\":[\"{s}\"]}}", .{long_buf[0..]});
+    defer allocator.free(long_json);
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, long_json, "x"));
+
+    var j32 = std.ArrayList(u8).empty;
+    defer j32.deinit(allocator);
+    try j32.appendSlice(allocator, "{\"bridge\":[");
+    for (0..32) |i| {
+        if (i > 0) try j32.append(allocator, ',');
+        try j32.print(allocator, "\"cap{d}\"", .{i});
+    }
+    try j32.appendSlice(allocator, "]}");
+    var p32 = try apps.manifest.parse(allocator, j32.items, "x");
+    p32.deinit();
+
+    var j33 = std.ArrayList(u8).empty;
+    defer j33.deinit(allocator);
+    try j33.appendSlice(allocator, "{\"bridge\":[");
+    for (0..33) |i| {
+        if (i > 0) try j33.append(allocator, ',');
+        try j33.print(allocator, "\"cap{d}\"", .{i});
+    }
+    try j33.appendSlice(allocator, "]}");
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, j33.items, "x"));
+}
+
+test "apps: bridge HMAC 签名向量 / 篡改失败 / 时间窗" {
+    const path = "/api/v1/apps/x/bridge/audit.log";
+    const sig = apps.bridge.signHex("s3cret", "POST", path, "1700000000", "1");
+    try std.testing.expectEqualStrings("34eca279d62a578177b103972f7affa338c64fa16a937b9771b199ca6ae4ae52", &sig);
+    try std.testing.expect(apps.bridge.verifySignature("s3cret", "POST", path, "1700000000", "1", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("wrong", "POST", path, "1700000000", "1", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("s3cret", "GET", path, "1700000000", "1", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("s3cret", "POST", "/api/v1/apps/x/bridge/setting.get", "1700000000", "1", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("s3cret", "POST", path, "1700000001", "1", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("s3cret", "POST", path, "1700000000", "2", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("", "POST", path, "1700000000", "1", &sig));
+    try std.testing.expect(!apps.bridge.verifySignature("s3cret", "POST", path, "1700000000", "1", "deadbeef"));
+
+    try std.testing.expect(apps.bridge.timestampFresh(1700000000, "1700000000"));
+    try std.testing.expect(apps.bridge.timestampFresh(1700000300, "1700000000"));
+    try std.testing.expect(apps.bridge.timestampFresh(1699999700, "1700000000"));
+    try std.testing.expect(!apps.bridge.timestampFresh(1700000301, "1700000000"));
+    try std.testing.expect(!apps.bridge.timestampFresh(1699999699, "1700000000"));
+    try std.testing.expect(!apps.bridge.timestampFresh(1700000000, "abc"));
+    try std.testing.expect(!apps.bridge.timestampFresh(1700000000, ""));
+}
+
+test "apps: bridge capability + secret setting key 判定" {
+    const caps = [_][]const u8{ "audit.log", "setting.get" };
+    try std.testing.expect(apps.bridge.hasCapability(&caps, "audit.log"));
+    try std.testing.expect(!apps.bridge.hasCapability(&caps, "setting.set"));
+    const none = [_][]const u8{};
+    try std.testing.expect(!apps.bridge.hasCapability(&none, "x"));
+    try std.testing.expect(apps.bridge.isSecretSettingKey("wechat_pay_private_key"));
+    try std.testing.expect(apps.bridge.isSecretSettingKey("api_key"));
+    try std.testing.expect(apps.bridge.isSecretSettingKey("my_SECRET_x"));
+    try std.testing.expect(!apps.bridge.isSecretSettingKey("site_name"));
+    try std.testing.expect(!apps.bridge.isSecretSettingKey("wechat_default_reply"));
+}
