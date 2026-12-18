@@ -29,7 +29,8 @@ function load() {
 
 function openApp(app: IAppWebview) {
   const title = encodeURIComponent(app.title || app.name)
-  uni.navigateTo({ url: `/pages-sub/app/webview?slug=${encodeURIComponent(app.slug)}&title=${title}` })
+  const mod = app.module ? `&module=${encodeURIComponent(app.module)}` : ''
+  uni.navigateTo({ url: `/pages-sub/app/webview?slug=${encodeURIComponent(app.slug)}&title=${title}${mod}` })
 }
 
 onShow(load)
@@ -42,7 +43,7 @@ onShow(load)
       <text class="empty-text">暂无可用的应用</text>
     </view>
     <view class="app-list">
-      <view v-for="app in apps" :key="app.slug" class="app-item" @click="openApp(app)">
+      <view v-for="app in apps" :key="[app.slug, app.module || ''].join(':')" class="app-item" @click="openApp(app)">
         <text class="app-name">{{ app.title || app.name }}</text>
         <text class="app-arrow">›</text>
       </view>

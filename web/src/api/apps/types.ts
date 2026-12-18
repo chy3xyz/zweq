@@ -117,6 +117,7 @@ export interface AppModuleItem {
   name: string
   title: string
   enabled: boolean
+  webview_url?: string
 }
 
 export interface AppPreflightCheck {

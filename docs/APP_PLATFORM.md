@@ -440,3 +440,10 @@ manifest 声明了 `modules` 时，代理尾部第一段 = module 名（`/x/{mod
 - 不带 `?module` → 顶层 webview_url（归一化时若顶层为空，回退第一个有 webview_url 的 module）。
 - `GET /api/v1/app-webviews`：modular App 每个启用的、带 webview_url 的 module 一条（WebAppDto.module 字段）。
 - `purgeAppData`（删 App）现在也清 `app_module_state` 行。
+
+### 小程序侧（unimp）module 入口
+
+- 后端 `/api/v1/app-webviews` 的每条带 `module` 字段 → 小程序「我的应用」列表按 (slug, module) 去重 key，
+  点击跳 `pages-sub/app/webview?slug=…&module=…`。
+- `getAppWebview(slug, module?)` → `/api/v1/apps/{slug}/webview?module=…`。
+- 管理端 App 详情「模块」页签也显示每个 module 的 webview_url。

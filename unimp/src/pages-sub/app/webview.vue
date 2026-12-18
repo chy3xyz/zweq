@@ -39,7 +39,8 @@ onLoad((options) => {
     errorText.value = '缺少 slug 或 url 参数'
     return
   }
-  getAppWebview(slug).then((res) => {
+  const module = q?.module
+  getAppWebview(slug, module).then((res) => {
     url.value = res.url
     if (res.title)
       title.value = res.title

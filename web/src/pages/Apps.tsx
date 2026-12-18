@@ -784,6 +784,9 @@ function Apps() {
                         <div>
                           <span class="font-mono">{m.name}</span>
                           <span class="ml-2 text-sm text-base-content/60">{m.title}</span>
+                          <Show when={m.webview_url}>
+                            <div class="font-mono text-xs text-base-content/50">{m.webview_url}</div>
+                          </Show>
                         </div>
                         <div class="flex items-center gap-2">
                           <span class={m.enabled ? 'badge badge-success badge-sm' : 'badge badge-ghost badge-sm'}>

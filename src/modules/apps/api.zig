@@ -748,6 +748,7 @@ pub fn AppsApi(comptime Service: type) type {
             name: []const u8,
             title: []const u8,
             enabled: bool,
+            webview_url: []const u8 = "",
         };
 
         fn listAppModules(ctx: *http.Context) !void {
@@ -772,7 +773,7 @@ pub fn AppsApi(comptime Service: type) type {
             defer dtos.deinit(ctx.allocator);
             for (parsed.value.modules) |m| {
                 const enabled = self.svc.isModuleEnabled(tid, slug, m.name) catch true;
-                try dtos.append(ctx.allocator, .{ .name = m.name, .title = m.title, .enabled = enabled });
+                try dtos.append(ctx.allocator, .{ .name = m.name, .title = m.title, .enabled = enabled, .webview_url = m.webview_url });
             }
             try ctx.okValue(.{ .items = dtos.items, .modular = parsed.value.modules.len > 0 });
         }
