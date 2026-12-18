@@ -1033,6 +1033,62 @@ c=$(code "$BASE/api/v1/apps/hello/x/greet/hi")
 [ "$c" = "403" ] && ok "停用 greet → 403" || bad "停用 greet → $c"
 c=$(code -X POST "$BASE/api/v1/apps/hello/modules/greet" -H 'Content-Type: application/json' -d '{"enabled":true}')
 
+echo "== G4 legacy_prefix alias（/api/v1/shop/* → app 的 /x/<module>/*） =="
+python3 - "$TMP" <<'PY'
+import json, zipfile, sys
+tmp = sys.argv[1]
+port = 39005
+install_dir = f"{tmp}/apps-install"
+manifest = {
+    "slug": "legacyapp", "name": "旧路径 alias", "version": "1.0.0",
+    "base_url": f"http://127.0.0.1:{port}", "secret": "lg", "trial_days": 0,
+    "default_plan": "auto",
+    "legacy_prefix": "/api/v1/shop",
+    "modules": [{"name": "catalog", "title": "商品", "access": "tenant"}],
+    "server": {"cmd": f"python3 {install_dir}/legacyapp/side.py {port}", "health": "/healthz"},
+}
+side = '''from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, sys
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True, "path": self.path}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_POST = do_GET
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+'''
+with zipfile.ZipFile(f"{tmp}/legacyapp.zip", "w") as z:
+    z.writestr("manifest.json", json.dumps(manifest))
+    z.writestr("side.py", side)
+PY
+c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/legacyapp.zip")
+[ "$c" = "200" ] && ok "安装 legacyapp（legacy_prefix=/api/v1/shop）→ 200" || bad "安装 legacyapp → $c ($(cat "$TMP/out.json"))"
+sleep 6  # legacy alias 缓存的 5s TTL
+c=$(code "$BASE/api/v1/shop/products?account_id=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert str(d.get("path", "")).startswith("/catalog/products"), d
+PY2
+[ $? = 0 ] && ok "旧路径 /api/v1/shop/products → alias → app /catalog/products" || bad "legacy_prefix alias 未生效"
+c=$(code "$BASE/api/v1/shop/articles?account_id=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert "path" not in d, d
+PY2
+[ $? = 0 ] && ok "未声明 module 的旧路由不 alias → 走宿主 shop" || bad "未声明 module 也被 alias"
+c=$(code -X DELETE "$BASE/api/v1/apps/legacyapp")
+sleep 6
+c=$(code "$BASE/api/v1/shop/products?account_id=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert "path" not in d, d
+PY2
+[ $? = 0 ] && ok "删 App + TTL 过期 → alias 注销，旧路由回宿主" || bad "alias 注销失败"
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

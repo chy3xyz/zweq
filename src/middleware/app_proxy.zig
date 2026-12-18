@@ -33,6 +33,96 @@ const AppCacheSlot = struct {
 var app_cache: [CACHE_SLOTS]?AppCacheSlot = @splat(null);
 var app_cache_mutex: std.Io.Mutex = .init;
 
+// ── legacy_prefix alias（过渡期旧路径 → app 的 /x/<module>/...）─────────────
+const LegacyAliasEnt = struct { prefix: []u8, slug: []u8 };
+var legacy_cache: std.ArrayList(LegacyAliasEnt) = .empty;
+var legacy_cache_tenant: i64 = -1;
+var legacy_cache_ms: i64 = -1;
+var legacy_cache_mutex: std.Io.Mutex = .init;
+
+fn clearLegacyCache(allocator: std.mem.Allocator) void {
+    for (legacy_cache.items) |e| {
+        allocator.free(e.prefix);
+        allocator.free(e.slug);
+    }
+    legacy_cache.clearRetainingCapacity();
+    legacy_cache_tenant = -1;
+    legacy_cache_ms = -1;
+}
+
+const LegacyHit = struct { slug: []const u8, tail: []const u8 };
+
+/// 旧路径（如 /api/v1/shop/products）→ 装了 legacy_prefix 的 app 的 (slug, tail)。
+/// 每 5s 按租户重建一次别名表；module 名取旧路由目录的 RouteMeta.module（shop.catalog → catalog）。
+fn legacyAliasLookup(allocator: std.mem.Allocator, svc: *apps.service.AppsService, tid: i64, path: []const u8) ?LegacyHit {
+    const now = zigmodu.time.monotonicNowMilliseconds();
+    legacy_cache_mutex.lockUncancelable(svc.io);
+    defer legacy_cache_mutex.unlock(svc.io);
+
+    if (legacy_cache_tenant != tid or legacy_cache_ms < 0 or now - legacy_cache_ms > 5000) {
+        clearLegacyCache(svc.allocator);
+        legacy_cache_tenant = tid;
+        legacy_cache_ms = now;
+        const rows = svc.list(tid) catch return null;
+        defer {
+            for (rows) |r| r.free(svc.allocator);
+            svc.allocator.free(rows);
+        }
+        for (rows) |row| {
+            if (!std.mem.eql(u8, row.status, "active")) continue;
+            var parsed = apps.manifest.parse(svc.allocator, row.manifest, row.slug) catch continue;
+            defer parsed.deinit();
+            if (parsed.value.legacy_prefix.len == 0) continue;
+            const pfx = svc.allocator.dupe(u8, parsed.value.legacy_prefix) catch continue;
+            const sl = svc.allocator.dupe(u8, row.slug) catch {
+                svc.allocator.free(pfx);
+                continue;
+            };
+            legacy_cache.append(svc.allocator, .{ .prefix = pfx, .slug = sl }) catch {
+                svc.allocator.free(pfx);
+                svc.allocator.free(sl);
+                continue;
+            };
+        }
+    }
+
+    for (legacy_cache.items) |e| {
+        if (!std.mem.startsWith(u8, path, e.prefix)) continue;
+        if (path.len == e.prefix.len or path[e.prefix.len] != '/') continue;
+        const old_mod = @import("module_gate.zig").catalogModuleFor(path) orelse {
+            continue;
+        };
+        const dot = std.mem.lastIndexOfScalar(u8, old_mod, '.') orelse continue;
+        const mod = old_mod[dot + 1 ..];
+        // 只有该 app manifest 声明了这个 module 才走 alias；否则交回旧路由。
+        const app_opt = svc.get(tid, e.slug) catch null;
+        const app_row = app_opt orelse {
+            continue;
+        };
+        defer app_row.free(svc.allocator);
+        var pp = apps.manifest.parse(allocator, app_row.manifest, e.slug) catch continue;
+        defer pp.deinit();
+        var declared = false;
+        for (pp.value.modules) |m| {
+            if (std.mem.eql(u8, m.name, mod)) {
+                declared = true;
+                break;
+            }
+        }
+        if (!declared) {
+            continue;
+        }
+        const rest = path[e.prefix.len + 1 ..];
+        const tail = std.fmt.allocPrint(allocator, "{s}/{s}", .{ mod, rest }) catch return null;
+        const slug = allocator.dupe(u8, e.slug) catch {
+            allocator.free(tail);
+            return null;
+        };
+        return .{ .slug = slug, .tail = tail };
+    }
+    return null;
+}
+
 fn cloneAppRow(allocator: std.mem.Allocator, r: apps.service.AppRow) !apps.service.AppRow {
     const slug = try allocator.dupe(u8, r.slug);
     errdefer allocator.free(slug);
@@ -79,6 +169,8 @@ pub fn deinitCache(allocator: std.mem.Allocator) void {
         if (slot_opt) |slot| slot.row.free(allocator);
         app_cache[i] = null;
     }
+    clearLegacyCache(allocator);
+    legacy_cache.deinit(allocator);
 }
 
 fn cacheLookupApp(allocator: std.mem.Allocator, io: std.Io, tid: i64, slug: []const u8, now_ms: i64) ?apps.service.AppRow {
@@ -199,16 +291,27 @@ fn publicJwtFn(ctx: *http.Context, next: http.HandlerFn, ud: ?*anyopaque) anyerr
 
 fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
     const raw = ctx.raw_path;
-    if (!std.mem.startsWith(u8, raw, PREFIX)) return next(ctx);
-    const rest = raw[PREFIX.len..];
-    const slash = std.mem.indexOfScalar(u8, rest, '/') orelse return next(ctx);
-    const slug = rest[0..slash];
-    const after = rest[slash..];
-    if (after.len < 3 or !std.mem.startsWith(u8, after, "/x/")) return next(ctx);
-    const tail = after[3..];
-
     const svc = State.svc orelse return next(ctx);
     const tid = auth_mw.authTenantId(ctx) orelse State.default_tenant_id;
+
+    var slug: []const u8 = "";
+    var tail: []const u8 = "";
+    var legacy_public = false;
+    if (std.mem.startsWith(u8, raw, PREFIX)) {
+        const rest = raw[PREFIX.len..];
+        const slash = std.mem.indexOfScalar(u8, rest, '/') orelse return next(ctx);
+        slug = rest[0..slash];
+        const after = rest[slash..];
+        if (after.len < 3 or !std.mem.startsWith(u8, after, "/x/")) return next(ctx);
+        tail = after[3..];
+    } else {
+        // legacy_prefix alias：旧路径（/api/v1/shop/...）→ 该 app 的 /x/<module>/...
+        const hit = legacyAliasLookup(ctx.allocator, svc, tid, ctx.path) orelse return next(ctx);
+        slug = hit.slug;
+        tail = hit.tail;
+        // 旧路由若 .auth = .public 则 jwt 中间件没验身份（ctx 无权限）→ 按 public 处理。
+        if (@import("module_gate.zig").catalogAuthIsPublic(ctx.method, ctx.path)) legacy_public = true;
+    }
 
     const now_ms = zigmodu.time.monotonicNowMilliseconds();
     var app_opt = cacheLookupApp(svc.allocator, svc.io, tid, slug, now_ms);
@@ -320,7 +423,7 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
 
     // 访问模型（原 apps:use 权限闸按 module.access 分流）：
     //  tenant → 租户 JWT + apps:use；user → 登录即可；public → 匿名可访问（订阅闸门已在上面过）。
-    if (std.mem.eql(u8, app_access, "public")) {
+    if (std.mem.eql(u8, app_access, "public") or legacy_public) {
         // 匿名入口
     } else if (std.mem.eql(u8, app_access, "user")) {
         if (ctx.userIdInt(i64) == null) {

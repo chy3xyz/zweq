@@ -65,6 +65,8 @@ pub const Manifest = struct {
     modules: []const Module = &.{},
     /// 安装后若没有有效订阅 → 自动按此 plan 开通（plan 不存在则建 0 元 / days=0 的免费永久 plan）。
     default_plan: []const u8 = "",
+    /// 过渡期旧路径别名前缀（如 "/api/v1/shop"）：<prefix>/<rest> 等价于 /x/<module>/<rest>。
+    legacy_prefix: []const u8 = "",
 };
 
 pub const ManifestError = error{ InvalidManifest, OutOfMemory };
@@ -118,6 +120,9 @@ pub fn validate(m: Manifest) ManifestError!void {
         if (!std.mem.startsWith(u8, m.webview_url, "http://") and !std.mem.startsWith(u8, m.webview_url, "https://")) return error.InvalidManifest;
     }
     if (m.default_plan.len > 64) return error.InvalidManifest;
+    if (m.legacy_prefix.len > 0) {
+        if (m.legacy_prefix.len > 128 or m.legacy_prefix[0] != '/' or m.legacy_prefix[m.legacy_prefix.len - 1] == '/') return error.InvalidManifest;
+    }
     for (m.permissions) |code| {
         const t = std.mem.trim(u8, code, " \t");
         if (t.len == 0 or std.mem.indexOfScalar(u8, t, ':') == null) return error.InvalidManifest;

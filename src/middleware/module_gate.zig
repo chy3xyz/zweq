@@ -34,6 +34,21 @@ pub fn moduleGate(
     return .{ .func = gateFn, .user_data = null };
 }
 
+/// 给 app_proxy 的 legacy_prefix alias 用：某 path 在路由目录里的 module 归属
+/// （§24 的 RouteMeta.module，如 "shop.catalog"）。没有匹配 → null。
+pub fn catalogModuleFor(path: []const u8) ?[]const u8 {
+    const slot = State.slot orelse return null;
+    const cat = slot.get() orelse return null;
+    return cat.moduleFor(path);
+}
+
+/// 旧路由的 auth 是否 public（legacy_prefix alias 时：旧路由 jwt 不验身份 → 按 public 处理）。
+pub fn catalogAuthIsPublic(method: anytype, path: []const u8) bool {
+    const slot = State.slot orelse return false;
+    const cat = slot.get() orelse return false;
+    return cat.isPublic(method, path);
+}
+
 fn gateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
     const slot = State.slot orelse return next(ctx);
     const svc = State.svc orelse return next(ctx);
