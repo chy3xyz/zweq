@@ -702,3 +702,41 @@ crash 会丢事件。
 - 闸门：hello 安装后 detail.subscription.active=true / plan_code=auto / expires_at=0
   （原先的「手动建 plan + subscribe」两条已删）。
 - 迁移用（手工）：对老租户跑一次 subscribe 等价操作即可（或 SQL 插 AppSubscription expires_at=0）。
+
+
+## 29. G4 / G2 / event bus 已落地
+
+### G4 — legacy_prefix 旧路径 alias
+
+- manifest 顶层 `legacy_prefix`（如 `"/api/v1/shop"`；必须 `/` 开头、不能以 `/` 结尾、≤128）。
+- `app_proxy`：非 `/api/v1/apps/{slug}/x/…` 路径时查 alias 表（每租户 5s TTL 缓存，来自
+  【active app 的 legacy_prefix】）→ 前半段匹配 → `<prefix>/<rest>` 变 `/x/<module>/<rest>`。
+- `module` 由旧路由的 RouteMeta.module 反推（`module_gate.catalogModuleFor(path)`，如
+  `shop.catalog` → `catalog`）；**只有该 app 的 manifest 声明了这个 module 才 alias**。
+- 旧路由是 `.auth = .public` 时 jwt 没验身份 → 按 `public` 走（`catalogAuthIsPublic`）。
+- 闸门：装 legacyapp（legacy_prefix=/api/v1/shop, module catalog）→ `GET /api/v1/shop/products`
+  → app `/catalog/products`；`/api/v1/shop/articles`（module content 未声明）→ 走宿主 shop；
+  DELETE app + TTL → 回宿主。
+- **未做**：权限码迁移（旧 `shop:read/write` → 新 `{slug}:{module}:{action}` 的 aliasing/迁移脚本）——下一轮。
+
+### G2 — App Bridge
+
+- 新文件 `src/modules/apps/bridge.zig`；路由 `/api/v1/apps/{slug}/bridge/<capability>`
+  （`routes = api_routes ++ bridge.Bridge(Self).routes`，api.zig 仍 1800 行）。
+- manifest 顶层 `bridge: ["audit.log","setting.get"]` 白名单（未声明 → 403）。
+- sidecar → host 认证：`X-Zweq-App-Slug` + `X-Zweq-Tenant` + `X-Zweq-Ts` + `X-Zweq-Signature`
+  签名 = hex(HMAC-SHA256(app.secret, "{METHOD}\n{path}\n{ts}\n{tenant}"))，±300s 窗口 → 401。
+- 能力 v1：`audit.log`（POST {action,detail} → audit 行）、`setting.get`（?key= → 值；
+  secret-ish key → 403）。
+- 路由 meta `.auth = .public`（HMAC 是认证，不走 JWT）。
+- 闸门：有效 HMAC → 200；错签 401；未声明能力 403；setting.get 200 + value；secret key 403。
+
+### event bus
+
+- `src/modules/apps/event_hub.zig`：typed `HostEvent`（subscription_changed /
+  subscription_cancelled / order_paid）。
+- `main.zig` `app.start()` 后 `app.eventBus(HostEvent)` → attach listener → 注入 AppsService；
+  旧 `emitEvent` 手写改成 `emitHostEvent` → `bus.publish(...)`（EventRegistry / ThreadSafeEventBus）。
+- listener 做 manifest.events 匹配 → `apps.event.deliver` task（HTTP 仍由 worker 跑），
+  事件名 / data_json 与旧版逐字节一致。
+- **未做**：durable outbox（zmodu.outbox，同事务 + poller + 多实例 lease）。
