@@ -838,3 +838,16 @@ payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus 
 - 闸门：pack → install → default_plan 自动订阅 → app 路径建文章 → 旧路径 articles 列表/详情可见
   → catalog 列表/详情/categories → 停 catalog 403 / content 200 → 未声明 trade 仍落宿主。
 - 还没做：trade / marketing 路由、content 的 outlets/ai/login/webhooks、旧表数据导出。
+
+
+## 33. Bridge 契约单一来源 + discovery
+
+- `src/modules/apps/bridge_contract.zig`：9 个 capability 的
+  name / version / method / idempotent / description 只定义一份。
+- `bridge.zig` 的 dispatch 改成 `contract.indexOf(cap)→ switch(cap_idx)`（不再是 9 个 if-else 字符串比较）；
+  加能力 = 改 contract 表 + switch 加一个 case。
+- `GET /api/v1/apps/{slug}/bridge` → discovery（public，无敏感信息）：
+  `{api_version, capabilities:[{name,version,method,idempotent,description}]}`。
+- 单测：contract 的 name 唯一 / indexOf / find；闸门：discovery 返回 9 capability + api_version。
+- 后续（按业界对标）：安装级 token（ZWEQ_APP_TOKEN Bearer）、outbox replay/DLQ、
+  lifecycle events、bridge.batch / cursor / Idempotency-Key。
