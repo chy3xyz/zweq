@@ -1418,6 +1418,82 @@ c=$(code "$BASE$BRIDGE3_WALLET_PATH?account_id=1&fan_id=424242" \
   -H "X-Zweq-Ts: $BRIDGE3_BTS" -H "X-Zweq-Signature: $BRIDGE3_BSIG")
 [ "$c" = "401" ] && ok "bridge3 错误签名 → 401" || bad "bridge3 错误签名 → $c"
 
+echo "== apps/shop 本体（content+catalog 切片，legacy_prefix 接管 /api/v1/shop） =="
+python3 scripts/pack_app.py apps/shop --app-dir "$TMP/apps-install/shop" --out "$TMP/pack" > "$TMP/pack_shop.out" 2>&1
+[ -f "$TMP/pack/shop-0.1.0.zip" ] && ok "pack_app.py 打出 shop-0.1.0.zip" || bad "pack shop → $(cat "$TMP/pack_shop.out")"
+c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pack/shop-0.1.0.zip")
+[ "$c" = "200" ] && ok "shop app 安装 → 200" || bad "shop app 安装 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/shop")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+sub = d.get("subscription") or {}
+assert sub.get("active") is True and sub.get("plan_code") == "legacy" and sub.get("expires_at") == 0, sub
+PY2
+[ $? = 0 ] && ok "shop default_plan=legacy → 安装即自动订阅（永久）" || bad "shop default_plan 未自动订阅"
+sleep 6
+c=$(code -X POST "$BASE/api/v1/apps/shop/x/content/admin/articles" -H 'Content-Type: application/json' -d '{"account_id":1,"title":"Shop App 文章","content":"from app sidecar"}')
+SHOP_AID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
+[ "$c" = "200" ] && [ -n "$SHOP_AID" ] && ok "app 路径 post /x/content/admin/articles → 200 (id=$SHOP_AID)" || bad "app 文章创建 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/articles?account_id=1")
+python3 - "$TMP/out.json" "$SHOP_AID" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert any(a["title"] == "Shop App 文章" for a in d["list"]), d
+assert d.get("pageSize") == 20 and d.get("page") == 1, d
+PY2
+[ $? = 0 ] && ok "旧路径 /api/v1/shop/articles → legacy_prefix alias → app 文章可见" || bad "旧路径未走 app"
+c=$(code "$BASE/api/v1/shop/articles/$SHOP_AID")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["title"] == "Shop App 文章" and d["content"] == "from app sidecar", d
+PY2
+[ $? = 0 ] && ok "旧路径 /api/v1/shop/articles/{id} → app 详情" || bad "旧路径详情不对"
+python3 - "$TMP/apps-install/.data/shop.db" <<'PY2'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("insert into shop_category (tenant_id, account_id, name, parent_id, sort) values (1,1,'数码',0,0)")
+pid = con.execute("insert into shop_product (tenant_id,account_id,category_id,name,image,images,content,price,original_price,stock,sales,status) values (1,1,1,'App 商品','','[]','','1234','2000',5,0,1)").lastrowid
+con.execute("insert into shop_product_sku (tenant_id,account_id,product_id,spec_json,image,price,stock) values (1,1,?,'[]','','1234',5)", (pid,))
+con.commit()
+PY2
+SHOP_PID=$(python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("select id from shop_product where name=?",("App 商品",)).fetchone()[0])' "$TMP/apps-install/.data/shop.db")
+c=$(code "$BASE/api/v1/shop/products?account_id=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["list"] and d["list"][0]["name"] == "App 商品" and d["list"][0]["price"] == 1234, d
+PY2
+[ $? = 0 ] && ok "旧路径 /api/v1/shop/products → app 商品列表（price int）" || bad "app 商品列表不对"
+c=$(code "$BASE/api/v1/shop/products/$SHOP_PID")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["product"]["name"] == "App 商品" and len(d["skus"]) == 1 and d["skus"][0]["price"] == 1234, d
+PY2
+[ $? = 0 ] && ok "旧路径 /api/v1/shop/products/{id} → app 详情 + skus" || bad "app 商品详情不对"
+c=$(code "$BASE/api/v1/shop/categories?account_id=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert isinstance(d, list) and any(c["name"] == "数码" for c in d), d
+PY2
+[ $? = 0 ] && ok "旧路径 /api/v1/shop/categories → app 分类（data 数组）" || bad "app 分类不对"
+c=$(code -X POST "$BASE/api/v1/apps/shop/modules/catalog" -H 'Content-Type: application/json' -d '{"enabled":false}')
+c=$(code "$BASE/api/v1/shop/products?account_id=1")
+[ "$c" = "403" ] && ok "停 catalog → /shop/products 403（module gate）" || bad "停 catalog → $c"
+c=$(code "$BASE/api/v1/shop/articles?account_id=1")
+[ "$c" = "200" ] && ok "content 不受影响 → 200" || bad "content 受影响 → $c"
+c=$(code -X POST "$BASE/api/v1/apps/shop/modules/catalog" -H 'Content-Type: application/json' -d '{"enabled":true}')
+c=$(code "$BASE/api/v1/shop/orders?account_id=1")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 400 and "openid" in (d.get("msg") or ""), d
+PY2
+[ $? = 0 ] && ok "未声明的 trade module 旧路径仍落宿主 shop（400 缺 openid）" || bad "trade 旧路径 → $c ($(cat "$TMP/out.json"))"
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

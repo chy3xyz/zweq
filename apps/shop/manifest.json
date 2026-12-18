@@ -1,0 +1,51 @@
+{
+  "slug": "shop",
+  "name": "商城",
+  "version": "0.1.0",
+  "description": "商城（App 版）：content / catalog 切片已迁（文章、分类、商品只读）；trade / marketing 待迁",
+  "base_url": "http://127.0.0.1:39010",
+  "secret": "shop-app-secret-dev",
+  "trial_days": 0,
+  "default_plan": "legacy",
+  "legacy_prefix": "/api/v1/shop",
+  "modules": [
+    {
+      "name": "content",
+      "title": "内容",
+      "permissions": [
+        "read",
+        "write"
+      ],
+      "menus": [
+        {
+          "group": "商城",
+          "label": "文章管理",
+          "href": "/apps/shop/content/articles",
+          "permission": "read",
+          "order": 500
+        }
+      ]
+    },
+    {
+      "name": "catalog",
+      "title": "商品",
+      "permissions": [
+        "read",
+        "write"
+      ],
+      "menus": [
+        {
+          "group": "商城",
+          "label": "商品管理",
+          "href": "/apps/shop/catalog/products",
+          "permission": "read",
+          "order": 510
+        }
+      ]
+    }
+  ],
+  "server": {
+    "cmd": "python3 {{APP_DIR}}/side.py 39010",
+    "health": "/healthz"
+  }
+}

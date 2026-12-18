@@ -818,3 +818,23 @@ payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus 
 
 **验收**：/api/v1/shop/* 不再落到旧 handler；shop e2e 在 app 上跑通；旧 shop:read → 新码迁移后 operator
 仍可访问；保留回滚开关（卸载 app / 重新启用旧 module）。
+
+
+## 32. apps/shop 本体（v0.1）—— content + catalog 切片
+
+`apps/shop/`：manifest（2 modules: content, catalog; legacy_prefix=/api/v1/shop; default_plan=legacy）
++ `side.py`（标准库 http.server + sqlite3，校验 app_proxy 的 HMAC）+ 4 个 module 的 migrations
+（DDL 从旧 zent schema 导出：19 张 shop_* 表全部先建好）+ README。
+
+已迁（旧路径经 legacy alias 到 sidecar 的 /<module>/…）：
+- content: GET /content/articles, GET /content/articles/{id}, GET /content/admin/articles,
+  POST /content/admin/articles, DELETE /content/admin/articles/{id}
+- catalog: GET /catalog/categories, GET /catalog/products, GET /catalog/products/{id},
+  GET /catalog/admin/products
+
+- 未声明 module（trade / marketing）旧路径仍落宿主 shop（legacy alias 只接管已声明的 module）。
+- 已声明 module 里未实现的旧路径（outlets / ai / auth/login / webhooks）→ sidecar 501。
+- 响应信封同旧 shop：ruoyi {"code":0,"msg":"ok","data":…}（分页 data.{list,total,page,pageSize}）。
+- 闸门：pack → install → default_plan 自动订阅 → app 路径建文章 → 旧路径 articles 列表/详情可见
+  → catalog 列表/详情/categories → 停 catalog 403 / content 200 → 未声明 trade 仍落宿主。
+- 还没做：trade / marketing 路由、content 的 outlets/ai/login/webhooks、旧表数据导出。
