@@ -165,3 +165,29 @@ pub const AppModuleState = Schema("AppModuleState", .{
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
+
+/// 宿主事件 durable outbox（docs/APP_PLATFORM.md §27）。
+///
+/// emitHostEvent 先写一行（status=pending）再尝试投递；task enqueue 失败或
+/// crash 后由 poller 用 claim_owner/claimed_until 租约认领重试。status:
+/// pending → claimed → dispatched（已入队 apps.event.deliver）/ skipped
+/// （App 未订阅、停用或缺 base_url）/ failed（超过 max_attempts）。
+/// attempts/available_at 实现指数退避；稳定主键 id 即投递幂等键（event_id）。
+pub const AppEventOutbox = Schema("AppEventOutbox", .{
+    .fields = &.{
+        field.String("event"),
+        field.Int("tenant_id").Default(0),
+        field.String("slug"),
+        field.String("data_json").Default("{}"),
+        field.String("status").Default("pending"),
+        field.Int("attempts").Default(0),
+        field.Int("max_attempts").Default(8),
+        field.Int("available_at").Default(0),
+        field.String("claim_owner").Default(""),
+        field.Int("claimed_until").Default(0),
+        field.String("last_error").Default(""),
+        // apps.event.deliver task id（已入队后写回，便于排障 / 对账）。
+        field.Int("task_id").Default(0),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});

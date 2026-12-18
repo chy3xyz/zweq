@@ -204,9 +204,26 @@ pub const AppsService = struct {
         }
     }
 
-    /// bus 订阅者回调入口：只做 manifest 匹配 + task 入队，不做 blocking HTTP。
+    /// bus 订阅者回调入口：写 durable outbox（同一次调用内立即 poll 投递），
+    /// 只做 manifest 匹配 + task 入队，不做 blocking HTTP。
     pub fn deliverHostEvent(self: *AppsService, event: HostEvent) void {
-        event_hub.deliver(self.allocator, self.store, self.task_svc, event);
+        event_hub.deliver(self.allocator, self.store, self.task_svc, event, self.now());
+    }
+
+    /// 定时 poller 入口（main 的 dispatcher scheduled job 每秒调用）：回收过期
+    /// 租约 → claim → manifest 匹配 → 入队 apps.event.deliver。多实例安全：
+    /// outbox 行 claim 是 CAS 租约，任一实例都可调用。
+    pub fn pollEventOutbox(self: *AppsService) void {
+        const ts = self.task_svc orelse return;
+        _ = event_hub.pollOutbox(self.allocator, self.store, ts, self.now());
+    }
+
+    /// 清掉已终结（dispatched/skipped/failed）且早于 before 的 outbox 行。
+    pub fn purgeEventOutbox(self: *AppsService, before: i64) usize {
+        return event_hub.purgeTerminalOutbox(self.store, before) catch |err| {
+            std.log.warn("[apps] outbox 清理失败: {s}", .{@errorName(err)});
+            return 0;
+        };
     }
 
     /// 注入 zmodu 的共享 HostEvent bus（main 在 app.start() 后接线）。

@@ -19,6 +19,9 @@ const persist = @import("modules/task/persistence.zig");
 pub const ScheduledJob = struct {
     name: []const u8,
     interval_seconds: i64,
+    /// 可选：该 job 的 cron_locks 租约 TTL 覆盖（秒）。未设 = max(interval×2,
+    /// stale_after_secs)。高频 job 可设短 TTL，crash 后更快易主。
+    lock_ttl_seconds: ?i64 = null,
     last_run: i64 = 0,
     run: *const fn (ctx: ?*anyopaque) void,
     ctx: ?*anyopaque = null,
@@ -51,7 +54,7 @@ pub const ScheduledRunner = struct {
             };
             var owner_buf: [40]u8 = undefined;
             const owner = self.ownerToken(&owner_buf);
-            const ttl = @max(job.interval_seconds * 2, self.stale_after_secs);
+            const ttl = job.lock_ttl_seconds orelse @max(job.interval_seconds * 2, self.stale_after_secs);
             const acquired = lock_store.tryLock(job.name, owner, now, ttl) catch |err| {
                 // 锁表不可用时跳过本轮(不推进 last_run,下个 tick 重试)。
                 std.log.err("[scheduled] {s} 抢锁失败,本轮跳过: {s}", .{ job.name, @errorName(err) });

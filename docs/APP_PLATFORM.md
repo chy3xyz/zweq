@@ -658,9 +658,22 @@ zmodu 有的：
 listener，向 AppsService 注入 bus；旧 `emitEvent` 手写调用改成
 `emitHostEvent` → `bus.publish(...)`。listener 只做 manifest.events 匹配 →
 入队 `apps.event.deliver`（HTTP 仍由 task worker 跑），事件名与 data_json /
-payload 逐字节不变。**未做**：durable outbox（zmodu.outbox：同事务写行 +
-poller 重试 + 多实例 lease）未接入 —— 当前 bus 同步、进程内、无持久化，
-crash 会丢事件。
+payload 逐字节不变。
+
+**durable outbox（已落地）**：`AppEventOutbox`（zent schema，`app_event_outbox` 表）
+是事件的持久记录。`deliver()` 先 `enqueueOutbox` 写行，同一次调用里再立即
+`pollOutbox` 跑快路（保持「subscribe 后 task 立刻可查」）；dispatcher 上的 scheduled
+job `apps.event_outbox`（1s；cron_locks 租约 TTL 30s）做恢复轮询。认领是
+`claim_owner` + `claimed_until` 的 CAS 租约（同 task queue 的 fencing 模式），多实例
+只有一个拿得到；失败按 attempts 指数退避（5s 起，cap 300s，max_attempts=8）→
+`failed`；过期租约回收；终态行 7 天后由 `apps.event_outbox_prune` 清理。
+outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event-Id` /
+`Idempotency-Key` 发给 app（at-least-once + app 端按 event_id 幂等）。task payload
+只多了 `event_id` 字段（旧 handler 接受无该字段的旧 payload）。
+**未做**：业务写 + outbox 写不在同一个 DB 事务（zent TxClient）——业务 commit 后、
+outbox insert 前行 crash 仍会丢事件。**不采用 zmodu.outbox**：它要求独立的
+`sqlx.Client`（另开 pool/DSN），poller 只生成 SQL 字符串、没有 lease/fencing，
+无法与现有 zent client / task 队列共用。
 
 ### 推荐顺序 / 工作量
 
@@ -739,4 +752,8 @@ crash 会丢事件。
   旧 `emitEvent` 手写改成 `emitHostEvent` → `bus.publish(...)`（EventRegistry / ThreadSafeEventBus）。
 - listener 做 manifest.events 匹配 → `apps.event.deliver` task（HTTP 仍由 worker 跑），
   事件名 / data_json 与旧版逐字节一致。
-- **未做**：durable outbox（zmodu.outbox，同事务 + poller + 多实例 lease）。
+- durable outbox：`AppEventOutbox` 表 + `event_hub.enqueueOutbox/pollOutbox`；
+  dispatcher scheduled job `apps.event_outbox`（1s；cron_locks 30s 租约）恢复 poll，
+  行级 CAS lease（claim_owner/claimed_until）+ 指数退避（5s→300s，8 次）+ `failed`；
+  event_id（outbox 行 id）进 task payload / X-Zweq-Event-Id / Idempotency-Key。
+- **未做**：业务写与 outbox 写同事务（zent TxClient）；当前是业务 commit 后再写 outbox。
