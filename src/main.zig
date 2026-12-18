@@ -126,6 +126,22 @@ const AppsSupervisorCtx = struct {
     tenant_id: i64,
 };
 
+/// App 宿主事件 durable outbox 的 poller（dispatcher 的 scheduled job）。
+/// 多实例安全：outbox 行的 claim 是 CAS 租约（claim_owner + claimed_until），
+/// 定时 job 本身还有 cron_locks 领导锁（短 TTL 30s，crash 后快速易主）。
+const EventOutboxCtx = struct { svc: *apps.service.AppsService };
+
+fn jobAppsEventOutbox(ctx: ?*anyopaque) void {
+    const c: *EventOutboxCtx = @ptrCast(@alignCast(ctx orelse return));
+    c.svc.pollEventOutbox();
+}
+
+fn jobAppsEventOutboxPrune(ctx: ?*anyopaque) void {
+    const c: *EventOutboxCtx = @ptrCast(@alignCast(ctx orelse return));
+    const now = zigmodu.time.wallClockSeconds(c.svc.io);
+    _ = c.svc.purgeEventOutbox(now - 7 * 24 * 3600);
+}
+
 fn jobAppsSupervisor(ctx: ?*anyopaque) void {
     const c: *AppsSupervisorCtx = @ptrCast(@alignCast(ctx orelse return));
     const rows = c.svc.list(c.tenant_id) catch |err| {
@@ -486,8 +502,9 @@ fn mainBody(init: std.process.Init) !void {
     const module_count = app.modules.modules.count();
 
     // Host event bus（zmodu.EventRegistry）：业务发布 typed HostEvent → apps
-    // 订阅者同步匹配 manifest.events → 入队 apps.event.deliver（HTTP 在 task worker）。
-    // 进程内同步、无持久化；durable outbox 尚未接入（docs/APP_PLATFORM.md §27）。
+    // 订阅者写 AppEventOutbox（durable）并立即 poll → 入队 apps.event.deliver
+    // （HTTP 在 task worker）。crash 后由 dispatcher 的 apps.event_outbox
+    // scheduled job 续投（docs/APP_PLATFORM.md §27）。
     const host_event_bus = try app.eventBus(apps.event_hub.HostEvent);
     try apps.event_hub.attach(apps.service.AppsService, host_event_bus, &apps_svc);
     apps_svc.withEventBus(host_event_bus);
@@ -508,6 +525,7 @@ fn mainBody(init: std.process.Init) !void {
         .sup = &apps_supervisor,
         .tenant_id = default_tenant_id,
     };
+    var event_outbox_ctx = EventOutboxCtx{ .svc = &apps_svc };
     var scheduled_jobs = [_]scheduled.ScheduledJob{
         .{
             .name = "tokens.cleanup",
@@ -533,6 +551,22 @@ fn mainBody(init: std.process.Init) !void {
             .interval_seconds = 30,
             .run = jobAppsSupervisor,
             .ctx = &apps_supervisor_ctx,
+        },
+        .{
+            // durable outbox poller：每秒认领到期行 → 匹配 manifest → 入队
+            // apps.event.deliver。行级 CAS lease 保证多实例只投一次。
+            .name = "apps.event_outbox",
+            .interval_seconds = 1,
+            .lock_ttl_seconds = 30,
+            .run = jobAppsEventOutbox,
+            .ctx = &event_outbox_ctx,
+        },
+        .{
+            // 已终结（dispatched/skipped/failed）的 outbox 行保留 7 天。
+            .name = "apps.event_outbox_prune",
+            .interval_seconds = 3600,
+            .run = jobAppsEventOutboxPrune,
+            .ctx = &event_outbox_ctx,
         },
     };
     var scheduled_runner = scheduled.ScheduledRunner{

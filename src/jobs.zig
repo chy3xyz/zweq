@@ -122,8 +122,10 @@ pub fn webhookDeliver(ctx: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io
     std.log.warn("[jobs] webhook.deliver 对端拒绝(status={d}) endpoint={s} event={s},视为终态失败不再重试", .{ status, endpoint.string, event.string });
 }
 
-/// `apps.event.deliver` — payload: {"endpoint":"...","event":"...","secret":"...","payload":"..."}.
-/// 向 App sidecar 的 /hooks/{event} POST，带 X-Zweq-Signature = HMAC-SHA256(secret, body)。
+/// `apps.event.deliver` — payload: {"endpoint":"...","event":"...","secret":"...","payload":"..."}
+/// (+ optional "event_id": durable outbox row id, 稳定幂等键).
+/// 向 App sidecar 的 /hooks/{event} POST，带 X-Zweq-Signature = HMAC-SHA256(secret, body)；
+/// 有 event_id 时带 X-Zweq-Event-Id / Idempotency-Key（重试/重复投递不变）。
 /// 重试语义同 webhook.deliver：2xx 成功；5xx/网络错误 → error 重试；4xx 终态。
 pub fn appsEventDeliver(_: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, payload: []const u8) anyerror!void {
     const parsed = std.json.parseFromSlice(std.json.Value, allocator, payload, .{}) catch |err| {
@@ -145,6 +147,12 @@ pub fn appsEventDeliver(_: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io
     defer req.deinit();
     req.setHeader("Content-Type", "application/json") catch return error.BadFieldType;
     req.setHeader("X-Zweq-Event", event.string) catch {};
+    if (obj.get("event_id")) |eid| {
+        if (eid == .string and eid.string.len > 0) {
+            req.setHeader("X-Zweq-Event-Id", eid.string) catch {};
+            req.setHeader("Idempotency-Key", eid.string) catch {};
+        }
+    }
     if (secret.string.len > 0) {
         var mac: [32]u8 = undefined;
         std.crypto.auth.hmac.sha2.HmacSha256.create(&mac, body.string, secret.string);

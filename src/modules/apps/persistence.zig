@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating, model.AppModuleState });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating, model.AppModuleState, model.AppEventOutbox });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -397,6 +397,10 @@ pub const AppsStore = struct {
         {
             const preds = self.client.app_module_state.predicates;
             _ = try crud.delete(self.client.app_module_state, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+        {
+            const preds = self.client.app_event_outbox.predicates;
+            _ = try crud.delete(self.client.app_event_outbox, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
         }
     }
 

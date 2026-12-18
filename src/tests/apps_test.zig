@@ -779,3 +779,181 @@ test "permission: ensureAppPermissions 迁移旧权限码授权（shop:read → 
     }
     try std.testing.expect(has_new);
 }
+
+test "apps: event outbox — 先持久化，crash 后 poller 恢复投递（event_id 幂等键）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "outbox",
+        .name = "Outbox",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\"]}",
+    });
+    _ = try svc.upsertPlan(1, "outbox", "month", "月付", 9900, 30);
+
+    // crash 点：事件已写入 outbox（持久化），但同步快路还没投递就挂了。
+    const ev = event_hub.HostEvent{ .subscription_changed = .{
+        .tenant_id = 1,
+        .slug = "outbox",
+        .plan_code = "month",
+        .expires_at = 123,
+    } };
+    const oid = try event_hub.enqueueOutbox(allocator, &store, ev, 1000);
+    {
+        var before = try task_store.listTasks(1, 20, "pending");
+        defer before.free(allocator);
+        try std.testing.expectEqual(@as(usize, 0), before.items.len);
+    }
+
+    // dispatcher 的 poller 接管：claim → manifest 匹配 → 入队。
+    try std.testing.expectEqual(@as(usize, 1), event_hub.pollOutbox(allocator, &store, &task_svc, 1000));
+    var after = try task_store.listTasks(1, 20, "pending");
+    defer after.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), after.items.len);
+    try std.testing.expectEqualStrings("apps.event.deliver", after.items[0].name);
+    const expect_eid = try std.fmt.allocPrint(allocator, "\"event_id\":\"evt-{d}\"", .{oid});
+    defer allocator.free(expect_eid);
+    try std.testing.expect(std.mem.indexOf(u8, after.items[0].payload, expect_eid) != null);
+    try std.testing.expect(std.mem.indexOf(u8, after.items[0].payload, "/hooks/subscription.changed") != null);
+
+    // 再 poll 不会重复入队（dispatched 行不再是 pending）。
+    try std.testing.expectEqual(@as(usize, 0), event_hub.pollOutbox(allocator, &store, &task_svc, 1000));
+    var after2 = try task_store.listTasks(1, 20, "pending");
+    defer after2.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), after2.items.len);
+
+    const row = (try event_hub.getOutboxById(allocator, &store, oid)) orelse return error.TestUnexpectedResult;
+    defer row.free(allocator);
+    try std.testing.expectEqualStrings("dispatched", row.status);
+    try std.testing.expectEqual(@as(i64, 1), row.attempts);
+    try std.testing.expectEqual(after.items[0].id, row.task_id);
+}
+
+test "apps: event outbox — lease CAS 多实例互斥；过期回收 → 退避重试，event_id 不变" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "outbox2",
+        .name = "Outbox2",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\"]}",
+    });
+
+    const oid = try event_hub.enqueueOutbox(allocator, &store, .{ .subscription_changed = .{
+        .tenant_id = 1,
+        .slug = "outbox2",
+        .plan_code = "month",
+        .expires_at = 999,
+    } }, 1000);
+
+    // 实例 A 认领，租约 60s。
+    const claimed = (try event_hub.claimNextOutbox(allocator, &store, 1000, "worker-a", 60)) orelse
+        return error.TestUnexpectedResult;
+    defer claimed.free(allocator);
+    try std.testing.expectEqual(oid, claimed.id);
+    try std.testing.expectEqualStrings("claimed", claimed.status);
+    try std.testing.expectEqual(@as(i64, 1), claimed.attempts);
+
+    // 租约未过期：实例 B 认领不到（不会重复投递）。
+    try std.testing.expect((try event_hub.claimNextOutbox(allocator, &store, 1030, "worker-b", 60)) == null);
+
+    // 模拟 A crash：过期租约被回收 → pending + 指数退避（attempts=1 → 5s）。
+    try std.testing.expectEqual(@as(usize, 0), event_hub.pollOutbox(allocator, &store, &task_svc, 1061));
+    {
+        const row = (try event_hub.getOutboxById(allocator, &store, oid)) orelse return error.TestUnexpectedResult;
+        defer row.free(allocator);
+        try std.testing.expectEqualStrings("pending", row.status);
+        try std.testing.expectEqual(@as(i64, 1066), row.available_at);
+        try std.testing.expectEqual(@as(i64, 1), row.attempts);
+    }
+
+    // 退避到点后由 poller 再次认领并投递（attempts=2），event_id 仍由同一行 id 派生。
+    try std.testing.expectEqual(@as(usize, 1), event_hub.pollOutbox(allocator, &store, &task_svc, 1066));
+    var tasks = try task_store.listTasks(1, 20, "pending");
+    defer tasks.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), tasks.items.len);
+    const expect_eid = try std.fmt.allocPrint(allocator, "\"event_id\":\"evt-{d}\"", .{oid});
+    defer allocator.free(expect_eid);
+    try std.testing.expect(std.mem.indexOf(u8, tasks.items[0].payload, expect_eid) != null);
+    {
+        const row = (try event_hub.getOutboxById(allocator, &store, oid)) orelse return error.TestUnexpectedResult;
+        defer row.free(allocator);
+        try std.testing.expectEqualStrings("dispatched", row.status);
+        try std.testing.expectEqual(@as(i64, 2), row.attempts);
+    }
+}
+
+test "apps: event outbox — 指数退避；attempts 超限 → failed（不再投递）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "outbox3",
+        .name = "Outbox3",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\"]}",
+    });
+
+    try std.testing.expectEqual(@as(i64, 5), event_hub.retryDelaySeconds(1));
+    try std.testing.expectEqual(@as(i64, 10), event_hub.retryDelaySeconds(2));
+    try std.testing.expectEqual(@as(i64, 300), event_hub.retryDelaySeconds(100));
+
+    const oid = try event_hub.enqueueOutbox(allocator, &store, .{ .subscription_changed = .{
+        .tenant_id = 1,
+        .slug = "outbox3",
+        .plan_code = "month",
+        .expires_at = 1,
+    } }, 1000);
+
+    // 反复「认领后 worker 死掉」直到 attempts 用完。
+    var now: i64 = 1000;
+    var i: usize = 0;
+    while (i < 8) : (i += 1) {
+        const row = (try event_hub.claimNextOutbox(allocator, &store, now, "dead", 60)) orelse
+            return error.TestUnexpectedResult;
+        const attempts = row.attempts;
+        const until = row.claimed_until;
+        row.free(allocator);
+        try std.testing.expectEqual(@as(i64, @intCast(i + 1)), attempts);
+
+        try std.testing.expectEqual(@as(usize, 1), try event_hub.requeueStaleOutbox(&store, until + 1));
+        const after = (try event_hub.getOutboxById(allocator, &store, oid)) orelse
+            return error.TestUnexpectedResult;
+        defer after.free(allocator);
+        if (i < 7) {
+            try std.testing.expectEqualStrings("pending", after.status);
+            now = after.available_at;
+        } else {
+            try std.testing.expectEqualStrings("failed", after.status);
+        }
+    }
+
+    // failed 行永不再被认领 / 投递。
+    try std.testing.expectEqual(@as(usize, 0), event_hub.pollOutbox(allocator, &store, &task_svc, now + 10000));
+    var tasks = try task_store.listTasks(1, 20, "pending");
+    defer tasks.free(allocator);
+    try std.testing.expectEqual(@as(usize, 0), tasks.items.len);
+}

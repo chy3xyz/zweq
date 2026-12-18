@@ -1,19 +1,28 @@
 //! Host event bus — typed events published on zmodu's EventRegistry.
 //!
-//! 业务代码 bus.publish(HostEvent)；apps 的 delivery listener 同步匹配
+//! 业务代码 bus.publish(HostEvent)；apps 的 delivery listener 匹配
 //! manifest.events → 入队 apps.event.deliver 任务；真正的 HTTP hook（HMAC）由
 //! task dispatcher 的 worker 执行，bus 回调里不做网络 I/O。
 //!
 //! 边界（docs/APP_PLATFORM.md §27）：
-//! - 进程内、同步、无持久化：publish 返回时 listener 已执行完，crash 会丢事件；
-//! - durable outbox（zmodu.outbox，同事务写行 + poller 重试 / 多实例 lease）尚未接入；
-//! - 事件名与 data_json 与重构前 AppsService.emitEvent 逐字节一致。
+//! - durable outbox（AppEventOutbox）：emitHostEvent → 先写一行，再就地
+//!   claim/投递；进程 crash 后由 dispatcher 上的定时 poller 续投。
+//! - 认领用 claim_owner + claimed_until 的 CAS 租约（多实例安全）；
+//!   失败按 attempts 指数退避，超过 max_attempts → failed。
+//! - 每个 outbox 行的主键 id 就是稳定 event_id：写进 task payload 并作为
+//!   X-Zweq-Event-Id / Idempotency-Key 发送，app 端据此做幂等去重。
+//! - 事件名与 data_json 与重构前 AppsService.emitEvent 逐字节一致；
+//!   task payload 只多了一个 event_id 字段（旧 handler 可忽略）。
+//! - 未做：业务写与 outbox 写不在同一个 DB 事务（zent TxClient）里，
+//!   业务 commit 后、outbox insert 前 crash 仍可能丢事件。
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
+const zent = @import("zent");
 const manifest_mod = @import("manifest.zig");
 const persist = @import("persistence.zig");
 const task_service = @import("../task/service.zig");
+const crud = zent.crud_helpers;
 
 /// 宿主领域事件（typed 值类型，只带 id / 事实，不带数据库对象或指针）。
 pub const HostEvent = union(enum) {
@@ -85,52 +94,429 @@ pub fn dataJson(allocator: std.mem.Allocator, event: HostEvent) ![]u8 {
     };
 }
 
-/// 既有投递路径（从 AppsService.emitEvent 抽出）：只对 status=active、
-/// base_url 非空、且 manifest.events 声明了该事件的 App 入队
-/// apps.event.deliver，payload 与旧格式完全一致：
-/// {"endpoint":...,"event":...,"secret":...,"payload":"<dataJson>"}。
-/// 只做 manifest 匹配 + task enqueue，不做 HTTP。
+// ── Durable outbox（AppEventOutbox）────────────────────────────────────
+
+pub const outbox_max_attempts: i64 = 8;
+pub const outbox_claim_lease_seconds: i64 = 60;
+const outbox_retry_base_seconds: i64 = 5;
+const outbox_retry_max_seconds: i64 = 300;
+const outbox_poll_batch: usize = 32;
+
+/// 每个进程内的认领序号，和 store 地址一起拼 owner token（fencing token）。
+var outbox_claim_seq = std.atomic.Value(u64).init(0);
+
+/// 第 attempts 次失败后的重试间隔（指数退避，cap 300s）。
+pub fn retryDelaySeconds(attempts: i64) i64 {
+    const n: i64 = @min(@max(attempts, 1), 16);
+    const shift: u6 = @intCast(n - 1);
+    return @min(outbox_retry_base_seconds * (@as(i64, 1) << shift), outbox_retry_max_seconds);
+}
+
+pub const OutboxRow = struct {
+    id: i64,
+    status: []const u8,
+    event: []const u8,
+    tenant_id: i64,
+    slug: []const u8,
+    data_json: []const u8,
+    attempts: i64,
+    max_attempts: i64,
+    available_at: i64,
+    claim_owner: []const u8,
+    claimed_until: i64,
+    last_error: []const u8,
+    task_id: i64,
+    created_at: i64,
+    updated_at: i64,
+
+    pub fn free(self: OutboxRow, allocator: std.mem.Allocator) void {
+        allocator.free(self.status);
+        allocator.free(self.event);
+        allocator.free(self.slug);
+        allocator.free(self.data_json);
+        allocator.free(self.claim_owner);
+        allocator.free(self.last_error);
+    }
+};
+
+fn dupOutbox(allocator: std.mem.Allocator, e: anytype) !OutboxRow {
+    const status = try allocator.dupe(u8, e.status);
+    errdefer allocator.free(status);
+    const event = try allocator.dupe(u8, e.event);
+    errdefer allocator.free(event);
+    const slug_v = try allocator.dupe(u8, e.slug);
+    errdefer allocator.free(slug_v);
+    const data_json = try allocator.dupe(u8, e.data_json);
+    errdefer allocator.free(data_json);
+    const claim_owner = try allocator.dupe(u8, e.claim_owner);
+    errdefer allocator.free(claim_owner);
+    const last_error = try allocator.dupe(u8, e.last_error);
+    errdefer allocator.free(last_error);
+    return .{
+        .id = e.id,
+        .status = status,
+        .event = event,
+        .tenant_id = e.tenant_id,
+        .slug = slug_v,
+        .data_json = data_json,
+        .attempts = e.attempts,
+        .max_attempts = e.max_attempts,
+        .available_at = e.available_at,
+        .claim_owner = claim_owner,
+        .claimed_until = e.claimed_until,
+        .last_error = last_error,
+        .task_id = e.task_id,
+        .created_at = e.created_at orelse 0,
+        .updated_at = e.updated_at orelse 0,
+    };
+}
+
+/// 把事件写进 durable outbox（status=pending, available_at=now）。返回行 id。
+/// 调用方随后可立即 pollOutbox（低延迟快路），crash 时由定时 poller 接管。
+pub fn enqueueOutbox(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    event: HostEvent,
+    now: i64,
+) !i64 {
+    const data = try dataJson(allocator, event);
+    defer allocator.free(data);
+    var row = try crud.create(store.client.app_event_outbox, .{
+        .event = eventName(event),
+        .tenant_id = tenantId(event),
+        .slug = slug(event),
+        .data_json = data,
+        .status = "pending",
+        .attempts = 0,
+        .max_attempts = outbox_max_attempts,
+        .available_at = now,
+        .claim_owner = "",
+        .claimed_until = 0,
+        .last_error = "",
+        .task_id = 0,
+        .created_at = now,
+        .updated_at = now,
+    });
+    defer store.client.app_event_outbox.deinitRow(&row);
+    return row.id;
+}
+
+pub fn getOutboxById(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    id: i64,
+) !?OutboxRow {
+    const preds = store.client.app_event_outbox.predicates;
+    var e = (try crud.first(store.client.app_event_outbox, .{preds.idEQ(.{ .int = id })})) orelse return null;
+    defer store.client.app_event_outbox.deinitRow(&e);
+    return try dupOutbox(allocator, e);
+}
+
+/// 认领一条到期 pending 行（CAS：UPDATE ... WHERE status='pending' AND
+/// available_at<=now；命中 0 行 = 别的实例先抢到）。attempts 在认领时 +1。
+pub fn claimNextOutbox(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    now: i64,
+    owner: []const u8,
+    lease_seconds: i64,
+) !?OutboxRow {
+    const client = store.client;
+    const preds = client.app_event_outbox.predicates;
+    var q = client.app_event_outbox.Query();
+    defer q.deinit();
+    _ = try q.Where(.{preds.statusEQ(.{ .string = "pending" })});
+    _ = try q.Where(.{preds.available_atLTE(.{ .int = now })});
+    _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderAsc("id")});
+    _ = q.Limit(1);
+    var e = (try q.First()) orelse return null;
+    const row_id = e.id;
+    const next_attempts = e.attempts + 1;
+    client.app_event_outbox.deinitRow(&e);
+
+    var upd = client.app_event_outbox.Update();
+    defer upd.deinit();
+    _ = try upd.set("status", .{ .string = "claimed" });
+    _ = try upd.setFieldValue("attempts", next_attempts);
+    _ = try upd.setFieldValue("updated_at", now);
+    _ = try upd.set("claim_owner", .{ .string = owner });
+    _ = try upd.setFieldValue("claimed_until", now + lease_seconds);
+    _ = try upd.Where(.{preds.idEQ(.{ .int = row_id })});
+    _ = try upd.Where(.{preds.statusEQ(.{ .string = "pending" })});
+    const affected = try upd.Save();
+    if (affected == 0) return null;
+    return try getOutboxById(allocator, store, row_id);
+}
+
+fn markDispatched(store: *persist.AppsStore, row: OutboxRow, task_id: i64, now: i64) !bool {
+    const preds = store.client.app_event_outbox.predicates;
+    var upd = store.client.app_event_outbox.Update();
+    defer upd.deinit();
+    _ = try upd.set("status", .{ .string = "dispatched" });
+    _ = try upd.setFieldValue("task_id", task_id);
+    _ = try upd.set("claim_owner", .{ .string = "" });
+    _ = try upd.setFieldValue("claimed_until", 0);
+    _ = try upd.setFieldValue("updated_at", now);
+    _ = try upd.Where(.{preds.idEQ(.{ .int = row.id })});
+    _ = try upd.Where(.{preds.statusEQ(.{ .string = "claimed" })});
+    _ = try upd.Where(.{preds.claim_ownerEQ(.{ .string = row.claim_owner })});
+    return (try upd.Save()) > 0;
+}
+
+fn markSkipped(store: *persist.AppsStore, row: OutboxRow, now: i64) !bool {
+    const preds = store.client.app_event_outbox.predicates;
+    var upd = store.client.app_event_outbox.Update();
+    defer upd.deinit();
+    _ = try upd.set("status", .{ .string = "skipped" });
+    _ = try upd.set("claim_owner", .{ .string = "" });
+    _ = try upd.setFieldValue("claimed_until", 0);
+    _ = try upd.setFieldValue("updated_at", now);
+    _ = try upd.Where(.{preds.idEQ(.{ .int = row.id })});
+    _ = try upd.Where(.{preds.statusEQ(.{ .string = "claimed" })});
+    _ = try upd.Where(.{preds.claim_ownerEQ(.{ .string = row.claim_owner })});
+    return (try upd.Save()) > 0;
+}
+
+/// 可重试失败：未超预算 → 回 pending 并按 attempts 指数退避；超限 → failed。
+fn markRetryOrFail(store: *persist.AppsStore, row: OutboxRow, now: i64, err_msg: []const u8) !bool {
+    const preds = store.client.app_event_outbox.predicates;
+    var upd = store.client.app_event_outbox.Update();
+    defer upd.deinit();
+    if (row.attempts >= row.max_attempts) {
+        _ = try upd.set("status", .{ .string = "failed" });
+        _ = try upd.set("last_error", .{ .string = err_msg });
+    } else {
+        _ = try upd.set("status", .{ .string = "pending" });
+        _ = try upd.setFieldValue("available_at", now + retryDelaySeconds(row.attempts));
+        _ = try upd.set("last_error", .{ .string = err_msg });
+    }
+    _ = try upd.set("claim_owner", .{ .string = "" });
+    _ = try upd.setFieldValue("claimed_until", 0);
+    _ = try upd.setFieldValue("updated_at", now);
+    _ = try upd.Where(.{preds.idEQ(.{ .int = row.id })});
+    _ = try upd.Where(.{preds.statusEQ(.{ .string = "claimed" })});
+    _ = try upd.Where(.{preds.claim_ownerEQ(.{ .string = row.claim_owner })});
+    return (try upd.Save()) > 0;
+}
+
+/// 回收租约过期的 claimed 行（worker crash）：未超预算 → pending 退避；
+/// 超限 → failed。谓词带 claim_owner + claimed_until，防并发回收双写。
+pub fn requeueStaleOutbox(store: *persist.AppsStore, now: i64) !usize {
+    const client = store.client;
+    const preds = client.app_event_outbox.predicates;
+    var q = client.app_event_outbox.Query();
+    defer q.deinit();
+    _ = try q.Where(.{preds.statusEQ(.{ .string = "claimed" })});
+    _ = try q.Where(.{preds.claimed_untilLT(.{ .int = now })});
+    var found = try q.All();
+    defer client.app_event_outbox.deinitRows(&found);
+
+    var count: usize = 0;
+    for (found.items) |e| {
+        var upd = client.app_event_outbox.Update();
+        defer upd.deinit();
+        if (e.attempts >= e.max_attempts) {
+            _ = try upd.set("status", .{ .string = "failed" });
+            _ = try upd.set("last_error", .{ .string = "lease expired" });
+        } else {
+            _ = try upd.set("status", .{ .string = "pending" });
+            _ = try upd.setFieldValue("available_at", now + retryDelaySeconds(e.attempts));
+            _ = try upd.set("last_error", .{ .string = "lease expired" });
+        }
+        _ = try upd.set("claim_owner", .{ .string = "" });
+        _ = try upd.setFieldValue("claimed_until", 0);
+        _ = try upd.setFieldValue("updated_at", now);
+        _ = try upd.Where(.{preds.idEQ(.{ .int = e.id })});
+        _ = try upd.Where(.{preds.statusEQ(.{ .string = "claimed" })});
+        _ = try upd.Where(.{preds.claim_ownerEQ(.{ .string = e.claim_owner })});
+        _ = try upd.Where(.{preds.claimed_untilEQ(.{ .int = e.claimed_until })});
+        if ((try upd.Save()) > 0) count += 1;
+    }
+    return count;
+}
+
+/// 按 manifest.events 匹配并构造 apps.event.deliver 的 payload。
+/// 返回 null = 该事件不投递（App 不存在 / 非 active / base_url 空 / 未订阅）。
+/// DB 读失败等错误向上抛（调用方据此退避重试）。
+fn buildDeliveryPayload(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    app_slug: []const u8,
+    event_name: []const u8,
+    data_json: []const u8,
+    event_id: ?[]const u8,
+) !?[]u8 {
+    const app_opt = try store.getApp(tenant_id, app_slug);
+    const app = app_opt orelse return null;
+    defer app.free(store.allocator);
+    if (!std.mem.eql(u8, app.status, "active")) return null;
+    if (app.base_url.len == 0) return null;
+    var parsed = manifest_mod.parse(allocator, app.manifest, app_slug) catch return null;
+    defer parsed.deinit();
+    var subscribed = false;
+    for (parsed.value.events) |e| {
+        if (std.mem.eql(u8, e, event_name)) {
+            subscribed = true;
+            break;
+        }
+    }
+    if (!subscribed) return null;
+
+    const base = std.mem.trimEnd(u8, app.base_url, "/");
+    const endpoint = try std.fmt.allocPrint(allocator, "{s}/hooks/{s}", .{ base, event_name });
+    defer allocator.free(endpoint);
+    if (event_id) |eid| {
+        return try std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
+            .endpoint = endpoint,
+            .event = event_name,
+            .secret = app.secret,
+            .payload = data_json,
+            .event_id = eid,
+        }, .{})});
+    }
+    return try std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
+        .endpoint = endpoint,
+        .event = event_name,
+        .secret = app.secret,
+        .payload = data_json,
+    }, .{})});
+}
+
+fn dispatchOutboxRow(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    task_svc: *task_service.TaskService,
+    row: OutboxRow,
+    now: i64,
+) void {
+    var eid_buf: [32]u8 = undefined;
+    const event_id = std.fmt.bufPrint(&eid_buf, "evt-{d}", .{row.id}) catch return;
+    const payload_opt = buildDeliveryPayload(
+        allocator,
+        store,
+        row.tenant_id,
+        row.slug,
+        row.event,
+        row.data_json,
+        event_id,
+    ) catch |err| {
+        std.log.warn("[apps] outbox #{d} 读取投递目标失败: {s}", .{ row.id, @errorName(err) });
+        _ = markRetryOrFail(store, row, now, @errorName(err)) catch {};
+        return;
+    };
+    const payload = payload_opt orelse {
+        _ = markSkipped(store, row, now) catch |err| {
+            std.log.warn("[apps] outbox #{d} markSkipped 失败: {s}", .{ row.id, @errorName(err) });
+        };
+        return;
+    };
+    defer allocator.free(payload);
+    const task_id = task_svc.enqueueNow("apps.event.deliver", payload, row.tenant_id) catch |err| {
+        std.log.warn("[apps] outbox #{d} 入队失败，退避重试: {s}", .{ row.id, @errorName(err) });
+        _ = markRetryOrFail(store, row, now, @errorName(err)) catch {};
+        return;
+    };
+    const ok = markDispatched(store, row, task_id, now) catch |err| {
+        // task 已入队但 outbox 行未标 dispatched：租约到期后会再入队一次，
+        // event_id 不变（app 端幂等去重）。
+        std.log.warn("[apps] outbox #{d} markDispatched 失败(task={d}): {s}", .{ row.id, task_id, @errorName(err) });
+        return;
+    };
+    if (!ok) {
+        std.log.warn("[apps] outbox #{d} claim 过期被接管，task={d} 可能重复(同 event_id)", .{ row.id, task_id });
+    }
+}
+
+/// 处理到期的 outbox 行：先回收过期租约，再 claim 循环（最多 32 条）。
+/// 幂等：已 dispatched/skipped/failed 的行不会再被认领。多实例并发安全：
+/// 每行靠 CAS 认领 + 租约，只有一个实例拿得到。
+pub fn pollOutbox(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    task_svc: *task_service.TaskService,
+    now: i64,
+) usize {
+    _ = requeueStaleOutbox(store, now) catch |err| blk: {
+        std.log.warn("[apps] outbox 回收过期租约失败: {s}", .{@errorName(err)});
+        break :blk @as(usize, 0);
+    };
+    var processed: usize = 0;
+    while (processed < outbox_poll_batch) {
+        var owner_buf: [96]u8 = undefined;
+        const seq = outbox_claim_seq.fetchAdd(1, .monotonic);
+        const owner = std.fmt.bufPrint(&owner_buf, "outbox-{x}-{x}-{d}", .{
+            @intFromPtr(store), @intFromPtr(&outbox_claim_seq), seq,
+        }) catch "outbox";
+        const row = (claimNextOutbox(allocator, store, now, owner, outbox_claim_lease_seconds) catch |err| {
+            std.log.warn("[apps] outbox claim 失败: {s}", .{@errorName(err)});
+            break;
+        }) orelse break;
+        defer row.free(allocator);
+        dispatchOutboxRow(allocator, store, task_svc, row, now);
+        processed += 1;
+    }
+    return processed;
+}
+
+/// 删除已终结（dispatched/skipped/failed）且早于 before（updated_at）的行。
+/// 保留期由调用方决定（main 的清理 job 每小时删 7 天前）。
+pub fn purgeTerminalOutbox(store: *persist.AppsStore, before: i64) !usize {
+    const preds = store.client.app_event_outbox.predicates;
+    var total: usize = 0;
+    inline for (.{ "dispatched", "skipped", "failed" }) |status| {
+        total += try crud.delete(store.client.app_event_outbox, .{
+            preds.statusEQ(.{ .string = status }),
+            preds.updated_atLT(.{ .int = before }),
+        });
+    }
+    return total;
+}
+
+/// 旧同步投递路径（outbox 写入失败时的降级）：只做 manifest 匹配 + task
+/// enqueue，payload 与旧版逐字节一致（无 event_id）。最好努力，不保证持久。
+fn deliverLegacy(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    task_svc: *task_service.TaskService,
+    event: HostEvent,
+) void {
+    const data = dataJson(allocator, event) catch return;
+    defer allocator.free(data);
+    const payload_opt = buildDeliveryPayload(
+        allocator,
+        store,
+        tenantId(event),
+        slug(event),
+        eventName(event),
+        data,
+        null,
+    ) catch return;
+    const payload = payload_opt orelse return;
+    defer allocator.free(payload);
+    _ = task_svc.enqueueNow("apps.event.deliver", payload, tenantId(event)) catch |err| {
+        std.log.warn("[apps] event 投递任务入队失败 slug={s} event={s} err={s}", .{ slug(event), eventName(event), @errorName(err) });
+    };
+}
+
+/// 既有投递入口（从 AppsService.emitEvent 抽出）：先写 durable outbox 行，
+/// 再立即 poll（低延迟快路，保持既有「subscribe 后 task 立刻可查」的语义）。
 pub fn deliver(
     allocator: std.mem.Allocator,
     store: *persist.AppsStore,
     task_svc: ?*task_service.TaskService,
     event: HostEvent,
+    now: i64,
 ) void {
     const ts = task_svc orelse return;
-    const tenant_id = tenantId(event);
-    const app_slug = slug(event);
-    const name = eventName(event);
-    const app_opt = store.getApp(tenant_id, app_slug) catch return;
-    const app = app_opt orelse return;
-    defer app.free(allocator);
-    if (!std.mem.eql(u8, app.status, "active")) return;
-    if (app.base_url.len == 0) return;
-    var parsed = manifest_mod.parse(allocator, app.manifest, app_slug) catch return;
-    defer parsed.deinit();
-    var subscribed = false;
-    for (parsed.value.events) |e| {
-        if (std.mem.eql(u8, e, name)) {
-            subscribed = true;
-            break;
-        }
-    }
-    if (!subscribed) return;
-
-    const base = std.mem.trimEnd(u8, app.base_url, "/");
-    const endpoint = std.fmt.allocPrint(allocator, "{s}/hooks/{s}", .{ base, name }) catch return;
-    defer allocator.free(endpoint);
-    const data = dataJson(allocator, event) catch return;
-    defer allocator.free(data);
-    const payload = std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
-        .endpoint = endpoint,
-        .event = name,
-        .secret = app.secret,
-        .payload = data,
-    }, .{})}) catch return;
-    defer allocator.free(payload);
-    _ = ts.enqueueNow("apps.event.deliver", payload, tenant_id) catch |err| {
-        std.log.warn("[apps] event 投递任务入队失败 slug={s} event={s} err={s}", .{ app_slug, name, @errorName(err) });
+    _ = enqueueOutbox(allocator, store, event, now) catch |err| {
+        std.log.warn("[apps] outbox 写入失败，降级为旧同步投递 slug={s} event={s} err={s}", .{
+            slug(event), eventName(event), @errorName(err),
+        });
+        deliverLegacy(allocator, store, ts, event);
+        return;
     };
+    _ = pollOutbox(allocator, store, ts, now);
 }
 
 /// zmodu ThreadSafeEventBus(HostEvent) 的订阅者。listener 签名是
