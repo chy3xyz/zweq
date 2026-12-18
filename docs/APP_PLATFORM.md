@@ -549,3 +549,116 @@ apps/<slug>/
 
 - **暂不搬**：保留 `24` 的 sub-module gate（按租户停 `shop.catalog` 等）已能实现「部分能力开关」，零风险。
 - 若要验证，先做 P1 的 articles 切片 spike（`apps/shop-content`）。
+
+
+## 27. 补齐 5 个硬缺口的方案（思路，未实施）+ zmodu event bus 的用法
+
+按依赖顺序：G1 数据面 → G2 宿主服务 bridge → G3 访问模型 → G4 前端/权限 → G5 订阅。
+
+### G1 数据访问 —— App 数据面
+
+现状：`migrations/*.sql` 经 `store.execRaw` 跑在宿主 DB；sidecar 没有任何 DB 句柄。
+
+**方案 v1：per-app SQLite 文件**
+- 位置 `<install_dir>/<slug>/data/app.db`（新 config `ZWEQ_APPS_DATA_DIR`）。
+- `installer.runMigrations` 改为在 app 库上跑（不再 `execRaw` 到宿主 DB）；`AppMigration` 不变。
+  现有 hello 的 `hello_greet_log` 迁移跟着迁到 app 库。
+- spawn 时显式 env：`ZWEQ_APP_DB=<绝对路径>`；**不再继承** `ZWEQ_SQLITE_PATH` 等宿主变量。
+- 租户隔离：同一 app 库内 `tenant_id` 列（同现有 shop store 约定）；app 私有库 →
+  碰不到宿主表。
+- 验收：sidecar `sqlite3 $ZWEQ_APP_DB` 可读写；卸载删库；升级只跑增量迁移。
+- 备选（暂不做）：host 通用数据 API（复杂查询/事务表达不了）；共享宿主 DB（拒绝）。
+
+### G2 宿主服务 API —— App Bridge
+
+shop 有 9 个跨模块依赖（payment 8 / member 14 / user 16 / coupon 7 / setting 8 /
+task 6 / audit 8 / distribution / member_card），现在全是进程内函数调用。
+
+- 新文件 `src/modules/apps/bridge.zig`（不开新 zmodu module）。路由
+  `/api/v1/apps/{slug}/bridge/<capability>` —— app_proxy 只拦 `/x/` 前缀，不冲突。
+- 认证（sidecar → host）：`X-Zweq-App-Slug` + `X-Zweq-Tenant` + `X-Zweq-Ts` +
+  `X-Zweq-Signature`（HMAC(secret, method+path+ts)，与 host→hook 同一套 secret，反向）。
+- 声明式授权：manifest `bridge: ["member.read","payment.create","coupon.consume","setting.read","task.enqueue"]`
+  —— 未声明 → 403；安装时 UI 列出权限清单。
+- v1 能力（窄语义，**不做通用 SQL 代理**）：
+  - `member`: openid/fan ↔ member 查询
+  - `payment`: JSAPI 支付参数 / 查单（复用 payment_service）
+  - `coupon`: 校验 + 核销（复用已有的「下单核销窄出口」）
+  - `setting`: 读/写 setting；`task`: enqueue 延时任务
+  - `user` / `audit`: 用户只读 + 写审计
+- 统一：租户取自 header；限流；审计 actor = app。
+- 验收：shop.trade 的支付调用走 bridge 一轮。
+
+### G3 app public auth
+
+- `manifest.modules[].access`：`tenant`（默认，现状：租户 JWT + `apps:use`）/ `user`（登录即可）/
+  `public`（C 端匿名，不查身份）。
+- app_proxy 解析 manifest（module gate 那段）时读 `access`：public/user 跳过 `apps:use` 检查；
+  **订阅闸门仍然生效**（public 的 tenant 取 default_tenant，同 tenantScope 语义）。
+- 对应 shop：66 条里 41 条 `.auth = .public` → module access=public。
+- 验收：无 token 调 `/x/{public_module}/…` → 200；tenant module 无权限 → 403。
+
+### G4 前端路径 / 权限码
+
+- **路径 alias**：manifest 顶 `legacy_prefix: "/api/v1/shop"` → app_proxy 前加 alias：
+  `/api/v1/shop/*` → 同 app 的 `/x/<module>/*`（module 用 `24` 的 RouteMeta.module 映射表）。
+  旧版 unimp（19 文件）不用立刻升级；之后 web 3 页 + unimp 逐步改 `/api/v1/apps/shop/x/{module}/…`。
+- **权限码**：现在的 `shop:read` / `shop:write` + 角色绑定要迁。
+  - 新码 `{slug}:{module}:{action}` 由 manifest.modules[].permissions 派生（已有）。
+  - 迁移：每个租户建新码，把旧码的授权复制到对应 module；旧码做 alias（`modules[].permissions`
+    允许写含 `:` 的绝对码，已存在的老码当成绝对码处理）。
+  - 验收：老管理员 token 仍能调；新派生码生效。
+
+### G5 订阅语义
+
+- 现在 shop 是 module gate（无行 = 可用，所有租户默认有）；App 要 `AppSubscription`。
+- 推荐：**迁移时每个租户建一个永久免费 plan + subscription**：
+  - plan：`{code:"legacy", title:"原商城", price_cents:0, modules:""}`（全 module，免费）
+  - AppSubscription：`{plan_code:"legacy", status:"active", expires_at:0, trial:false}`（expires_at=0 = 永久）
+- 新租户：manifest `default_plan`（自动订阅）或显式选择。
+- 现有的 `AppModule.status=disabled` ↔ 新 `AppModuleState` 要映射一次性迁移。
+- 长期：`plan.modules` 已能按 module 收费。
+
+---
+
+### zmodu 自身的 event bus 能用吗？
+
+现状：`AppsService.emitEvent()` 手写 —— 在订阅/订单的代码里直接调 → 查 `manifest.events` →
+拼 endpoint → `task_svc.enqueueNow("apps.event.deliver")` → worker HTTP POST `{base_url}/hooks/{event}` + HMAC。
+散落调用、只服务 App。
+
+zmodu 有的：
+- `zmodu.EventRegistry` / `app.eventBus(T)` → `*ThreadSafeEventBus(T)`：typed union，subscribe/publish，
+  **同步、进程内、无持久化、无重试**（docs/guide/EVENTS_DI.md）。
+- `zmodu.EventStore`：内存 event sourcing（replay）——不适合这儿。
+- `zmodu.outbox`（OutboxPublisher / Poller / Consumer）：SQL outbox，sqlite/pg 的 `migrationSql`，可重试。
+- `DistributedEventBus`：cluster 内部用；`runtime.HotBus`：高频 in-process。
+
+**结论：可以，但只当「宿主进程内的领域事件分发」这一层；跨进程仍要 durable outbox + HTTP hook。**
+
+   业务模块 ──publish(typed HostEvent)──▶ zmodu ThreadSafeEventBus
+                                            │ apps 订阅者
+                                            ▼
+                                  匹配 manifest.events（+module）
+                                            ▼
+                                  zmodu.outbox 行（同事务，带 id/version）
+                                            ▼ poller
+                                  HTTP POST {base_url}/hooks/{event}  (+HMAC, 重试, 幂等 key)
+                                            ▼ sidecar
+
+- 建一个 `HostEvent` union(enum)：`subscription_changed` / `order_paid` / `order_created` …
+- 业务方不再 import apps service；审计 / 指标 / webhook 也能挂同一个 bus。
+- 注意：publish 是同步的（listener 只写 outbox，不做 HTTP）；crash 会丢 → 写 outbox 持久化；
+  多实例需要 lease 去重；event 带 `id` + `schema_version`，app 端幂等。
+- **不能**拿 event 替代 G2 的 bridge：事件是单向异步，拿不到 result（payment 要返回支付参数）。
+
+### 推荐顺序 / 工作量
+
+| | 缺口 | 依赖 | 量 |
+|---|---|---|---|
+| 1 | G1 数据面（per-app sqlite + env） | — | 小 |
+| 2 | G3 access 字段（public/user） | — | 小 |
+| 3 | G5 默认订阅迁移 | — | 小 |
+| 4 | G4 alias + 权限码迁移 | G1-G3 | 中 |
+| 5 | G2 bridge（member/setting/audit 先，payment/coupon 后） | — | 大 |
+| 6 | event bus 接入（先替掉 emitEvent 手写） | zmodu.Application | 中 |
