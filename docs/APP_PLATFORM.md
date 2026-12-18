@@ -740,3 +740,14 @@ crash 会丢事件。
 - listener 做 manifest.events 匹配 → `apps.event.deliver` task（HTTP 仍由 worker 跑），
   事件名 / data_json 与旧版逐字节一致。
 - **未做**：durable outbox（zmodu.outbox，同事务 + poller + 多实例 lease）。
+
+
+## 30. G4b 已落地：旧权限码授权迁移
+
+- `permission.seed.ensureAppPermissions` 在补种新码后，还会按约定迁移旧授权：
+  新码 `{slug}:{module}:{action}` 的旧写法是 `{slug}:{action}`
+  （module 段相同 = slug，新码 action 的尾段 = 旧码 action）。
+- 若旧权限行存在 → 找到「绑定了旧权限的角色」→ 把它们也绑到新权限（幂等、只加不减）。
+  例：旧 `shop:read` → 新 `shop:catalog:read` / `shop:trade:read` / …；旧 `shop:write` 同理。
+- 单测：`permission: ensureAppPermissions 迁移旧权限码授权`（operator 角色有 shop:read → 自动获得 shop:catalog:read）。
+- 局限：只做「按角色复制」；单独绑给用户的权限（如果有）不做，管理员仍由 ensureAppPermissions 自动绑定全部新码。
