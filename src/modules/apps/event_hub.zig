@@ -13,8 +13,10 @@
 //!   X-Zweq-Event-Id / Idempotency-Key 发送，app 端据此做幂等去重。
 //! - 事件名与 data_json 与重构前 AppsService.emitEvent 逐字节一致；
 //!   task payload 只多了一个 event_id 字段（旧 handler 可忽略）。
-//! - 未做：业务写与 outbox 写不在同一个 DB 事务（zent TxClient）里，
-//!   业务 commit 后、outbox insert 前 crash 仍可能丢事件。
+//! - 同事务：AppsService 的 4 个事件流（subscribe / startTrial / cancel /
+//!   completeOrder）用 zent TxClient 在一个事务里写业务行 + outbox 行
+//!   （enqueueOutboxOn(client, ...)），commit 后再 pollOutbox 走快路；
+//!   其余调用方仍可 emitHostEvent → bus → deliverHostEvent → deliver。
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
@@ -179,9 +181,20 @@ pub fn enqueueOutbox(
     event: HostEvent,
     now: i64,
 ) !i64 {
+    return enqueueOutboxOn(allocator, store.client, event, now);
+}
+
+/// tx 内版本：client 由调用方传入（zent Client 或 TxClient.client），
+/// 让 outbox 行与业务写共用同一个事务（commit 一起成功 / rollback 一起消失）。
+pub fn enqueueOutboxOn(
+    allocator: std.mem.Allocator,
+    client: anytype,
+    event: HostEvent,
+    now: i64,
+) !i64 {
     const data = try dataJson(allocator, event);
     defer allocator.free(data);
-    var row = try crud.create(store.client.app_event_outbox, .{
+    var row = try crud.create(client.app_event_outbox, .{
         .event = eventName(event),
         .tenant_id = tenantId(event),
         .slug = slug(event),
@@ -197,7 +210,7 @@ pub fn enqueueOutbox(
         .created_at = now,
         .updated_at = now,
     });
-    defer store.client.app_event_outbox.deinitRow(&row);
+    defer client.app_event_outbox.deinitRow(&row);
     return row.id;
 }
 

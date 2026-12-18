@@ -670,10 +670,14 @@ job `apps.event_outbox`（1s；cron_locks 租约 TTL 30s）做恢复轮询。认
 outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event-Id` /
 `Idempotency-Key` 发给 app（at-least-once + app 端按 event_id 幂等）。task payload
 只多了 `event_id` 字段（旧 handler 接受无该字段的旧 payload）。
-**未做**：业务写 + outbox 写不在同一个 DB 事务（zent TxClient）——业务 commit 后、
-outbox insert 前行 crash 仍会丢事件。**不采用 zmodu.outbox**：它要求独立的
-`sqlx.Client`（另开 pool/DSN），poller 只生成 SQL 字符串、没有 lease/fencing，
-无法与现有 zent client / task 队列共用。
+**同事务（已落地）**：4 个事件流（subscribe / startTrial / cancel / completeOrder）
+在同一个 zent TxClient 事务里写业务行 + `AppEventOutbox` 行（`*On(client, ...)`
+与 `event_hub.enqueueOutboxOn(client, ...)`，全部走 `tx.client`）——commit 后
+再调 `pollOutbox` 快路（task_svc 非 null 时）。completeOrder 的 order paid CAS +
+订阅 upsert + receipt + subscription_changed / order_paid 两条 outbox 行也是
+一个事务；不再内部调 subscribe，也不再经 bus 重复入队。任何失败显式 rollback。
+**不采用 zmodu.outbox**：它要求独立的 `sqlx.Client`（另开 pool/DSN），poller 只
+生成 SQL 字符串、没有 lease/fencing，无法与现有 zent client / task 队列共用。
 
 ### 推荐顺序 / 工作量
 
@@ -779,7 +783,7 @@ outbox insert 前行 crash 仍会丢事件。**不采用 zmodu.outbox**：它要
   dispatcher scheduled job `apps.event_outbox`（1s；cron_locks 30s 租约）恢复 poll，
   行级 CAS lease（claim_owner/claimed_until）+ 指数退避（5s→300s，8 次）+ `failed`；
   event_id（outbox 行 id）进 task payload / X-Zweq-Event-Id / Idempotency-Key。
-- **未做**：业务写与 outbox 写同事务（zent TxClient）；当前是业务 commit 后再写 outbox。
+- **已落地（同事务）**：4 个事件流（subscribe / startTrial / cancel / completeOrder）的业务写与 outbox 行同属一个 zent TxClient 事务（`*On` + `enqueueOutboxOn`，全走 `tx.client`）；commit 后再 pollOutbox 快路。
 
 ## 30. G4b 已落地：旧权限码授权迁移
 
