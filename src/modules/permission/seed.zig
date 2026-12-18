@@ -81,7 +81,6 @@ fn ensureRole(
     };
 }
 
-
 /// App manifest 声明的权限码补种（幂等）：确保 permission 行存在并绑给
 /// founder/admin（操作员等可在角色权限页手动绑定）。返回本次新增的权限数。
 /// 权限码形如 `module:action`（`sanyuan:session:read` → module=sanyuan, action=session:read）。
@@ -109,5 +108,47 @@ pub fn ensureAppPermissions(
         _ = try store.bindPermission(tenant_id, founder_id, pid, now);
         _ = try store.bindPermission(tenant_id, admin_id, pid, now);
     }
+
+    // ── G4b 旧权限码授权迁移 ─────────────────────────────────────────
+    // 约定：旧码 = "{slug}:{action}"（如 shop:read），新码 = "{slug}:{module}:{action}"
+    // （如 shop:catalog:read）。二者 module 段相同（= slug），新码 action 的尾段 = 旧码 action。
+    // 旧权限存在 → 把「有旧权限的角色」也绑到新权限（幂等、只加不减）。
+    for (codes) |code| {
+        const first = std.mem.indexOfScalar(u8, code, ':') orelse continue;
+        const module = code[0..first];
+        const rest = code[first + 1 ..];
+        const last = std.mem.lastIndexOfScalar(u8, rest, ':') orelse continue;
+        if (last == 0 or last + 1 >= rest.len) continue;
+        const tail = rest[last + 1 ..];
+        const old_pid = (try findPermission(store, tenant_id, module, tail)) orelse continue;
+        const new_pid = (try findPermission(store, tenant_id, module, rest)) orelse continue;
+        if (old_pid == new_pid) continue;
+        try copyLegacyGrants(store, tenant_id, old_pid, new_pid, now);
+    }
     return added;
+}
+
+/// 把「有 old_pid 角色」的授权复制到 new_pid（幂等）。
+fn copyLegacyGrants(store: *permission.persistence.RoleStore, tenant_id: i64, old_pid: i64, new_pid: i64, now: i64) !void {
+    var page: usize = 1;
+    while (true) : (page += 1) {
+        var roles = try store.listRoles(page, 200, tenant_id);
+        defer roles.free(store.allocator);
+        for (roles.items) |role| {
+            const perms = store.listPermissionsForRole(role.id) catch continue;
+            defer {
+                for (perms) |pp| pp.free(store.allocator);
+                store.allocator.free(perms);
+            }
+            var has_old = false;
+            for (perms) |pp| {
+                if (pp.id == old_pid) {
+                    has_old = true;
+                    break;
+                }
+            }
+            if (has_old) _ = try store.bindPermission(tenant_id, role.id, new_pid, now);
+        }
+        if (roles.items.len < 200) break;
+    }
 }

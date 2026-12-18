@@ -5,6 +5,7 @@ const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
 const task = @import("common.zig").task;
+const permission = @import("common.zig").permission;
 const event_hub = apps.event_hub;
 
 test "apps: 注册 → 套餐 → 订阅 → 续期累加到期时间 → 凭证两张" {
@@ -734,4 +735,29 @@ test "apps: bridge capability + secret setting key 判定" {
     try std.testing.expect(apps.bridge.isSecretSettingKey("my_SECRET_x"));
     try std.testing.expect(!apps.bridge.isSecretSettingKey("site_name"));
     try std.testing.expect(!apps.bridge.isSecretSettingKey("wechat_default_reply"));
+}
+
+test "permission: ensureAppPermissions 迁移旧权限码授权（shop:read → shop:catalog:read）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var r_store = permission.persistence.RoleStore.init(allocator, env.client);
+    var r_svc = permission.service.RoleService.init(allocator, std.testing.io, &r_store);
+
+    const role_id = try r_svc.create(1, "运营", "operator", "");
+    const old_pid = try r_svc.grant(1, 0, "shop", "read");
+    _ = try r_svc.bindPermission(1, role_id, old_pid);
+
+    _ = try permission.seed.ensureAppPermissions(allocator, std.testing.io, &r_store, 1, &.{ "shop:catalog:read", "shop:catalog:write" });
+
+    const perms = try r_store.listPermissionsForRole(role_id);
+    defer {
+        for (perms) |pp| pp.free(allocator);
+        allocator.free(perms);
+    }
+    var has_new = false;
+    for (perms) |pp| {
+        if (std.mem.eql(u8, pp.module, "shop") and std.mem.eql(u8, pp.action, "catalog:read")) has_new = true;
+    }
+    try std.testing.expect(has_new);
 }
