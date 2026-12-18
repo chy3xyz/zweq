@@ -737,6 +737,24 @@ test "apps: bridge capability + secret setting key 判定" {
     try std.testing.expect(!apps.bridge.isSecretSettingKey("wechat_default_reply"));
 }
 
+test "apps: bridge task.enqueue 仅允许 app.<slug>.* 命名空间" {
+    try std.testing.expect(apps.bridge.isAllowedTaskName("app.bridgegate.probe", "bridgegate"));
+    try std.testing.expect(apps.bridge.isAllowedTaskName("app.bridgegate.sub.action_1", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("apps.event.deliver", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("mail.send", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("app.bridgegate", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("app.bridgegate.", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("app.other.probe", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("app.bridgegate.probe x", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("", "bridgegate"));
+    try std.testing.expect(!apps.bridge.isAllowedTaskName("app.bridgegate.probe", ""));
+    var long_name: [200]u8 = undefined;
+    const prefix = "app.bridgegate.";
+    @memcpy(long_name[0..prefix.len], prefix);
+    @memset(long_name[prefix.len..], 'a');
+    try std.testing.expect(!apps.bridge.isAllowedTaskName(&long_name, "bridgegate"));
+}
+
 test "permission: ensureAppPermissions 迁移旧权限码授权（shop:read → shop:catalog:read）" {
     const allocator = std.testing.allocator;
     var env = try openMemory(allocator);

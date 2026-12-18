@@ -728,6 +728,13 @@ crash 会丢事件。
   签名 = hex(HMAC-SHA256(app.secret, "{METHOD}\n{path}\n{ts}\n{tenant}"))，±300s 窗口 → 401。
 - 能力 v1：`audit.log`（POST {action,detail} → audit 行）、`setting.get`（?key= → 值；
   secret-ish key → 403）。
+- 能力 v2（同 HMAC 路径、仍须 manifest.bridge 声明）：
+  - `user.get`（GET ?id= → `{id,name,email,admin}`；不存在 / 跨租户 → 404）。
+  - `member.fan`（GET ?account_id=&openid= → `{id,openid,nickname,subscribed,points}`；不存在 → 404）。
+  - `task.enqueue`（POST {name,payload,delay_seconds?}，payload ≤4096、delay 0..604800s）。
+    name 仅允许调用方自己的命名空间 `app.<slug>.<action>`，宿主内部任务名
+    （如 `apps.event.deliver` / `mail.send`）→ 400。注意：宿主当前没有 `app.*`
+    handler，除未来注册的 App 任务 handler 外这些任务会按无 handler 失败标记。
 - 路由 meta `.auth = .public`（HMAC 是认证，不走 JWT）。
 - 闸门：有效 HMAC → 200；错签 401；未声明能力 403；setting.get 200 + value；secret key 403。
 
