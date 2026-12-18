@@ -19,6 +19,7 @@
 | `unimp/` | **C 端小程序**（基于 unibest：uni-app Vue3 + TS + Vite + UnoCSS）：首页/分类/购物车/我的/AI + auth/shop/marketing 分包。原 `unix/`（uni-app X 模板）与 `mp/`（旧版小程序）已迁移并删除；旧版历史见 tag `archive/mp-pre-unibest-20261019`，源码快照在 `~/w4_proj/zigmodu_ws/zweq-archive/`。 |
 | `docs/` | Canonical documentation: `ARCHITECTURE.md` (deep dive), `DIRECTORY.md` (this file), `OBSERVABILITY.md` (metrics + minimal Prometheus alerting runbook), `TESTING.md` (gate matrix + how to run SQLite/PostgreSQL e2e locally), `LOAD_BASELINE.md` (throughput/latency baseline + chaos assertions), `APP_PLATFORM.md` (hot-pluggable App platform: registry, subscription billing, sidecar proxy, module gate), `backup.md`, `benchmark-report.md`, `test-report-v0.3.0.md`, and `superpowers/` (specs + plans). |
 | `scripts/` | Dev/e2e/lint helpers: backup, file-size check, module-dependency lint (`check_module_deps.py`, backs `zig build lint-deps`), Python e2e runners, Unix test-data seed. |
+| `apps/` | **独立 App 源码（不属于框架）**：`apps/<slug>/manifest.json` + sidecar + `migrations/<module>/*.sql`。打包：`python3 scripts/pack_app.py apps/<slug>` → `dist/apps/<slug>-<version>.zip`；不进 `zig build` / `src/modules/`。示例 `apps/hello`。 |
 | `tools/` | Codegen helpers: `gen_module.py` (scaffolds a new `modules/<domain>` five-file shape). |
 | `uploads/` | **Runtime data** — uploaded files directory (contains `market/`), git-ignored. |
 | `_dev/` | **Reference/local scaffolding** — WeEngine (微擎) PHP install archive + `weengine_src`, used for local install study. Not part of the project. |

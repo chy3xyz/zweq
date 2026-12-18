@@ -471,3 +471,27 @@ App 的 manifest.modules[] 机制（AppModuleState / 套餐 / 迁移 / webview�
 - 命名约定 `<module>.<sub>`：module_gate 对 `mod` 依次查 `mod`、`mod.substring`…直到无 `.`。
 - 本轮未做：子模块级权限码（shop 仍只有 shop:read / shop:write）、子模块菜单绑定、套餐授权。
 - 没有把 shop 变成 App：它没有 slug/manifest/sidecar，也不该有。
+
+
+## 25. App 源码放哪里（apps/，与框架分开）
+
+App 源码**不**放 `src/modules/`（那是编译期 zmodu 模块：编进二进制、计入 module 依赖图）。
+运行时 App 是独立包，源码放顶层 `apps/<slug>/`：
+
+```
+apps/<slug>/
+  manifest.json            # 打包入口：slug/name/version/base_url/secret/trial_days + manifest 字段（modules[]…）
+  side.py | server/        # sidecar 源码（任何语言）
+  migrations/<module>/*.sql
+  web/                     # 可选 H5
+  tests/
+  .appignore
+```
+
+- 打包：`python3 scripts/pack_app.py apps/<slug> [--app-dir <install dir>] [--out dist/apps]`
+  → `dist/apps/<slug>-<version>.zip`（`manifest.json` 在 zip 根；`{{APP_DIR}}` 占位符替换；
+  排除 `.git`/`__pycache__`/`node_modules`/`.venv`/`.appignore`）
+- 上传：`POST /api/v1/apps/install`（zip body）；上市场：`POST /api/v1/app-market/{slug}/package`
+- 不进 `zig build`、不进发布二进制；第三方 App 建议放独立仓库（`zweq-app-<slug>`）
+- 示例 `apps/hello`：`modules[0].name = greet` → `GET /api/v1/apps/hello/x/greet/hi`；
+  闸门会 `pack → install → migrations/greet 落表 → 订阅 → 代理 200 → 停用 greet 403`

@@ -1,0 +1,20 @@
+{
+  "slug": "hello",
+  "name": "Hello App",
+  "version": "1.0.0",
+  "base_url": "http://127.0.0.1:39001",
+  "secret": "hello-dev-secret",
+  "trial_days": 0,
+  "description": "hello — 最小多 module 示例 App（greet module）",
+  "modules": [
+    {
+      "name": "greet",
+      "title": "问候",
+      "menus": [{"group": "应用", "label": "Hello 问候", "href": "/apps/hello/greet", "permission": "read"}],
+      "permissions": ["read"],
+      "events": ["greeted"],
+      "settings": [{"key": "greeting", "label": "问候语"}]
+    }
+  ],
+  "server": {"cmd": "python3 {{APP_DIR}}/side.py 39001", "health": "/healthz"}
+}

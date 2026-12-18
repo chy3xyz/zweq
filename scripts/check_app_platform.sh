@@ -994,6 +994,27 @@ c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
 
 
 
+echo "== apps/hello 示例（pack_app.py → install → greet module → 代理） =="
+python3 scripts/pack_app.py apps/hello --app-dir "$TMP/apps-install/hello" --out "$TMP/pack" > "$TMP/pack.out" 2>&1
+[ -f "$TMP/pack/hello-1.0.0.zip" ] && ok "pack_app.py 打出 hello-1.0.0.zip" || bad "pack_app.py 失败: $(cat "$TMP/pack.out")"
+c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pack/hello-1.0.0.zip")
+[ "$c" = "200" ] && ok "hello 示例安装 → 200" || bad "hello 示例安装 → $c ($(cat "$TMP/out.json"))"
+python3 - "$DB" <<'PY2'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+assert con.execute("select 1 from sqlite_master where type='table' and name='hello_greet_log'").fetchone(), 'hello_greet_log missing'
+PY2
+[ $? = 0 ] && ok "hello 的 migrations/greet/*.sql 执行" || bad "hello 迁移未执行"
+c=$(code -X POST "$BASE/api/v1/apps/hello/plans" -H 'Content-Type: application/json' -d '{"code":"free","title":"免费","price_cents":0,"days":30}')
+c=$(code -X POST "$BASE/api/v1/apps/hello/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"free","note":"gate"}')
+[ "$c" = "200" ] && ok "hello 订阅 free → 200" || bad "hello 订阅 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/hello/x/greet/hi")
+[ "$c" = "200" ] && ok "hello /x/greet/hi → 200" || bad "hello 代理 → $c"
+c=$(code -X POST "$BASE/api/v1/apps/hello/modules/greet" -H 'Content-Type: application/json' -d '{"enabled":false}')
+c=$(code "$BASE/api/v1/apps/hello/x/greet/hi")
+[ "$c" = "403" ] && ok "停用 greet → 403" || bad "停用 greet → $c"
+c=$(code -X POST "$BASE/api/v1/apps/hello/modules/greet" -H 'Content-Type: application/json' -d '{"enabled":true}')
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

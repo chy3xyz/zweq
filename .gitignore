@@ -8,6 +8,7 @@ zig-pkg/
 # Frontend
 web/node_modules/
 web/dist/
+/dist/
 
 # Python (scripts/, tools/gen_module.py)
 __pycache__/
