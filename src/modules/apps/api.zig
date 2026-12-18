@@ -37,7 +37,7 @@ pub fn AppsApi(comptime Service: type) type {
         pub const nest: []const []const u8 = &.{};
         pub const State = Self;
 
-        pub const routes: []const http.RouteSpec(Self) = &.{
+        const api_routes: []const http.RouteSpec(Self) = &.{
             .{ .method = .GET, .path = "apps", .handler = http.wrapHandler(Self, list), .meta = .{ .permission = "apps:read" } },
             .{ .method = .POST, .path = "apps", .handler = http.wrapHandler(Self, register), .meta = .{ .permission = "apps:write" } },
             .{ .method = .POST, .path = "apps/install", .handler = http.wrapHandler(Self, install), .meta = .{ .permission = "apps:write" } },
@@ -80,7 +80,7 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "app-webviews", .handler = http.wrapHandler(Self, webviewList), .meta = .{ .auth = .optional } },
             .{ .method = .GET, .path = "apps/{slug}/logs", .handler = http.wrapHandler(Self, logs), .meta = .{ .permission = "apps:read" } },
         };
-
+        pub const routes: []const http.RouteSpec(Self) = api_routes ++ @import("bridge.zig").Bridge(Self).routes;
         pub fn init(svc: *Service, default_tenant_id: i64) Self {
             return .{ .svc = svc, .default_tenant_id = default_tenant_id };
         }

@@ -6,4 +6,5 @@ pub const persistence = @import("persistence.zig");
 pub const service = @import("service.zig");
 pub const event_hub = @import("event_hub.zig");
 pub const api = @import("api.zig");
+pub const bridge = @import("bridge.zig");
 pub const module = @import("module.zig");
