@@ -252,6 +252,7 @@ pub fn AppsApi(comptime Service: type) type {
                 }
             }
 
+            self.svc.autoSubscribeDefault(tid, out.slug);
             self.svc.bumpMarketInstall(out.slug);
             var abuf: [200]u8 = undefined;
             const adet = std.fmt.bufPrint(&abuf, "install app {s}", .{out.slug}) catch "";
@@ -646,6 +647,7 @@ pub fn AppsApi(comptime Service: type) type {
                 }
             }
 
+            self.svc.autoSubscribeDefault(tid, out.slug);
             try ctx.okValue(.{ .slug = out.slug, .files = out.files, .migrations = out.migrations, .install_state = "installed" });
             self.auditDo(ctx, "apps.market.install", out.slug);
         }

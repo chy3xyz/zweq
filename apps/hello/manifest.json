@@ -10,11 +10,31 @@
     {
       "name": "greet",
       "title": "问候",
-      "menus": [{"group": "应用", "label": "Hello 问候", "href": "/apps/hello/greet", "permission": "read"}],
-      "permissions": ["read"],
-      "events": ["greeted"],
-      "settings": [{"key": "greeting", "label": "问候语"}]
+      "menus": [
+        {
+          "group": "应用",
+          "label": "Hello 问候",
+          "href": "/apps/hello/greet",
+          "permission": "read"
+        }
+      ],
+      "permissions": [
+        "read"
+      ],
+      "events": [
+        "greeted"
+      ],
+      "settings": [
+        {
+          "key": "greeting",
+          "label": "问候语"
+        }
+      ]
     }
   ],
-  "server": {"cmd": "python3 {{APP_DIR}}/side.py 39001", "health": "/healthz"}
+  "server": {
+    "cmd": "python3 {{APP_DIR}}/side.py 39001",
+    "health": "/healthz"
+  },
+  "default_plan": "auto"
 }

@@ -522,3 +522,14 @@ test "apps: manifest.modules webview_url 归一化（顶层回退第一个 modul
     try std.testing.expectEqualStrings("https://h5.example/a", p.value.webview_url);
     try std.testing.expectEqualStrings("https://h5.example/a", p.value.modules[0].webview_url);
 }
+
+test "apps: manifest.modules access 校验（tenant|user|public）" {
+    const allocator = std.testing.allocator;
+    var p = try apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"access\":\"public\"}]}", "x");
+    defer p.deinit();
+    try std.testing.expectEqualStrings("public", p.value.modules[0].access);
+    var p2 = try apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\"}]}", "x");
+    defer p2.deinit();
+    try std.testing.expectEqualStrings("tenant", p2.value.modules[0].access);
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"access\":\"root\"}]}", "x"));
+}

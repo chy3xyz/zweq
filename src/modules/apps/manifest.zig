@@ -49,6 +49,8 @@ pub const Module = struct {
     webview_url: []const u8 = "",
     /// 依赖的其它 module 名（必须在 modules 里，且不能成环）。
     depends_on: []const []const u8 = &.{},
+    /// 访问模型：tenant（默认，租户 JWT + apps:use）| user（登录即可）| public（C 端匿名，仍需订阅）。
+    access: []const u8 = "tenant",
 };
 
 pub const Manifest = struct {
@@ -61,6 +63,8 @@ pub const Manifest = struct {
     events: []const []const u8 = &.{},
     server: ?Server = null,
     modules: []const Module = &.{},
+    /// 安装后若没有有效订阅 → 自动按此 plan 开通（plan 不存在则建 0 元 / days=0 的免费永久 plan）。
+    default_plan: []const u8 = "",
 };
 
 pub const ManifestError = error{ InvalidManifest, OutOfMemory };
@@ -113,6 +117,7 @@ pub fn validate(m: Manifest) ManifestError!void {
     if (m.webview_url.len > 0) {
         if (!std.mem.startsWith(u8, m.webview_url, "http://") and !std.mem.startsWith(u8, m.webview_url, "https://")) return error.InvalidManifest;
     }
+    if (m.default_plan.len > 64) return error.InvalidManifest;
     for (m.permissions) |code| {
         const t = std.mem.trim(u8, code, " \t");
         if (t.len == 0 or std.mem.indexOfScalar(u8, t, ':') == null) return error.InvalidManifest;
@@ -134,6 +139,7 @@ pub fn validate(m: Manifest) ManifestError!void {
                 if (std.mem.eql(u8, prev.name, mod.name)) return error.InvalidManifest;
             }
             if (std.mem.trim(u8, mod.title, " \t").len == 0) return error.InvalidManifest;
+            if (!std.mem.eql(u8, mod.access, "tenant") and !std.mem.eql(u8, mod.access, "user") and !std.mem.eql(u8, mod.access, "public")) return error.InvalidManifest;
             try validateMenus(mod.menus);
             try validateSettings(mod.settings);
             try validateEvents(mod.events);

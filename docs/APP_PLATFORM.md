@@ -662,3 +662,33 @@ zmodu 有的：
 | 4 | G4 alias + 权限码迁移 | G1-G3 | 中 |
 | 5 | G2 bridge（member/setting/audit 先，payment/coupon 后） | — | 大 |
 | 6 | event bus 接入（先替掉 emitEvent 手写） | zmodu.Application | 中 |
+
+
+## 28. G1 / G3 / G5 已落地（数据面 · access · default_plan）
+
+### G1 — App 私有数据面（per-app SQLite）
+
+- 路径：`<data_dir>/<slug>.db`；`data_dir` = `ZWEQ_APPS_DATA_DIR`，默认 `<install_dir>/.data`。
+- `installer.runMigrations` 用 `zent.sql_sqlite.SQLiteDriver` 打开该库执行 SQL（**不再** `store.execRaw` 进宿主 DB）；
+  `AppMigration` 记录不变。
+- sidecar spawn：clone 父进程 environ（`init.environ_map`）→ **剥掉所有 `ZWEQ_*`** → 注入
+  `ZWEQ_APP_DB`（绝对路径）/`ZWEQ_APP_SLUG`。
+- 删 App：`service.remove` 连 `<slug>.db` / `-wal` / `-shm` 一起删。
+- 闸门：hello 的 `/x/greet/db` 能读自己的 `hello_greet_log`；sidecar 里没有 `ZWEQ_SQLITE_PATH`。
+
+### G3 — module access（public / user / tenant）
+
+- `manifest.modules[].access`：`tenant`（默认，租户 JWT + `apps:use`）| `user`（登录即可）| `public`（C 端匿名，仍需订阅）。
+- public 路径：在 jwt 中间件前包一层 `app_proxy.appPublicJwtBypass`（读 manifest 判断）→ 跳过 JWT；
+  app_proxy 里仍查订阅 / module 状态 / depends_on / 套餐。
+- tenant / user 照旧走 jwt；`user` 只需 `ctx.userIdInt != null`（不查 `apps:use`）。
+- 闸门：gamma（access=public）匿名 200；alpha（access=tenant）匿名 401。
+
+### G5 — default_plan（默认订阅）
+
+- `manifest.default_plan = "auto"`：install 后无有效订阅 → 自动订阅该 plan（不存在则建
+  `price 0 / days 0` 的免费 plan）。
+- `plan.days == 0` → 订阅 `expires_at = 0`（永久）；`upsertPlan` 允许 `days = 0`。
+- 闸门：hello 安装后 detail.subscription.active=true / plan_code=auto / expires_at=0
+  （原先的「手动建 plan + subscribe」两条已删）。
+- 迁移用（手工）：对老租户跑一次 subscribe 等价操作即可（或 SQL 插 AppSubscription expires_at=0）。

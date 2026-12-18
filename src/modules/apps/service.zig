@@ -61,6 +61,8 @@ pub const AppsService = struct {
     task_svc: ?*task_service.TaskService = null,
     /// 包安装根目录（zip 解压到 <install_dir>/<slug>/，默认 data/apps）。
     install_dir: []const u8 = "data/apps",
+    /// App 私有 SQLite 数据目录（<data_dir>/<slug>.db；默认 <install_dir>/.data）。
+    data_dir: []const u8 = "",
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, store: *persist.AppsStore) AppsService {
         return .{ .allocator = allocator, .io = io, .store = store };
@@ -111,12 +113,12 @@ pub const AppsService = struct {
 
     /// 升级已安装的 App（新 zip → 目录切换 → 只跑新增迁移 → 更新 App 行）。
     pub fn upgradePackage(self: *AppsService, tenant_id: i64, slug: []const u8, zip_bytes: []const u8, force: bool) !installer.Outcome {
-        return installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, slug, zip_bytes, self.now(), force);
+        return installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, slug, zip_bytes, self.now(), force);
     }
 
     /// 从 zip 包安装 App（解压 → 迁移 → install_state 状态机）。
     pub fn installPackage(self: *AppsService, tenant_id: i64, zip_bytes: []const u8) !installer.Outcome {
-        return installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, zip_bytes, self.now());
+        return installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, zip_bytes, self.now());
     }
 
     pub fn setStatus(self: *AppsService, tenant_id: i64, slug: []const u8, status: []const u8) AppsError!void {
@@ -137,6 +139,22 @@ pub const AppsService = struct {
                 std.log.warn("[apps] 删除安装目录失败 slug={s} err={s}", .{ slug, @errorName(err) });
             };
         }
+        // 删 App 同时删它的私有数据面（<data_dir>/<slug>.db + WAL 附属文件）。
+        if (self.data_dir.len > 0 and @import("package.zig").isValidSlug(slug)) {
+            const db_path = std.fmt.allocPrint(self.allocator, "{s}/{s}.db", .{ self.data_dir, slug }) catch return;
+            defer self.allocator.free(db_path);
+            std.Io.Dir.cwd().deleteFile(self.io, db_path) catch {};
+            const wal_path = std.fmt.allocPrint(self.allocator, "{s}-wal", .{db_path}) catch null;
+            if (wal_path) |wp| {
+                defer self.allocator.free(wp);
+                std.Io.Dir.cwd().deleteFile(self.io, wp) catch {};
+            }
+            const shm_path = std.fmt.allocPrint(self.allocator, "{s}-shm", .{db_path}) catch null;
+            if (shm_path) |sp| {
+                defer self.allocator.free(sp);
+                std.Io.Dir.cwd().deleteFile(self.io, sp) catch {};
+            }
+        }
     }
 
     pub fn getPlan(self: *AppsService, tenant_id: i64, slug: []const u8, code: []const u8) !?AppPlanRow {
@@ -154,7 +172,7 @@ pub const AppsService = struct {
 
     pub fn upsertPlan(self: *AppsService, tenant_id: i64, slug: []const u8, code: []const u8, title: []const u8, price_cents: i64, days: i64) AppsError!i64 {
         if (std.mem.trim(u8, code, " \t").len == 0) return error.InvalidPlan;
-        if (price_cents < 0 or days <= 0) return error.InvalidPlan;
+        if (price_cents < 0 or days < 0) return error.InvalidPlan; // days == 0 → 永久（免费默认 plan）
         return self.store.upsertPlan(tenant_id, slug, code, title, price_cents, days, self.now()) catch |e| toAppsError(e);
     }
 
@@ -229,13 +247,39 @@ pub const AppsService = struct {
             defer old.free(self.allocator);
             if (subscriptionValid(old, now_ts) and old.expires_at > base) base = old.expires_at;
         }
-        const expires = base + plan.days * 24 * 3600;
+        // days == 0 → 永久（expires_at = 0；与 subscriptionValid 的约定一致）。
+        const expires = if (plan.days == 0) 0 else base + plan.days * 24 * 3600;
         const sub_id = self.store.upsertSubscription(tenant_id, slug, plan_code, "active", now_ts, expires, false, now_ts) catch |e| return toAppsError(e);
         _ = self.store.insertReceipt(tenant_id, slug, plan_code, plan.price_cents, plan.days, note, now_ts) catch |e| return toAppsError(e);
         _ = sub_id;
         self.emitSubscriptionChanged(tenant_id, slug, plan_code, expires);
 
         return self.loadSubscribeResult(tenant_id, slug) catch |e| return toAppsError(e);
+    }
+
+    /// manifest.default_plan：安装后若没有有效订阅 → 自动按此 plan 开通。
+    /// plan 不存在时建 0 元 / days=0 的免费永久 plan（days==0 → expires_at=0 永久）。
+    pub fn autoSubscribeDefault(self: *AppsService, tenant_id: i64, slug: []const u8) void {
+        const app_opt = self.store.getApp(tenant_id, slug) catch return;
+        const app = app_opt orelse return;
+        defer app.free(self.allocator);
+        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch return;
+        defer parsed.deinit();
+        const code = parsed.value.default_plan;
+        if (code.len == 0) return;
+        if (self.isActive(tenant_id, slug) catch false) return;
+        const plan_opt = self.store.getPlan(tenant_id, slug, code) catch null;
+        if (plan_opt) |pl| {
+            pl.free(self.allocator);
+        } else {
+            _ = self.upsertPlan(tenant_id, slug, code, "默认（自动开通）", 0, 0) catch return;
+        }
+        if (self.subscribe(tenant_id, slug, code, "default_plan")) |res| {
+            res.subscription.free(self.allocator);
+            res.receipt.free(self.allocator);
+        } else |err| {
+            std.log.warn("[apps] default_plan 自动订阅失败 slug={s} plan={s} err={s}", .{ slug, code, @errorName(err) });
+        }
     }
 
     /// 首次试用：仅当没有有效订阅且 app.trial_days > 0 时可用。
@@ -539,7 +583,7 @@ pub const AppsService = struct {
         item.free(self.allocator);
         const bytes = try installer.loadMarketPackage(self.allocator, self.io, self.install_dir, slug);
         defer self.allocator.free(bytes);
-        const out = try installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, bytes, self.now());
+        const out = try installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, bytes, self.now());
         self.bumpMarketInstall(slug);
         return out;
     }

@@ -5,6 +5,7 @@ const std = @import("std");
 const manifest_mod = @import("manifest.zig");
 const persist = @import("persistence.zig");
 const pkg = @import("package.zig");
+const zent = @import("zent");
 
 pub const Outcome = struct {
     slug: []u8,
@@ -98,6 +99,7 @@ pub fn install(
     store: *persist.AppsStore,
     tenant_id: i64,
     root: []const u8,
+    data_dir: []const u8,
     zip_bytes: []const u8,
     now: i64,
 ) !Outcome {
@@ -151,7 +153,7 @@ pub fn install(
     _ = try store.setInstallState(tenant_id, slug, "installing", "", now);
 
     // 6) 迁移：migrations/*.sql 按文件名排序执行（已执行过的跳过）
-    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, now) catch |err| {
+    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, data_dir, now) catch |err| {
         _ = store.setInstallState(tenant_id, slug, "failed", @errorName(err), now) catch {};
         std.log.err("[apps] 安装迁移失败 slug={s} err={s}", .{ slug, @errorName(err) });
         return error.InstallFailed;
@@ -177,6 +179,7 @@ pub fn upgrade(
     store: *persist.AppsStore,
     tenant_id: i64,
     root: []const u8,
+    data_dir: []const u8,
     slug_expected: []const u8,
     zip_bytes: []const u8,
     now: i64,
@@ -231,7 +234,7 @@ pub fn upgrade(
 
     _ = try store.setInstallState(tenant_id, slug_expected, "installing", "", now);
 
-    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, now) catch |err| {
+    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, data_dir, now) catch |err| {
         // 回滚：删新目录、旧目录换回、状态恢复 installed（install_error 记下错误名）。
         cwd.deleteTree(io, final_path) catch {};
         if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {};
@@ -291,6 +294,7 @@ fn runMigrations(
     tenant_id: i64,
     slug: []const u8,
     app_dir: []const u8,
+    data_dir: []const u8,
     now: i64,
 ) !usize {
     const cwd = std.Io.Dir.cwd();
@@ -331,6 +335,24 @@ fn runMigrations(
         }
     }.lt);
 
+    if (names.items.len == 0) return 0;
+
+    // App 数据面：每个 App 一个独立 SQLite 文件 <data_dir>/<slug>.db，
+    // 不再把 App 的迁移 execRaw 到宿主 DB（app 碰不到宿主表）。
+    if (data_dir.len == 0) return error.AppDataDirMissing;
+    cwd.createDirPath(io, data_dir) catch |err| {
+        std.log.err("[apps] 建 App 数据目录失败 dir={s} err={s}", .{ data_dir, @errorName(err) });
+        return err;
+    };
+    const db_path = try std.fmt.allocPrint(allocator, "{s}/{s}.db", .{ data_dir, slug });
+    defer allocator.free(db_path);
+    var appdb = zent.sql_sqlite.SQLiteDriver.open(allocator, db_path) catch |err| {
+        std.log.err("[apps] 打开 App 数据库失败 path={s} err={s}", .{ db_path, @errorName(err) });
+        return err;
+    };
+    defer appdb.close();
+    _ = appdb.exec("PRAGMA journal_mode=WAL;", &.{}) catch {};
+
     var applied: usize = 0;
     for (names.items) |name| {
         if (try store.isMigrationApplied(tenant_id, slug, name)) continue;
@@ -341,7 +363,7 @@ fn runMigrations(
         defer allocator.free(stmts);
         if (stmts.len == 0) continue;
         for (stmts) |st| {
-            store.execRaw(st) catch |err| {
+            _ = appdb.exec(st, &.{}) catch |err| {
                 std.log.err("[apps] migration SQL 失败 slug={s} file={s} err={s}", .{ slug, name, @errorName(err) });
                 return err;
             };

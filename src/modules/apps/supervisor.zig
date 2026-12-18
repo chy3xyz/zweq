@@ -23,6 +23,10 @@ pub const Supervisor = struct {
     suppressed: std.ArrayList([]u8) = .empty,
     /// 健康探针间隔（毫秒，默认 15s；连续 3 次失败 → 杀 sidecar 重启）。
     health_interval_ms: u32 = 15_000,
+    /// App 私有 SQLite 数据目录：spawn 时注入 ZWEQ_APP_DB=<data_dir>/<slug>.db。
+    data_dir: []const u8 = "",
+    /// 父进程环境（main 传 init.environ_map）：clone 后剥掉 ZWEQ_*（不泄漏宿主 DB/JWT 等）。
+    environ: ?*const std.process.Environ.Map = null,
 
     pub const Entry = struct {
         sup: *Supervisor,
@@ -326,10 +330,32 @@ fn threadMain(entry: *Supervisor.Entry) void {
             log_file = openAppendFile(p);
         }
 
+        // 数据面 env：ZWEQ_APP_DB / ZWEQ_APP_SLUG；剥掉父进程所有 ZWEQ_*（宿主 DB 路径等）。
+        var child_env: ?std.process.Environ.Map = null;
+        defer if (child_env) |*e| e.deinit();
+        if (sup.data_dir.len > 0 and sup.environ != null) {
+            if (sup.environ.?.clone(sup.allocator)) |cloned| {
+                var envp = cloned;
+                var ei: usize = 0;
+                while (ei < envp.keys().len) {
+                    if (std.mem.startsWith(u8, envp.keys()[ei], "ZWEQ_")) {
+                        _ = envp.swapRemove(envp.keys()[ei]);
+                    } else ei += 1;
+                }
+                if (std.fmt.allocPrint(sup.allocator, "{s}/{s}.db", .{ sup.data_dir, entry.slug })) |db_path| {
+                    defer sup.allocator.free(db_path);
+                    envp.put("ZWEQ_APP_DB", db_path) catch {};
+                } else |_| {}
+                envp.put("ZWEQ_APP_SLUG", entry.slug) catch {};
+                child_env = envp;
+            } else |_| {}
+        }
+
         const spawned_at = zigmodu.time.monotonicNowMilliseconds();
         var child = std.process.spawn(sup.io, .{
             .argv = entry.argv,
             .pgid = 0, // 自成进程组：stop 时 kill(-pid) 连子进程一起收
+            .environ_map = if (child_env) |*e| e else null,
             .stdout = if (log_file) |f| .{ .file = f } else .inherit,
             .stderr = if (log_file) |f| .{ .file = f } else .inherit,
         }) catch |err| {

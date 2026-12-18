@@ -2,6 +2,8 @@
 """hello — 最小多 module 示例 App 的 sidecar（只用标准库）。"""
 
 import json
+import os
+import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -20,6 +22,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/healthz":
             self._json(200, {"ok": True})
+        elif self.path == "/greet/db":
+            # 数据面：宿主注入 ZWEQ_APP_DB（<data_dir>/<slug>.db），迁移跑在这个库上。
+            path = os.environ.get("ZWEQ_APP_DB", "")
+            if not path:
+                self._json(200, {"db": False, "host_env_leaked": "ZWEQ_SQLITE_PATH" in os.environ})
+                return
+            con = sqlite3.connect(path)
+            try:
+                n = con.execute("select count(*) from hello_greet_log").fetchone()[0]
+            finally:
+                con.close()
+            self._json(200, {
+                "db": True,
+                "count": n,
+                "slug": os.environ.get("ZWEQ_APP_SLUG", ""),
+                "host_env_leaked": "ZWEQ_SQLITE_PATH" in os.environ,
+            })
         elif self.path.startswith("/greet"):
             self._json(200, {
                 "message": "hello",

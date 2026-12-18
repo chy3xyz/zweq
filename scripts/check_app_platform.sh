@@ -501,13 +501,13 @@ assert d["install_state"] == "installed" and d["status"] == "active", d
 PY2
 [ $? = 0 ] && ok "detail: install_state=installed / status=active" || bad "detail 状态不对"
 
-python3 - "$DB" <<'PY2'
+python3 - "$TMP/apps-install/.data/pkgapp.db" <<'PY2'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
 rows = con.execute("select name from pkgapp_demo").fetchall()
 assert rows == [("hello",)], rows
 PY2
-[ $? = 0 ] && ok "migration 001_init.sql 已执行" || bad "migration 未执行"
+[ $? = 0 ] && ok "migration 001_init.sql 已执行（app 私有库）" || bad "migration 未执行"
 
 c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg.zip")
 [ "$c" = "409" ] && ok "重复安装 → 409" || bad "重复安装 → $c"
@@ -578,7 +578,7 @@ assert d["version"] == "2.0.0" and d["install_state"] == "installed", d
 PY2
 [ $? = 0 ] && ok "upgrade 后 version=2.0.0 / installed" || bad "upgrade 后 detail 不对"
 
-python3 - "$DB" <<'PY2'
+python3 - "$TMP/apps-install/.data/pkgapp.db" <<'PY2'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
 cols = [r[1] for r in con.execute("pragma table_info(pkgapp_demo)").fetchall()]
@@ -806,7 +806,7 @@ manifest = {
         {"name": "alpha", "title": "Alpha", "menus": [{"label": "Alpha 菜单", "href": "/apps/modapp/alpha", "permission": "read"}],
          "permissions": ["read"], "events": ["alpha.created"], "webview_url": "https://h5.example/modapp/alpha"},
         {"name": "beta", "title": "Beta"},
-        {"name": "gamma", "title": "Gamma", "depends_on": ["beta"]},
+        {"name": "gamma", "title": "Gamma", "depends_on": ["beta"], "access": "public"},
     ],
     "server": {"cmd": f"python3 {install_dir}/modapp/side.py {port}", "health": "/healthz"},
 }
@@ -828,15 +828,16 @@ with zipfile.ZipFile(f"{tmp}/modapp.zip", "w") as z:
 PY
 c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/modapp.zip")
 [ "$c" = "200" ] && ok "安装模块化 App → 200" || bad "安装模块化 App → $c ($(cat "$TMP/out.json"))"
-python3 - "$DB" <<'PY2'
+python3 - "$DB" "$TMP/apps-install/.data/modapp.db" <<'PY2'
 import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-rows = con.execute("select name from sqlite_master where type='table' and name='modapp_alpha'").fetchall()
-assert rows, 'module migration table missing'
-mods = [r[0] for r in con.execute("select module from app_migration where slug='modapp'").fetchall()]
+host = sqlite3.connect(sys.argv[1])
+app = sqlite3.connect(sys.argv[2])
+rows = app.execute("select name from sqlite_master where type='table' and name='modapp_alpha'").fetchall()
+assert rows, 'module migration table missing in app db'
+mods = [r[0] for r in host.execute("select module from app_migration where slug='modapp'").fetchall()]
 assert 'alpha' in mods, mods
 PY2
-[ $? = 0 ] && ok "模块迁移 migrations/alpha/*.sql 执行 + AppMigration.module=alpha" || bad "模块迁移未执行/未记 module"
+[ $? = 0 ] && ok "模块迁移 migrations/alpha/*.sql 执行（app 私有库）+ AppMigration.module=alpha" || bad "模块迁移未执行/未记 module"
 c=$(code "$BASE/api/v1/apps/modapp/modules")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys
@@ -880,6 +881,10 @@ c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
 c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/beta" -H 'Content-Type: application/json' -d '{"enabled":true}')
 c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
 [ "$c" = "200" ] && ok "启用 beta → gamma 200" || bad "启用 beta 后 gamma → $c"
+c=$(curl -s -o "$TMP/out.json" -w '%{http_code}' "$BASE/api/v1/apps/modapp/x/gamma/ping")
+[ "$c" = "200" ] && ok "access=public 的 gamma 匿名可调 → 200" || bad "public module 匿名 → $c"
+c=$(curl -s -o "$TMP/out.json" -w '%{http_code}' "$BASE/api/v1/apps/modapp/x/alpha/ping")
+[ "$c" = "401" ] && ok "access=tenant 的 alpha 匿名 → 401（需登录）" || bad "tenant module 匿名 → $c"
 c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/nope" -H 'Content-Type: application/json' -d '{"enabled":false}')
 [ "$c" = "404" ] && ok "启停未声明 module → 404" || bad "启停未声明 module → $c"
 c=$(code "$BASE/api/v1/admin/nav")
@@ -999,17 +1004,30 @@ python3 scripts/pack_app.py apps/hello --app-dir "$TMP/apps-install/hello" --out
 [ -f "$TMP/pack/hello-1.0.0.zip" ] && ok "pack_app.py 打出 hello-1.0.0.zip" || bad "pack_app.py 失败: $(cat "$TMP/pack.out")"
 c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pack/hello-1.0.0.zip")
 [ "$c" = "200" ] && ok "hello 示例安装 → 200" || bad "hello 示例安装 → $c ($(cat "$TMP/out.json"))"
-python3 - "$DB" <<'PY2'
+python3 - "$TMP/apps-install/.data/hello.db" <<'PY2'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
-assert con.execute("select 1 from sqlite_master where type='table' and name='hello_greet_log'").fetchone(), 'hello_greet_log missing'
+assert con.execute("select 1 from sqlite_master where type='table' and name='hello_greet_log'").fetchone(), 'hello_greet_log missing in app db'
 PY2
-[ $? = 0 ] && ok "hello 的 migrations/greet/*.sql 执行" || bad "hello 迁移未执行"
-c=$(code -X POST "$BASE/api/v1/apps/hello/plans" -H 'Content-Type: application/json' -d '{"code":"free","title":"免费","price_cents":0,"days":30}')
-c=$(code -X POST "$BASE/api/v1/apps/hello/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"free","note":"gate"}')
-[ "$c" = "200" ] && ok "hello 订阅 free → 200" || bad "hello 订阅 → $c ($(cat "$TMP/out.json"))"
+[ $? = 0 ] && ok "hello 的 migrations/greet/*.sql 执行（app 私有库）" || bad "hello 迁移未执行"
+c=$(code "$BASE/api/v1/apps/hello")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+sub = d.get("subscription") or {}
+assert sub.get("active") is True and sub.get("plan_code") == "auto" and sub.get("expires_at") == 0, sub
+PY2
+[ $? = 0 ] && ok "manifest.default_plan → 安装即自动订阅（永久 free plan）" || bad "default_plan 未自动订阅"
 c=$(code "$BASE/api/v1/apps/hello/x/greet/hi")
 [ "$c" = "200" ] && ok "hello /x/greet/hi → 200" || bad "hello 代理 → $c"
+c=$(code "$BASE/api/v1/apps/hello/x/greet/db")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("db") is True and d.get("count") == 0 and d.get("slug") == "hello", d
+assert d.get("host_env_leaked") is False, d
+PY2
+[ $? = 0 ] && ok "sidecar env: ZWEQ_APP_DB 可读自己库 + 宿主 ZWEQ_SQLITE_PATH 已剥离" || bad "ZWEQ_APP_DB 未注入 / 宿主 env 泄漏"
 c=$(code -X POST "$BASE/api/v1/apps/hello/modules/greet" -H 'Content-Type: application/json' -d '{"enabled":false}')
 c=$(code "$BASE/api/v1/apps/hello/x/greet/hi")
 [ "$c" = "403" ] && ok "停用 greet → 403" || bad "停用 greet → $c"

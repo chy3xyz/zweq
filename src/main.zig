@@ -331,8 +331,16 @@ fn mainBody(init: std.process.Init) !void {
     var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
     apps_svc.task_svc = &task_svc; // manifest.events → apps.event.deliver 任务
     apps_svc.install_dir = cfg.apps_install_dir;
+    var apps_data_dir_buf: [1024]u8 = undefined;
+    const apps_data_dir = if (cfg.apps_data_dir.len > 0)
+        cfg.apps_data_dir
+    else
+        try std.fmt.bufPrint(&apps_data_dir_buf, "{s}/.data", .{cfg.apps_install_dir});
+    apps_svc.data_dir = apps_data_dir;
     var apps_supervisor = apps.supervisor.Supervisor.init(allocator, io);
     apps_supervisor.health_interval_ms = cfg.apps_health_interval_ms;
+    apps_supervisor.data_dir = apps_data_dir;
+    apps_supervisor.environ = init.environ_map;
     defer apps_supervisor.deinit();
     std.log.info("[module] built-in modules seeded", .{});
     var payment_store = payment.persistence.PaymentStore.init(allocator, store_env.client);
@@ -797,7 +805,7 @@ fn mainBody(init: std.process.Init) !void {
     var slot: zigmodu.http.CatalogSlot = .{};
     defer slot.deinit();
 
-    try server.addMiddleware(try zigmodu.http.http_middleware.jwtAuthFromCatalogWithPermissions(
+    const jwt_auth_mw = try zigmodu.http.http_middleware.jwtAuthFromCatalogWithPermissions(
         &sec.module,
         &slot,
         catalog_permissions.load,
@@ -814,7 +822,9 @@ fn mainBody(init: std.process.Init) !void {
                 "scalar",
             },
         },
-    ));
+    );
+    // public access 的 app module 路径跳过 JWT（app_proxy 里仍查订阅/module/套餐）。
+    try server.addMiddleware(app_proxy_mw.appPublicJwtBypass(jwt_auth_mw, &apps_svc, default_tenant_id));
     try server.addMiddleware(try zigmodu.http.http_middleware.permissionGateWith(&slot, .{ .mode = .rbac }));
     try server.addMiddleware(mw.tokenVersionGuard(&sec, &store));
     // 租户级模块闸门（P0）：路由目录里的 module 归属 → 查 AppModule.status。

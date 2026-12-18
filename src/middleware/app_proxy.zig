@@ -157,6 +157,46 @@ fn allowByRate(ctx: *http.Context, limiter: *mw_rate.PerIpLimiter) bool {
     };
 }
 
+/// 把 jwt 中间件包一层：app 的 public module 路径
+/// （/api/v1/apps/{slug}/x/{module}/... 且 manifest.modules[].access == "public"）
+/// 跳过 JWT；其余仍走原 jwt 中间件（租户 JWT + apps:use）。
+pub fn appPublicJwtBypass(jwt: http.Middleware, svc: *apps.service.AppsService, default_tenant_id: i64) http.Middleware {
+    const St = struct { jwt: http.Middleware, svc: *apps.service.AppsService, default_tenant_id: i64 };
+    const st = std.heap.page_allocator.create(St) catch return jwt;
+    st.* = .{ .jwt = jwt, .svc = svc, .default_tenant_id = default_tenant_id };
+    return .{ .func = publicJwtFn, .user_data = st };
+}
+
+fn publicJwtFn(ctx: *http.Context, next: http.HandlerFn, ud: ?*anyopaque) anyerror!void {
+    const St = struct { jwt: http.Middleware, svc: *apps.service.AppsService, default_tenant_id: i64 };
+    const st: *St = @ptrCast(@alignCast(ud orelse return next(ctx)));
+    const raw = ctx.raw_path;
+    if (std.mem.startsWith(u8, raw, PREFIX)) {
+        const rest = raw[PREFIX.len..];
+        if (std.mem.indexOfScalar(u8, rest, '/')) |slash| {
+            const slug = rest[0..slash];
+            const after = rest[slash..];
+            if (std.mem.startsWith(u8, after, "/x/")) {
+                const tail = after[3..];
+                const seg_end = std.mem.indexOfAny(u8, tail, "/?") orelse tail.len;
+                const mod_name = tail[0..seg_end];
+                if (st.svc.get(st.default_tenant_id, slug) catch null) |app| {
+                    defer app.free(st.svc.allocator);
+                    if (apps.manifest.parse(ctx.allocator, app.manifest, slug)) |parsed| {
+                        defer parsed.deinit();
+                        for (parsed.value.modules) |mod| {
+                            if (std.mem.eql(u8, mod.name, mod_name) and std.mem.eql(u8, mod.access, "public")) {
+                                return next(ctx);
+                            }
+                        }
+                    } else |_| {}
+                }
+            }
+        }
+    }
+    return st.jwt.func(ctx, next, st.jwt.user_data);
+}
+
 fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
     const raw = ctx.raw_path;
     if (!std.mem.startsWith(u8, raw, PREFIX)) return next(ctx);
@@ -204,12 +244,6 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
         try ctx.sendErrorResponse(402, 402, "未订阅该 App 或订阅已过期，请先开通");
         return;
     }
-    if (!ctx.permissionMatches("apps:use")) {
-        _ = proxy_blocked_total.fetchAdd(1, .monotonic);
-        try ctx.sendErrorResponse(403, 403, "无该 App 的调用权限（apps:use）");
-        return;
-    }
-
     // base_url 出站复核（注册时已校验，防存量数据绕过）。
     if (!State.allow_private_base_url and !url_guard.isAcceptableOutboundUrl(app.base_url)) {
         std.log.warn("[app-proxy] base_url 不在允许出站范围 slug={s}", .{slug});
@@ -228,6 +262,7 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
 
     // module gate：manifest 声明了 modules 时，代理尾部第一段 = module 名；
     // 必须是已声明且已启用的 module（legacy manifest 无 modules → 跳过）。
+    var app_access: []const u8 = "tenant";
     if (apps.manifest.parse(ctx.allocator, app.manifest, slug)) |parsed| {
         defer parsed.deinit();
         if (parsed.value.modules.len > 0) {
@@ -237,6 +272,7 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
             for (parsed.value.modules) |mod| {
                 if (std.mem.eql(u8, mod.name, mod_name)) {
                     declared = true;
+                    app_access = mod.access;
                     break;
                 }
             }
@@ -281,6 +317,22 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
             }
         }
     } else |_| {}
+
+    // 访问模型（原 apps:use 权限闸按 module.access 分流）：
+    //  tenant → 租户 JWT + apps:use；user → 登录即可；public → 匿名可访问（订阅闸门已在上面过）。
+    if (std.mem.eql(u8, app_access, "public")) {
+        // 匿名入口
+    } else if (std.mem.eql(u8, app_access, "user")) {
+        if (ctx.userIdInt(i64) == null) {
+            _ = proxy_blocked_total.fetchAdd(1, .monotonic);
+            try ctx.sendErrorResponse(401, 401, "需要登录");
+            return;
+        }
+    } else if (!ctx.permissionMatches("apps:use")) {
+        _ = proxy_blocked_total.fetchAdd(1, .monotonic);
+        try ctx.sendErrorResponse(403, 403, "无该 App 的调用权限（apps:use）");
+        return;
+    }
 
     // 组装上游 URL：base_url + "/" + tail（tail 已含原查询串）。
     const base = std.mem.trimEnd(u8, app.base_url, "/");
