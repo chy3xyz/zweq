@@ -5,6 +5,7 @@ const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
 const task = @import("common.zig").task;
+const event_hub = apps.event_hub;
 
 test "apps: 注册 → 套餐 → 订阅 → 续期累加到期时间 → 凭证两张" {
     const allocator = std.testing.allocator;
@@ -532,4 +533,125 @@ test "apps: manifest.modules access 校验（tenant|user|public）" {
     defer p2.deinit();
     try std.testing.expectEqualStrings("tenant", p2.value.modules[0].access);
     try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"access\":\"root\"}]}", "x"));
+}
+
+test "apps: zmodu EventRegistry 发布 HostEvent → 订阅者收到（typed union）" {
+    const allocator = std.testing.allocator;
+    var registry = zigmodu.EventRegistry.init(allocator, std.testing.io);
+    defer registry.deinit();
+
+    const Ctx = struct {
+        var captured: ?event_hub.HostEvent = null;
+        fn onEvent(event: event_hub.HostEvent) void {
+            captured = event;
+        }
+    };
+    Ctx.captured = null;
+
+    const bus = try registry.bus(event_hub.HostEvent);
+    try bus.subscribe(Ctx.onEvent);
+
+    bus.publish(.{ .order_paid = .{
+        .tenant_id = 1,
+        .slug = "ev",
+        .order_no = "A1",
+        .amount_cents = 9900,
+        .days = 30,
+    } });
+
+    const got = Ctx.captured orelse return error.TestExpectedEvent;
+    try std.testing.expectEqualStrings("order.paid", event_hub.eventName(got));
+    try std.testing.expectEqual(@as(i64, 1), event_hub.tenantId(got));
+    try std.testing.expectEqualStrings("ev", event_hub.slug(got));
+    const data = try event_hub.dataJson(allocator, got);
+    defer allocator.free(data);
+    try std.testing.expectEqualStrings("{\"slug\":\"ev\",\"order_no\":\"A1\",\"amount_cents\":9900,\"days\":30}", data);
+
+    bus.publish(.{ .subscription_changed = .{
+        .tenant_id = 2,
+        .slug = "ev2",
+        .plan_code = "month",
+        .expires_at = 123,
+    } });
+    const got2 = Ctx.captured.?;
+    try std.testing.expectEqualStrings("subscription.changed", event_hub.eventName(got2));
+    const data2 = try event_hub.dataJson(allocator, got2);
+    defer allocator.free(data2);
+    try std.testing.expectEqualStrings("{\"slug\":\"ev2\",\"plan_code\":\"month\",\"expires_at\":123}", data2);
+
+    bus.publish(.{ .subscription_cancelled = .{ .tenant_id = 2, .slug = "ev2" } });
+    const got3 = Ctx.captured.?;
+    try std.testing.expectEqualStrings("subscription.cancelled", event_hub.eventName(got3));
+    const data3 = try event_hub.dataJson(allocator, got3);
+    defer allocator.free(data3);
+    try std.testing.expectEqualStrings("{}", data3);
+}
+
+test "apps: HostEvent bus → delivery listener 入队 apps.event.deliver（payload 不变）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    var registry = zigmodu.EventRegistry.init(allocator, std.testing.io);
+    defer registry.deinit();
+    const bus = try registry.bus(event_hub.HostEvent);
+    try event_hub.attach(apps.service.AppsService, bus, &svc);
+    defer event_hub.detach(apps.service.AppsService);
+    svc.withEventBus(bus);
+
+    _ = try svc.register(1, .{
+        .slug = "evbus",
+        .name = "evbus",
+        .base_url = "http://127.0.0.1:9100/",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\"]}",
+    });
+    _ = try svc.upsertPlan(1, "evbus", "month", "月付", 9900, 30);
+    const res = try svc.subscribe(1, "evbus", "month", "");
+    defer {
+        res.subscription.free(allocator);
+        res.receipt.free(allocator);
+    }
+
+    var result = try task_store.listTasks(1, 20, "pending");
+    defer result.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), result.items.len);
+    try std.testing.expectEqualStrings("apps.event.deliver", result.items[0].name);
+    try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "\"event\":\"subscription.changed\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "/hooks/subscription.changed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "s3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.items[0].payload, "\\\"plan_code\\\":\\\"month\\\"") != null);
+
+    // 未订阅的 event 不入队（manifest.events 只声明了 subscription.changed）。
+    svc.emitHostEvent(.{ .order_paid = .{
+        .tenant_id = 1,
+        .slug = "evbus",
+        .order_no = "A2",
+        .amount_cents = 100,
+        .days = 1,
+    } });
+    {
+        var after1 = try task_store.listTasks(1, 20, "pending");
+        defer after1.free(allocator);
+        try std.testing.expectEqual(@as(usize, 1), after1.items.len);
+    }
+
+    // 非 active 的 App 不入队。
+    try svc.setStatus(1, "evbus", "disabled");
+    svc.emitHostEvent(.{ .subscription_changed = .{
+        .tenant_id = 1,
+        .slug = "evbus",
+        .plan_code = "month",
+        .expires_at = 0,
+    } });
+    {
+        var after2 = try task_store.listTasks(1, 20, "pending");
+        defer after2.free(allocator);
+        try std.testing.expectEqual(@as(usize, 1), after2.items.len);
+    }
 }

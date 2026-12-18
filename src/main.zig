@@ -485,6 +485,13 @@ fn mainBody(init: std.process.Init) !void {
     defer app.stop();
     const module_count = app.modules.modules.count();
 
+    // Host event bus（zmodu.EventRegistry）：业务发布 typed HostEvent → apps
+    // 订阅者同步匹配 manifest.events → 入队 apps.event.deliver（HTTP 在 task worker）。
+    // 进程内同步、无持久化；durable outbox 尚未接入（docs/APP_PLATFORM.md §27）。
+    const host_event_bus = try app.eventBus(apps.event_hub.HostEvent);
+    try apps.event_hub.attach(apps.service.AppsService, host_event_bus, &apps_svc);
+    apps_svc.withEventBus(host_event_bus);
+
     // ── Background: task dispatcher + scheduled housekeeping ──
     var cleanup_ctx = CleanupCtx{
         .io = io,
@@ -1174,6 +1181,9 @@ fn mainBody(init: std.process.Init) !void {
         allocator.destroy(bus);
         shop_svc.order_paid_bus = null;
     }
+    // 宿主事件 bus 的静态 listener 槽与 service 引用：在 registry 销毁前清掉。
+    apps_svc.event_bus = null;
+    apps.event_hub.detach(apps.service.AppsService);
 }
 
 /// Parse `ZWEQ_CORS_ORIGINS` ("*" or a comma-separated allow-list) into
