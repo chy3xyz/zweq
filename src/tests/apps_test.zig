@@ -768,6 +768,50 @@ test "apps: bridge HMAC 签名向量 / 篡改失败 / 时间窗" {
     try std.testing.expect(!apps.bridge.timestampFresh(1700000000, ""));
 }
 
+test "apps: bridge install token（zqt.* 解析 / 验签 / 篡改 / 错 slug）" {
+    const allocator = std.testing.allocator;
+    const tok = try apps.bridge.buildInstallToken(allocator, "s3cret", 1, "x");
+    defer allocator.free(tok);
+    try std.testing.expectEqualStrings("zqt.1.x.1ac556220a4e63a00d38b8322548d5f561f5ffde1eddec2321c2da7ef786a59d", tok);
+
+    const parsed = apps.bridge.parseInstallToken(tok).?;
+    try std.testing.expectEqual(@as(i64, 1), parsed.tenant_id);
+    try std.testing.expectEqualStrings("x", parsed.slug);
+
+    try std.testing.expect(apps.bridge.verifyInstallToken("s3cret", tok, "x"));
+    try std.testing.expect(!apps.bridge.verifyInstallToken("wrong", tok, "x"));
+    try std.testing.expect(!apps.bridge.verifyInstallToken("s3cret", tok, "y"));
+    try std.testing.expect(!apps.bridge.verifyInstallToken("", tok, "x"));
+
+    const tampered = try allocator.dupe(u8, tok);
+    defer allocator.free(tampered);
+    tampered[tampered.len - 1] = if (tampered[tampered.len - 1] == '0') '1' else '0';
+    try std.testing.expect(!apps.bridge.verifyInstallToken("s3cret", tampered, "x"));
+
+    // 非规范 / 畸形 → 解析失败。
+    try std.testing.expect(apps.bridge.parseInstallToken("") == null);
+    try std.testing.expect(apps.bridge.parseInstallToken("zqt.1.x") == null);
+    try std.testing.expect(apps.bridge.parseInstallToken("zqt.01.x.0000000000000000000000000000000000000000000000000000000000000000") == null);
+    try std.testing.expect(apps.bridge.parseInstallToken("zqt.1.x.zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0") == null);
+
+    // 换 tenant 即不同（tenant 在签名原文里）；同 secret/tenant/slug 的 token 是确定性的。
+    const tok2 = try apps.bridge.buildInstallToken(allocator, "s3cret", 2, "x");
+    defer allocator.free(tok2);
+    try std.testing.expect(apps.bridge.verifyInstallToken("s3cret", tok2, "x"));
+    try std.testing.expect(!std.mem.eql(u8, tok, tok2));
+
+    // Authorization：只认 Bearer zqt.*（scheme 大小写不敏感）；管理端 JWT 等不是安装 token。
+    const hdr = try std.fmt.allocPrint(allocator, "Bearer {s}", .{tok});
+    defer allocator.free(hdr);
+    try std.testing.expectEqualStrings(tok, apps.bridge.bearerInstallToken(hdr).?);
+    const hdr_lower = try std.fmt.allocPrint(allocator, "bearer {s}", .{tok});
+    defer allocator.free(hdr_lower);
+    try std.testing.expectEqualStrings(tok, apps.bridge.bearerInstallToken(hdr_lower).?);
+    try std.testing.expect(apps.bridge.bearerInstallToken("Bearer eyJhbGciOiJIUzI1NiJ9.e30.x") == null);
+    try std.testing.expect(apps.bridge.bearerInstallToken("Basic zqt.1.x.abc") == null);
+    try std.testing.expect(apps.bridge.bearerInstallToken("Bearer ") == null);
+}
+
 test "apps: bridge capability + secret setting key 判定" {
     const caps = [_][]const u8{ "audit.log", "setting.get" };
     try std.testing.expect(apps.bridge.hasCapability(&caps, "audit.log"));

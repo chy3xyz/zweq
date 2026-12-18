@@ -154,7 +154,7 @@ fn jobAppsSupervisor(ctx: ?*anyopaque) void {
     }
     for (rows) |r| {
         if (!std.mem.eql(u8, r.status, "active")) continue;
-        c.sup.autoStart(r.slug, r.manifest, r.base_url) catch |err| switch (err) {
+        c.sup.autoStart(r.slug, r.manifest, r.base_url, r.tenant_id, r.secret) catch |err| switch (err) {
             error.NoServerCmd => {},
             error.InvalidManifest => {},
             error.ShuttingDown => {},

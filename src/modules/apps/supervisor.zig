@@ -10,6 +10,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const manifest_mod = @import("manifest.zig");
+const bridge = @import("bridge.zig");
 
 pub const Supervisor = struct {
     allocator: std.mem.Allocator,
@@ -40,6 +41,8 @@ pub const Supervisor = struct {
         /// 健康探针用：{base_url}{health_path}（base_url 空 → 跳过探活）。
         base_url: []u8 = &.{},
         health_path: []u8 = &.{},
+        /// 宿主注入给 sidecar 的安装 token（ZWEQ_APP_TOKEN）；spawn 时加入子进程 env。
+        install_token: []u8 = &.{},
         monitor: ?std.Thread = null,
     };
 
@@ -82,7 +85,7 @@ pub const Supervisor = struct {
     }
 
     /// 自动拉起（scheduled 领导锁 tick）：被手动 stop 过的 slug 跳过，直到显式 start。
-    pub fn autoStart(self: *Supervisor, slug: []const u8, manifest_json: []const u8, base_url: []const u8) !void {
+    pub fn autoStart(self: *Supervisor, slug: []const u8, manifest_json: []const u8, base_url: []const u8, tenant_id: i64, secret: []const u8) !void {
         {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
@@ -90,7 +93,7 @@ pub const Supervisor = struct {
                 if (std.mem.eql(u8, s, slug)) return;
             }
         }
-        return self.start(slug, manifest_json, base_url);
+        return self.start(slug, manifest_json, base_url, tenant_id, secret);
     }
 
     fn findLocked(self: *Supervisor, slug: []const u8) ?*Entry {
@@ -101,7 +104,8 @@ pub const Supervisor = struct {
     }
 
     /// 启动一个 App 的 sidecar。已在跑 → 直接返回；manifest 无 server.cmd → NoServerCmd。
-    pub fn start(self: *Supervisor, slug: []const u8, manifest_json: []const u8, base_url: []const u8) !void {
+    /// tenant_id + secret 用来生成安装 token（ZWEQ_APP_TOKEN，见 bridge.buildInstallToken）。
+    pub fn start(self: *Supervisor, slug: []const u8, manifest_json: []const u8, base_url: []const u8, tenant_id: i64, secret: []const u8) !void {
         if (self.stopping.load(.monotonic)) return error.ShuttingDown;
 
         self.mutex.lockUncancelable(self.io);
@@ -131,6 +135,9 @@ pub const Supervisor = struct {
         const health_path = try self.allocator.dupe(u8, srv.health);
         errdefer self.allocator.free(health_path);
 
+        const install_token = try bridge.buildInstallToken(self.allocator, secret, tenant_id, slug);
+        errdefer self.allocator.free(install_token);
+
         const entry = try self.allocator.create(Entry);
         errdefer self.allocator.destroy(entry);
         entry.* = .{
@@ -141,11 +148,11 @@ pub const Supervisor = struct {
             .thread = null,
             .base_url = base_copy,
             .health_path = health_path,
+            .install_token = install_token,
         };
 
         entry.thread = std.Thread.spawn(.{}, threadMain, .{entry}) catch |err| {
             self.allocator.free(entry.slug);
-            self.allocator.destroy(entry);
             return err;
         };
         entry.monitor = std.Thread.spawn(.{}, monitorMain, .{entry}) catch null;
@@ -206,6 +213,7 @@ pub const Supervisor = struct {
         self.allocator.free(e.argv);
         if (e.base_url.len > 0) self.allocator.free(e.base_url);
         if (e.health_path.len > 0) self.allocator.free(e.health_path);
+        if (e.install_token.len > 0) self.allocator.free(e.install_token);
         self.allocator.destroy(e);
     }
 
@@ -330,7 +338,8 @@ fn threadMain(entry: *Supervisor.Entry) void {
             log_file = openAppendFile(p);
         }
 
-        // 数据面 env：ZWEQ_APP_DB / ZWEQ_APP_SLUG；剥掉父进程所有 ZWEQ_*（宿主 DB 路径等）。
+        // 数据面 env：ZWEQ_APP_DB / ZWEQ_APP_SLUG / ZWEQ_APP_TOKEN；
+        // 剥掉父进程所有 ZWEQ_*（宿主 DB 路径等）。
         var child_env: ?std.process.Environ.Map = null;
         defer if (child_env) |*e| e.deinit();
         if (sup.data_dir.len > 0 and sup.environ != null) {
@@ -347,6 +356,7 @@ fn threadMain(entry: *Supervisor.Entry) void {
                     envp.put("ZWEQ_APP_DB", db_path) catch {};
                 } else |_| {}
                 envp.put("ZWEQ_APP_SLUG", entry.slug) catch {};
+                if (entry.install_token.len > 0) envp.put("ZWEQ_APP_TOKEN", entry.install_token) catch {};
                 child_env = envp;
             } else |_| {}
         }
