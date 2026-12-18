@@ -794,3 +794,27 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
   例：旧 `shop:read` → 新 `shop:catalog:read` / `shop:trade:read` / …；旧 `shop:write` 同理。
 - 单测：`permission: ensureAppPermissions 迁移旧权限码授权`（operator 角色有 shop:read → 自动获得 shop:catalog:read）。
 - 局限：只做「按角色复制」；单独绑给用户的权限（如果有）不做，管理员仍由 ensureAppPermissions 自动绑定全部新码。
+
+
+## 31. 切换清单：停用旧 shop 路由（待执行 —— 前置还未齐）
+
+前置已就绪：G1/G3/G4/G4b/G5、bridge（audit/setting/user/member.fan/task.enqueue +
+payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus + 同事务 outbox。
+
+**还差**：
+1. 真正的 shop App 包（apps/shop：modules catalog/trade/marketing/content，sidecar 实现 66 条旧路由
+   的等价逻辑）。当前只有 hello 示例。
+2. 写类 bridge 能力：payment 下单/查单、coupon 核销、member_card 开卡/积分、distribution 分佣 …（bridge 目前只读）。
+3. 数据：shop_* 19 张表导出 → app 私有 SQLite → 校验。
+4. 计费：每租户 legacy 免费 plan + subscription（G5 default_plan 机制已备）。
+
+**切换步骤（建议）**：
+1. 打包 apps/shop → 每租户 install（legacy_prefix=/api/v1/shop，default_plan=legacy）→ 旧路径经 app_proxy
+   legacy alias 转 app（`29 已实测）。
+2. 小流量租户验证 bridge / outbox / module 开关。
+3. 客户端（unimp 19 文件 + web 3 页）逐步改 /api/v1/apps/shop/x/<module>/...
+4. 关旧路由：删掉 src/modules/shop 的 routes 注册（schema 最后删）。
+5. 最后：schema 删除 / 数据归档。
+
+**验收**：/api/v1/shop/* 不再落到旧 handler；shop e2e 在 app 上跑通；旧 shop:read → 新码迁移后 operator
+仍可访问；保留回滚开关（卸载 app / 重新启用旧 module）。
