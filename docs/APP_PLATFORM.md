@@ -495,3 +495,57 @@ apps/<slug>/
 - 不进 `zig build`、不进发布二进制；第三方 App 建议放独立仓库（`zweq-app-<slug>`）
 - 示例 `apps/hello`：`modules[0].name = greet` → `GET /api/v1/apps/hello/x/greet/hi`；
   闸门会 `pack → install → migrations/greet 落表 → 订阅 → 代理 200 → 停用 greet 403`
+
+
+## 26. 把 shop 拆进 apps/ 的可行性评估
+
+问：内置的 shop 商城（编译期 zmodu module）能不能整个搬到 apps/shop，变成 App 包？
+
+**结论：不能直接搬（等于重写）；可以按子域渐进拆。先补 3 个底座缺口，再拿最独立的 articles（文章，5 条路由）做切片。**
+
+### 家底（shop 现状）
+
+| 项 | 数 |
+|---|---|
+| 源码 | 20 个 .zig / 7,041 行 |
+| zent schema | 19（ShopCategory … ShopPickupGuard） |
+| 路由 | 66（41 条 `.auth = .public`；20 条 `shop:write`；6 条 `shop:read`） |
+| 子域 | handlers/{catalog,trade,marketing,content}（已 sub-module 化：shop.catalog 等，`24） |
+| 跨模块 import | audit / coupon / distribution / member / member_card / payment / setting / task / user（9 个） |
+| 前端 | web 3 页（Shop、ShopAdmin、ShopOrders）；unimp 19 个文件调 `/api/v1/shop/*` |
+
+### 硬缺口（不补 = 搬不了）
+
+1. **数据访问**：app 侧只有 `migrations/*.sql`（在宿主 DB 里建表）；sidecar 没有 zent / ORM / 查询契约。
+   shop 的 19 张表 + 全部 store 代码在宿主进程内。
+   缺：app 数据契约（per-app DB / scoped DB API / host 查询 API 三选一）。
+2. **宿主服务**：payment（8 处）、member（14）、user（16）、coupon（7）、task（6）、setting（8）、
+   audit（8）、distribution、member_card 全是进程内函数调用 → app 只有 HTTP。
+   缺：给 app 的宿主服务 API（最麻烦的是 payment v3 JSAPI、member 的 fan/openid）。
+3. **访问模型**：app_proxy 只认「租户 JWT + apps:use 权限 + 有效订阅」；
+   shop 的 66 条里 41 条是 `.auth = .public`（C 端匿名/粉丝 token）→ 经 app 代理会 403。
+   缺：app 路由的 public / optional auth 模式。
+4. **前端路径**：`/api/v1/shop/...` → `/api/v1/apps/shop/x/{module}/...`；
+   web 3 页 + unimp 19 文件要改；权限码 `shop:read/shop:write` → apps 派生的 `{slug}:{module}:{action}`。
+5. **订阅语义**：现在 shop 是 module gate（无行 = 可用，所有租户默认有）；变 App 后每租户要
+   AppPlan + AppSubscription（默认免费订阅迁移 / 或全员 402）。
+6. 小项：`account_id`（多公众号）维度、订单超时 task/timer、支付回调、audit entity、老的 shop:read/write 授权数据。
+
+### 建议路径
+
+| 阶段 | 内容 | 规模 |
+|---|---|---|
+| P0 | 底座：app 数据契约 + app public auth 模式 + 宿主服务 API（先 payment） | 大 |
+| P1 | 切片试点 articles（文章）：1 张表 shop_article、5 条路由、只依赖 audit → 独立 apps/shop-article | 小 |
+| P2 | `shop.catalog`（分类/商品/评论/收藏） | 中 |
+| P3 | `shop.marketing` | 中 |
+| P4 | `shop.trade`（购物车/地址/订单/退款/支付）最重，最后 | 大 |
+
+注意 `shop.content` 域还含 aiAssistant / cLogin / outlets / webhook（依赖 AI、member、payment）→ 不能一并搬；
+先把 article 5 条单独拆成 `apps/shop-article` 试点。每步：`apps/shop-<domain>/` 的 manifest module 对应 `24` 的 `shop.<domain>`；过渡期旧路由保留/代理到 app 路径，
+前端逐个切；数据先读旧表再迁。
+
+### 当下的取舍
+
+- **暂不搬**：保留 `24` 的 sub-module gate（按租户停 `shop.catalog` 等）已能实现「部分能力开关」，零风险。
+- 若要验证，先做 P1 的 articles 切片 spike（`apps/shop-content`）。
