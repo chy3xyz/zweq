@@ -31,6 +31,10 @@ pub const HostEvent = union(enum) {
     subscription_changed: SubscriptionChanged,
     subscription_cancelled: SubscriptionCancelled,
     order_paid: OrderPaid,
+    app_installed: AppLifecycle,
+    app_upgraded: AppLifecycle,
+    app_disabled: AppLifecycle,
+    app_enabled: AppLifecycle,
 };
 
 pub const SubscriptionChanged = struct {
@@ -53,12 +57,37 @@ pub const OrderPaid = struct {
     days: i64,
 };
 
+/// App 生命周期事件（app.installed / app.upgraded / app.disabled / app.enabled）。
+/// 在状态迁移成功之后 emit；version 为空串表示取不到 App 行。
+pub const AppLifecycle = struct {
+    tenant_id: i64,
+    slug: []const u8,
+    version: []const u8 = "",
+};
+
+pub const AppLifecycleKind = enum { installed, upgraded, disabled, enabled };
+
+/// service 侧按 kind 构造对应的 HostEvent union 值（统一 data_json 形状）。
+pub fn lifecycleEvent(kind: AppLifecycleKind, tenant_id: i64, slug_value: []const u8, version: []const u8) HostEvent {
+    const e: AppLifecycle = .{ .tenant_id = tenant_id, .slug = slug_value, .version = version };
+    return switch (kind) {
+        .installed => .{ .app_installed = e },
+        .upgraded => .{ .app_upgraded = e },
+        .disabled => .{ .app_disabled = e },
+        .enabled => .{ .app_enabled = e },
+    };
+}
+
 /// 线上事件名（manifest.events 中的字符串 / /hooks/{event} 的 {event}）。
 pub fn eventName(event: HostEvent) []const u8 {
     return switch (event) {
         .subscription_changed => "subscription.changed",
         .subscription_cancelled => "subscription.cancelled",
         .order_paid => "order.paid",
+        .app_installed => "app.installed",
+        .app_upgraded => "app.upgraded",
+        .app_disabled => "app.disabled",
+        .app_enabled => "app.enabled",
     };
 }
 
@@ -67,6 +96,10 @@ pub fn tenantId(event: HostEvent) i64 {
         .subscription_changed => |e| e.tenant_id,
         .subscription_cancelled => |e| e.tenant_id,
         .order_paid => |e| e.tenant_id,
+        .app_installed => |e| e.tenant_id,
+        .app_upgraded => |e| e.tenant_id,
+        .app_disabled => |e| e.tenant_id,
+        .app_enabled => |e| e.tenant_id,
     };
 }
 
@@ -75,7 +108,19 @@ pub fn slug(event: HostEvent) []const u8 {
         .subscription_changed => |e| e.slug,
         .subscription_cancelled => |e| e.slug,
         .order_paid => |e| e.slug,
+        .app_installed => |e| e.slug,
+        .app_upgraded => |e| e.slug,
+        .app_disabled => |e| e.slug,
+        .app_enabled => |e| e.slug,
     };
+}
+
+fn lifecycleJson(allocator: std.mem.Allocator, e: AppLifecycle) ![]u8 {
+    return std.fmt.allocPrint(
+        allocator,
+        "{{\"slug\":\"{s}\",\"version\":\"{s}\"}}",
+        .{ e.slug, e.version },
+    );
 }
 
 /// 旧 emitEvent 的 data_json（逐字节一致；旧实现就是 fmt 拼接，这里原样保留，
@@ -93,6 +138,10 @@ pub fn dataJson(allocator: std.mem.Allocator, event: HostEvent) ![]u8 {
             "{{\"slug\":\"{s}\",\"order_no\":\"{s}\",\"amount_cents\":{d},\"days\":{d}}}",
             .{ e.slug, e.order_no, e.amount_cents, e.days },
         ),
+        .app_installed => |e| lifecycleJson(allocator, e),
+        .app_upgraded => |e| lifecycleJson(allocator, e),
+        .app_disabled => |e| lifecycleJson(allocator, e),
+        .app_enabled => |e| lifecycleJson(allocator, e),
     };
 }
 
@@ -223,6 +272,147 @@ pub fn getOutboxById(
     var e = (try crud.first(store.client.app_event_outbox, .{preds.idEQ(.{ .int = id })})) orelse return null;
     defer store.client.app_event_outbox.deinitRow(&e);
     return try dupOutbox(allocator, e);
+}
+
+/// outbox 状态集合（管理端 status 过滤白名单 / stats 的固定维度）。
+pub const outbox_statuses = [_][]const u8{ "pending", "claimed", "dispatched", "skipped", "failed" };
+
+pub fn isOutboxStatus(status: []const u8) bool {
+    for (outbox_statuses) |st| {
+        if (std.mem.eql(u8, st, status)) return true;
+    }
+    return false;
+}
+
+/// 管理端列表：tenant + slug 过滤，status=null 表示全部；id 倒序（最新在前）。
+pub fn listOutbox(
+    allocator: std.mem.Allocator,
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    slug_value: []const u8,
+    status: ?[]const u8,
+    limit: usize,
+    offset: usize,
+) ![]OutboxRow {
+    const client = store.client;
+    const preds = client.app_event_outbox.predicates;
+    var q = client.app_event_outbox.Query();
+    defer q.deinit();
+    _ = try q.Where(.{
+        preds.tenant_idEQ(.{ .int = tenant_id }),
+        preds.slugEQ(.{ .string = slug_value }),
+    });
+    if (status) |st| {
+        _ = try q.Where(.{preds.statusEQ(.{ .string = st })});
+    }
+    _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderDesc("id")});
+    _ = q.Limit(limit);
+    _ = q.Offset(offset);
+    var found = try q.All();
+    defer client.app_event_outbox.deinitRows(&found);
+    var out = try allocator.alloc(OutboxRow, found.items.len);
+    var n: usize = 0;
+    errdefer {
+        for (out[0..n]) |r| r.free(allocator);
+        allocator.free(out);
+    }
+    for (found.items) |e| {
+        out[n] = try dupOutbox(allocator, e);
+        n += 1;
+    }
+    return out;
+}
+
+/// 列表 total（不随 limit/offset 变化）。
+pub fn countOutbox(
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    slug_value: []const u8,
+    status: ?[]const u8,
+) !i64 {
+    const client = store.client;
+    const preds = client.app_event_outbox.predicates;
+    var q = client.app_event_outbox.Query();
+    defer q.deinit();
+    _ = try q.Where(.{
+        preds.tenant_idEQ(.{ .int = tenant_id }),
+        preds.slugEQ(.{ .string = slug_value }),
+    });
+    if (status) |st| {
+        _ = try q.Where(.{preds.statusEQ(.{ .string = st })});
+    }
+    return try q.Count();
+}
+
+pub const OutboxStats = struct {
+    pending: i64 = 0,
+    claimed: i64 = 0,
+    dispatched: i64 = 0,
+    skipped: i64 = 0,
+    failed: i64 = 0,
+    total: i64 = 0,
+};
+
+/// 按状态聚合（tenant + slug 维度）；固定 5 个状态 + total。
+pub fn outboxStats(store: *persist.AppsStore, tenant_id: i64, slug_value: []const u8) !OutboxStats {
+    const client = store.client;
+    const preds = client.app_event_outbox.predicates;
+    var out: OutboxStats = .{};
+    inline for (outbox_statuses) |st| {
+        var q = client.app_event_outbox.Query();
+        defer q.deinit();
+        _ = try q.Where(.{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug_value }),
+            preds.statusEQ(.{ .string = st }),
+        });
+        const n = try q.Count();
+        @field(out, st) = n;
+        out.total += n;
+    }
+    return out;
+}
+
+pub const ReplayOutcome = enum { replayed, not_found, not_replayable };
+
+/// 重放一条 failed / skipped 的 outbox 行：重置为 pending（attempts=0、available_at=now、
+/// 清空 claim 租约与 last_error / task_id），之后由 pollOutbox 重新认领投递。
+/// 行必须属于 tenant + slug，否则 not_found；其它状态 not_replayable。
+pub fn replayOutbox(
+    store: *persist.AppsStore,
+    tenant_id: i64,
+    slug_value: []const u8,
+    id: i64,
+    now: i64,
+) !ReplayOutcome {
+    const client = store.client;
+    const preds = client.app_event_outbox.predicates;
+    var row = (try crud.first(client.app_event_outbox, .{preds.idEQ(.{ .int = id })})) orelse return .not_found;
+    defer client.app_event_outbox.deinitRow(&row);
+    if (row.tenant_id != tenant_id or !std.mem.eql(u8, row.slug, slug_value)) return .not_found;
+    if (!std.mem.eql(u8, row.status, "failed") and !std.mem.eql(u8, row.status, "skipped")) return .not_replayable;
+    var affected: usize = 0;
+    inline for (.{ "failed", "skipped" }) |from_status| {
+        var upd = client.app_event_outbox.Update();
+        defer upd.deinit();
+        _ = try upd.set("status", .{ .string = "pending" });
+        _ = try upd.setFieldValue("attempts", 0);
+        _ = try upd.setFieldValue("available_at", now);
+        _ = try upd.set("claim_owner", .{ .string = "" });
+        _ = try upd.setFieldValue("claimed_until", 0);
+        _ = try upd.set("last_error", .{ .string = "" });
+        _ = try upd.setFieldValue("task_id", 0);
+        _ = try upd.setFieldValue("updated_at", now);
+        _ = try upd.Where(.{
+            preds.idEQ(.{ .int = id }),
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug_value }),
+            preds.statusEQ(.{ .string = from_status }),
+        });
+        affected += try upd.Save();
+    }
+    if (affected == 0) return .not_replayable;
+    return .replayed;
 }
 
 /// 认领一条到期 pending 行（CAS：UPDATE ... WHERE status='pending' AND

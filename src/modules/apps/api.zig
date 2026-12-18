@@ -80,7 +80,7 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "app-webviews", .handler = http.wrapHandler(Self, webviewList), .meta = .{ .auth = .optional } },
             .{ .method = .GET, .path = "apps/{slug}/logs", .handler = http.wrapHandler(Self, logs), .meta = .{ .permission = "apps:read" } },
         };
-        pub const routes: []const http.RouteSpec(Self) = api_routes ++ @import("bridge.zig").Bridge(Self).routes;
+        pub const routes: []const http.RouteSpec(Self) = api_routes ++ @import("bridge.zig").Bridge(Self).routes ++ @import("outbox_api.zig").OutboxApi(Self).routes;
         pub fn init(svc: *Service, default_tenant_id: i64) Self {
             return .{ .svc = svc, .default_tenant_id = default_tenant_id };
         }

@@ -121,18 +121,23 @@ pub const AppsService = struct {
 
     /// 升级已安装的 App（新 zip → 目录切换 → 只跑新增迁移 → 更新 App 行）。
     pub fn upgradePackage(self: *AppsService, tenant_id: i64, slug: []const u8, zip_bytes: []const u8, force: bool) !installer.Outcome {
-        return installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, slug, zip_bytes, self.now(), force);
+        const out = try installer.upgrade(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, slug, zip_bytes, self.now(), force);
+        self.emitAppLifecycle(tenant_id, out.slug, .upgraded);
+        return out;
     }
 
     /// 从 zip 包安装 App（解压 → 迁移 → install_state 状态机）。
     pub fn installPackage(self: *AppsService, tenant_id: i64, zip_bytes: []const u8) !installer.Outcome {
-        return installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, zip_bytes, self.now());
+        const out = try installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, zip_bytes, self.now());
+        self.emitAppLifecycle(tenant_id, out.slug, .installed);
+        return out;
     }
 
     pub fn setStatus(self: *AppsService, tenant_id: i64, slug: []const u8, status: []const u8) AppsError!void {
         if (!std.mem.eql(u8, status, "active") and !std.mem.eql(u8, status, "disabled")) return error.InvalidPlan;
         const n = self.store.setAppStatus(tenant_id, slug, status, self.now()) catch |e| return toAppsError(e);
         if (n == 0) return error.NotFound;
+        self.emitAppLifecycle(tenant_id, slug, if (std.mem.eql(u8, status, "active")) .enabled else .disabled);
     }
 
     pub fn remove(self: *AppsService, tenant_id: i64, slug: []const u8) AppsError!void {
@@ -206,6 +211,20 @@ pub const AppsService = struct {
         } else {
             self.deliverHostEvent(event);
         }
+    }
+
+    /// 生命周期事件（app.installed / app.upgraded / app.disabled / app.enabled）：
+    /// 在状态迁移成功后调用，读 App 行拿 version（读不到用空串）→ emitHostEvent →
+    /// bus → outbox。manifest.events 未声明该事件时 outbox 行会落在 skipped（可见）。
+    /// 注意：app.disabled 的行在 status=disabled 之后 emit，delivery 的 active 闸门
+    /// 会把它标成 skipped（sidecar 已被停用，不投递；仍可在 outbox 管理列表看到）。
+    fn emitAppLifecycle(self: *AppsService, tenant_id: i64, slug_value: []const u8, kind: event_hub.AppLifecycleKind) void {
+        if (self.store.getApp(tenant_id, slug_value) catch null) |row| {
+            defer row.free(self.allocator);
+            self.emitHostEvent(event_hub.lifecycleEvent(kind, tenant_id, slug_value, row.version));
+            return;
+        }
+        self.emitHostEvent(event_hub.lifecycleEvent(kind, tenant_id, slug_value, ""));
     }
 
     /// bus 订阅者回调入口：写 durable outbox（同一次调用内立即 poll 投递），
@@ -678,6 +697,7 @@ pub const AppsService = struct {
         defer self.allocator.free(bytes);
         const out = try installer.install(self.allocator, self.io, self.store, tenant_id, self.install_dir, self.data_dir, bytes, self.now());
         self.bumpMarketInstall(slug);
+        self.emitAppLifecycle(tenant_id, out.slug, .installed);
         return out;
     }
 
