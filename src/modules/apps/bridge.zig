@@ -21,6 +21,7 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const manifest_mod = @import("manifest.zig");
+const contract = @import("bridge_contract.zig");
 const db_error = @import("../../middleware/db_error.zig");
 const task_service_mod = @import("../task/service.zig");
 const user_service_mod = @import("../user/service.zig");
@@ -362,7 +363,33 @@ pub fn Bridge(comptime Self: type) type {
         pub const routes: []const http.RouteSpec(Self) = &.{
             .{ .method = .POST, .path = "apps/{slug}/bridge/{capability}", .handler = http.wrapHandler(Self, dispatch), .meta = .{ .auth = .public } },
             .{ .method = .GET, .path = "apps/{slug}/bridge/{capability}", .handler = http.wrapHandler(Self, dispatch), .meta = .{ .auth = .public } },
+            // 契约 discovery：{api_version, capabilities:[{name,version,method,idempotent,description}]}
+            .{ .method = .GET, .path = "apps/{slug}/bridge", .handler = http.wrapHandler(Self, discovery), .meta = .{ .auth = .public } },
         };
+
+        const CapabilityDto = struct {
+            name: []const u8,
+            version: u16,
+            method: []const u8,
+            idempotent: bool,
+            description: []const u8,
+        };
+
+        /// GET /api/v1/apps/{slug}/bridge — 契约 discovery（public，无敏感信息）。
+        fn discovery(ctx: *http.Context) !void {
+            var list = std.ArrayList(CapabilityDto).empty;
+            defer list.deinit(ctx.allocator);
+            for (contract.all) |c| {
+                try list.append(ctx.allocator, .{
+                    .name = c.name,
+                    .version = c.version,
+                    .method = @tagName(c.method),
+                    .idempotent = c.idempotent,
+                    .description = c.description,
+                });
+            }
+            try ctx.okValue(.{ .api_version = contract.api_version, .capabilities = list.items });
+        }
 
         fn reject(ctx: *http.Context, status: u16, msg: []const u8) !void {
             try ctx.sendErrorResponse(status, status, msg);
@@ -439,26 +466,23 @@ pub fn Bridge(comptime Self: type) type {
                 return;
             }
 
-            if (std.mem.eql(u8, capability, "audit.log")) {
-                try auditLog(ctx, self, app.id, slug, tenant);
-            } else if (std.mem.eql(u8, capability, "setting.get")) {
-                try settingGet(ctx, self, &parsed.value, tenant);
-            } else if (std.mem.eql(u8, capability, "user.get")) {
-                try userGet(ctx, tenant);
-            } else if (std.mem.eql(u8, capability, "member.fan")) {
-                try memberFan(ctx, tenant);
-            } else if (std.mem.eql(u8, capability, "task.enqueue")) {
-                try taskEnqueue(ctx, tenant, slug);
-            } else if (std.mem.eql(u8, capability, "payment.wallet")) {
-                try paymentWallet(ctx, tenant);
-            } else if (std.mem.eql(u8, capability, "coupon.userlist")) {
-                try couponUserlist(ctx, tenant);
-            } else if (std.mem.eql(u8, capability, "member_card.view")) {
-                try memberCardView(ctx, tenant);
-            } else if (std.mem.eql(u8, capability, "distribution.get")) {
-                try distributionGet(ctx, tenant);
-            } else {
+            // 契约（bridge_contract.all）是 capability 的唯一事实来源；
+            // 这里的 switch 序号必须和 contract.all 的顺序一一对应。
+            const cap_idx = contract.indexOf(capability) orelse {
                 try reject(ctx, 403, "未知的 bridge 能力");
+                return;
+            };
+            switch (cap_idx) {
+                0 => try auditLog(ctx, self, app.id, slug, tenant),
+                1 => try settingGet(ctx, self, &parsed.value, tenant),
+                2 => try userGet(ctx, tenant),
+                3 => try memberFan(ctx, tenant),
+                4 => try taskEnqueue(ctx, tenant, slug),
+                5 => try paymentWallet(ctx, tenant),
+                6 => try couponUserlist(ctx, tenant),
+                7 => try memberCardView(ctx, tenant),
+                8 => try distributionGet(ctx, tenant),
+                else => try reject(ctx, 403, "未知的 bridge 能力"),
             }
         }
 

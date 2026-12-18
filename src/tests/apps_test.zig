@@ -1240,3 +1240,17 @@ test "apps: tx outbox —— completeOrder 缺套餐 → order paid CAS 一起�
     defer freeOutboxRows(allocator, rows);
     try std.testing.expectEqual(@as(usize, 0), rows.len);
 }
+
+test "apps: bridge contract 单一契约源（name 唯一 / find / index）" {
+    const c = apps.bridge_contract;
+    try std.testing.expectEqual(@as(usize, 9), c.all.len);
+    for (c.all, 0..) |cap, i| {
+        try std.testing.expectEqual(i, c.indexOf(cap.name).?);
+        try std.testing.expect(cap.version >= 1);
+        for (c.all[0..i]) |prev| {
+            try std.testing.expect(!std.mem.eql(u8, prev.name, cap.name));
+        }
+    }
+    try std.testing.expect(c.find("audit.log") != null);
+    try std.testing.expect(c.find("nope") == null);
+}

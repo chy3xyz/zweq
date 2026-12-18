@@ -1494,6 +1494,19 @@ assert d.get("code") == 400 and "openid" in (d.get("msg") or ""), d
 PY2
 [ $? = 0 ] && ok "未声明的 trade module 旧路径仍落宿主 shop（400 缺 openid）" || bad "trade 旧路径 → $c ($(cat "$TMP/out.json"))"
 
+c=$(code "$BASE/api/v1/apps/bridgegate/bridge")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+caps = d["capabilities"]
+names = [c["name"] for c in caps]
+assert len(caps) == 9, names
+assert "audit.log" in names and "payment.wallet" in names and "distribution.get" in names
+assert all(c.get("version") == 1 and c.get("method") for c in caps), caps[0]
+assert d.get("api_version"), d
+PY2
+[ $? = 0 ] && ok "bridge 契约 discovery → 9 capability + api_version" || bad "bridge contract discovery 不对"
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done
