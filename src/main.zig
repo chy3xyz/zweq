@@ -719,6 +719,10 @@ fn mainBody(init: std.process.Init) !void {
     apps_api.withPayment(&payment_svc, &setting_store);
     apps_api.withBaseUrlPolicy(cfg.apps_allow_private_base_url);
     apps_api.withPermissionStore(&role_store);
+    // G2 App Bridge v2 能力依赖：user.get / member.fan / task.enqueue。
+    apps.bridge.setUserService(&user_svc);
+    apps.bridge.setFanStore(&fan_store);
+    apps.bridge.setTaskService(&task_svc);
     // App sidecar 自动拉起已改由 scheduled job「apps.supervisor」负责（带 cron_locks 领导锁）。
     var audit_api = audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)).init(&audit_svc, &user_svc);
     var mail_template_api = mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)).init(&template_svc, &user_svc);
