@@ -909,8 +909,7 @@ pub fn AppsApi(comptime Service: type) type {
             }
 
             var sub_dto: ?api_dto.SubscriptionDto = null;
-            // 注意：defer 必须放在函数作用域——放在 if 块里会在 okValue 之前就把
-            // sub 的字符串释放掉（sub_dto 里是借用切片）→ 序列化时 use-after-free。
+            // 注意：defer 必须在函数作用域（if 块里会提前释放 sub 字符串 → sub_dto use-after-free）。
             const sub_opt = self.svc.getSubscription(tid, slug) catch null;
             defer if (sub_opt) |sub| sub.free(self.svc.allocator);
             if (sub_opt) |sub| {
