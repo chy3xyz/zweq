@@ -1254,3 +1254,222 @@ test "apps: bridge contract 单一契约源（name 唯一 / find / index）" {
     try std.testing.expect(c.find("audit.log") != null);
     try std.testing.expect(c.find("nope") == null);
 }
+
+test "apps: 生命周期 HostEvent —— installed/upgraded/disabled/enabled 名称 + data_json" {
+    const allocator = std.testing.allocator;
+    const kinds = [_]event_hub.AppLifecycleKind{ .installed, .upgraded, .disabled, .enabled };
+    const names = [_][]const u8{ "app.installed", "app.upgraded", "app.disabled", "app.enabled" };
+    for (kinds, names) |kind, name| {
+        const ev = event_hub.lifecycleEvent(kind, 7, "life", "2.0.0");
+        try std.testing.expectEqualStrings(name, event_hub.eventName(ev));
+        try std.testing.expectEqual(@as(i64, 7), event_hub.tenantId(ev));
+        try std.testing.expectEqualStrings("life", event_hub.slug(ev));
+        const data = try event_hub.dataJson(allocator, ev);
+        defer allocator.free(data);
+        try std.testing.expectEqualStrings("{\"slug\":\"life\",\"version\":\"2.0.0\"}", data);
+    }
+}
+
+test "apps: outbox admin —— tenant/slug/status 过滤 + stats + replay 重置并重新投递" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "replayapp",
+        .name = "Replay Admin",
+        .version = "1.2.3",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"order.paid\"]}",
+    });
+
+    // 造一条 failed：enqueue → claim → 租约过期回收；重复 8 次到 attempts 上限。
+    const oid = try event_hub.enqueueOutbox(allocator, &store, .{ .order_paid = .{
+        .tenant_id = 1,
+        .slug = "replayapp",
+        .order_no = "A1",
+        .amount_cents = 1,
+        .days = 1,
+    } }, 1000);
+    var now: i64 = 1000;
+    var i: usize = 0;
+    while (i < 8) : (i += 1) {
+        const claimed = (try event_hub.claimNextOutbox(allocator, &store, now, "dead", 60)) orelse
+            return error.TestUnexpectedResult;
+        const until = claimed.claimed_until;
+        const attempts = claimed.attempts;
+        claimed.free(allocator);
+        try std.testing.expectEqual(@as(usize, 1), try event_hub.requeueStaleOutbox(&store, until + 1));
+        if (i < 7) now = until + 1 + event_hub.retryDelaySeconds(attempts);
+    }
+    {
+        const row = (try event_hub.getOutboxById(allocator, &store, oid)) orelse return error.TestUnexpectedResult;
+        defer row.free(allocator);
+        try std.testing.expectEqualStrings("failed", row.status);
+        try std.testing.expectEqual(@as(i64, 8), row.attempts);
+        try std.testing.expect(row.last_error.len > 0);
+    }
+
+    const failed = try event_hub.listOutbox(allocator, &store, 1, "replayapp", "failed", 50, 0);
+    defer freeOutboxRows(allocator, failed);
+    try std.testing.expectEqual(@as(usize, 1), failed.len);
+    try std.testing.expectEqual(oid, failed[0].id);
+    try std.testing.expectEqualStrings("order.paid", failed[0].event);
+    try std.testing.expectEqualStrings("failed", failed[0].status);
+    try std.testing.expectEqual(@as(i64, 8), failed[0].max_attempts);
+    try std.testing.expectEqual(@as(i64, 1), failed[0].tenant_id);
+
+    // tenant / slug 隔离。
+    const other_tenant = try event_hub.listOutbox(allocator, &store, 2, "replayapp", "failed", 50, 0);
+    defer freeOutboxRows(allocator, other_tenant);
+    try std.testing.expectEqual(@as(usize, 0), other_tenant.len);
+    const other_slug = try event_hub.listOutbox(allocator, &store, 1, "otherslug", null, 50, 0);
+    defer freeOutboxRows(allocator, other_slug);
+    try std.testing.expectEqual(@as(usize, 0), other_slug.len);
+
+    const stats_failed = try event_hub.outboxStats(&store, 1, "replayapp");
+    try std.testing.expectEqual(@as(i64, 1), stats_failed.failed);
+    try std.testing.expectEqual(@as(i64, 1), stats_failed.total);
+    try std.testing.expectEqual(@as(i64, 0), stats_failed.pending);
+
+    try std.testing.expectEqual(event_hub.ReplayOutcome.not_found, try event_hub.replayOutbox(&store, 2, "replayapp", oid, 5000));
+    try std.testing.expectEqual(event_hub.ReplayOutcome.not_found, try event_hub.replayOutbox(&store, 1, "otherslug", oid, 5000));
+    try std.testing.expectEqual(event_hub.ReplayOutcome.replayed, try event_hub.replayOutbox(&store, 1, "replayapp", oid, 5000));
+    {
+        const row = (try event_hub.getOutboxById(allocator, &store, oid)) orelse return error.TestUnexpectedResult;
+        defer row.free(allocator);
+        try std.testing.expectEqualStrings("pending", row.status);
+        try std.testing.expectEqual(@as(i64, 0), row.attempts);
+        try std.testing.expectEqual(@as(i64, 5000), row.available_at);
+        try std.testing.expectEqualStrings("", row.claim_owner);
+        try std.testing.expectEqual(@as(i64, 0), row.claimed_until);
+        try std.testing.expectEqualStrings("", row.last_error);
+        try std.testing.expectEqual(@as(i64, 0), row.task_id);
+    }
+    try std.testing.expectEqual(@as(usize, 1), event_hub.pollOutbox(allocator, &store, &task_svc, 5000));
+    {
+        const row = (try event_hub.getOutboxById(allocator, &store, oid)) orelse return error.TestUnexpectedResult;
+        defer row.free(allocator);
+        try std.testing.expectEqualStrings("dispatched", row.status);
+        try std.testing.expectEqual(@as(i64, 1), row.attempts);
+        try std.testing.expect(row.task_id > 0);
+    }
+    // dispatched 不能 replay。
+    try std.testing.expectEqual(event_hub.ReplayOutcome.not_replayable, try event_hub.replayOutbox(&store, 1, "replayapp", oid, 5000));
+
+    // skipped 也可 replay：subscription.changed 未在 manifest.events 中 → 认领后 skipped。
+    const sid = try event_hub.enqueueOutbox(allocator, &store, .{ .subscription_changed = .{
+        .tenant_id = 1,
+        .slug = "replayapp",
+        .plan_code = "month",
+        .expires_at = 0,
+    } }, 6000);
+    try std.testing.expectEqual(@as(usize, 1), event_hub.pollOutbox(allocator, &store, &task_svc, 6000));
+    {
+        const row = (try event_hub.getOutboxById(allocator, &store, sid)) orelse return error.TestUnexpectedResult;
+        defer row.free(allocator);
+        try std.testing.expectEqualStrings("skipped", row.status);
+    }
+    try std.testing.expectEqual(event_hub.ReplayOutcome.replayed, try event_hub.replayOutbox(&store, 1, "replayapp", sid, 6001));
+    const stats_pending = try event_hub.outboxStats(&store, 1, "replayapp");
+    try std.testing.expectEqual(@as(i64, 1), stats_pending.pending);
+    try std.testing.expectEqual(@as(i64, 1), stats_pending.dispatched);
+    try std.testing.expectEqual(@as(i64, 2), stats_pending.total);
+    try std.testing.expect(event_hub.isOutboxStatus("skipped"));
+    try std.testing.expect(!event_hub.isOutboxStatus("bogus"));
+
+    // 最新在前；limit / offset 生效。
+    const all = try event_hub.listOutbox(allocator, &store, 1, "replayapp", null, 50, 0);
+    defer freeOutboxRows(allocator, all);
+    try std.testing.expectEqual(@as(usize, 2), all.len);
+    try std.testing.expectEqual(sid, all[0].id);
+    try std.testing.expectEqual(oid, all[1].id);
+    const limited = try event_hub.listOutbox(allocator, &store, 1, "replayapp", null, 1, 0);
+    defer freeOutboxRows(allocator, limited);
+    try std.testing.expectEqual(@as(usize, 1), limited.len);
+    try std.testing.expectEqual(sid, limited[0].id);
+    const offsetted = try event_hub.listOutbox(allocator, &store, 1, "replayapp", null, 1, 1);
+    defer freeOutboxRows(allocator, offsetted);
+    try std.testing.expectEqual(@as(usize, 1), offsetted.len);
+    try std.testing.expectEqual(oid, offsetted[0].id);
+}
+
+test "apps: 生命周期事件 —— setStatus 成功后 emit：disabled 落 skipped，enabled 投递" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "lifecycle",
+        .name = "Lifecycle",
+        .version = "3.1.4",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"app.enabled\",\"app.disabled\"]}",
+    });
+
+    try svc.setStatus(1, "lifecycle", "disabled");
+    {
+        const rows = try event_hub.listOutbox(allocator, &store, 1, "lifecycle", null, 20, 0);
+        defer freeOutboxRows(allocator, rows);
+        try std.testing.expectEqual(@as(usize, 1), rows.len);
+        try std.testing.expectEqualStrings("app.disabled", rows[0].event);
+        // 状态迁移后 app.status=disabled → delivery 的 active 闸门 → skipped（按设计）。
+        try std.testing.expectEqualStrings("skipped", rows[0].status);
+        try std.testing.expectEqualStrings("{\"slug\":\"lifecycle\",\"version\":\"3.1.4\"}", rows[0].data_json);
+    }
+    {
+        var tasks = try task_store.listTasks(1, 20, "pending");
+        defer tasks.free(allocator);
+        try std.testing.expectEqual(@as(usize, 0), tasks.items.len);
+    }
+
+    try svc.setStatus(1, "lifecycle", "active");
+    {
+        const rows = try event_hub.listOutbox(allocator, &store, 1, "lifecycle", null, 20, 0);
+        defer freeOutboxRows(allocator, rows);
+        try std.testing.expectEqual(@as(usize, 2), rows.len);
+        try std.testing.expectEqualStrings("app.enabled", rows[0].event);
+        try std.testing.expectEqualStrings("dispatched", rows[0].status);
+        try std.testing.expectEqual(@as(i64, 1), rows[0].attempts);
+        try std.testing.expect(rows[0].task_id > 0);
+        try std.testing.expectEqualStrings("app.disabled", rows[1].event);
+        try std.testing.expectEqualStrings("skipped", rows[1].status);
+    }
+    {
+        var tasks = try task_store.listTasks(1, 20, "pending");
+        defer tasks.free(allocator);
+        try std.testing.expectEqual(@as(usize, 1), tasks.items.len);
+        try std.testing.expectEqualStrings("apps.event.deliver", tasks.items[0].name);
+        try std.testing.expect(std.mem.indexOf(u8, tasks.items[0].payload, "\"event\":\"app.enabled\"") != null);
+    }
+
+    // manifest.events 未声明 → 生命周期事件只记 outbox 行，不投递。
+    _ = try svc.register(1, .{
+        .slug = "nocycle",
+        .name = "NoCycle",
+        .version = "1.0.0",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{}",
+    });
+    svc.emitHostEvent(event_hub.lifecycleEvent(.enabled, 1, "nocycle", "1.0.0"));
+    {
+        const rows = try event_hub.listOutbox(allocator, &store, 1, "nocycle", null, 20, 0);
+        defer freeOutboxRows(allocator, rows);
+        try std.testing.expectEqual(@as(usize, 1), rows.len);
+        try std.testing.expectEqualStrings("app.enabled", rows[0].event);
+        try std.testing.expectEqualStrings("skipped", rows[0].status);
+    }
+}

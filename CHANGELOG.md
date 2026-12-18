@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.7.0] - 2026-12-03
 
+### Added
+- **outbox 管理 API（failed / DLQ 可见性 + replay）**：`GET /api/v1/apps/{slug}/outbox?status=failed&limit=50&offset=0`（apps:read）→ `{items:[{id,event,status,attempts,max_attempts,last_error,available_at,created_at,updated_at,task_id}],total,status,limit,offset}`（status 默认 failed；all 全部；非法 → 400）；`GET .../outbox/stats`（apps:read）→ 各状态计数 + total；`POST .../outbox/{id}/replay`（apps:write）仅 failed/skipped → 重置 pending（attempts=0 / available_at=now / claim_owner='' / claimed_until=0 / last_error='' / task_id=0）并立即 pollEventOutbox 快路；其它状态 → 409、跨租户 / 跨 slug → 404。新文件 `outbox_api.zig` 的 routes 追加在 api.zig 的 routes 拼接行（api.zig 保持 1800 行）。单测 206/206。
+- **App 生命周期事件**：`HostEvent` 新增 app.installed / app.upgraded / app.disabled / app.enabled（data_json `{"slug","version"}`）；installPackage / installFromMarket → app.installed、upgradePackage → app.upgraded、setStatus(active) → app.enabled、setStatus(disabled) → app.disabled，全部在成功后经 emitHostEvent → bus → outbox，仍按 manifest.events 订阅 gate。app.disabled 在 status=disabled 后 emit → active 闸门 → outbox skipped（可见、不特判）；app.uninstalled 未做（App 行已删，投递查不到 manifest）。单测 206/206。
+
 ### Fixed
 - **C 端订单接口收紧（IDOR）**：`GET /shop/orders` 在无 `openid` 时此前会退化为“列出该 account 全部订单”；`GET /shop/orders/{id}` 此前不校验订单归属，任意人可按自增 ID 读取地址/openid。现两条链路都改为 **fan JWT openid 优先、query openid 兜底**：列表缺 openid → 400；详情缺 openid → 400、归属不匹配 → 404；token 正常调用保持 200。后台订单管理仍走 `/shop/admin/orders`，不受影响。验证：无 token/错 openid/正确 openid/token 四种矩阵 + 128/128 单测 + C 端 e2e。
 - **shop 核销接口防暴力枚举**（收编两处 TODO(security)）：取货码仅 6 位数字（1e6 空间），原先无限速可被遍历。现双层防护——① 服务层 `PickupGuard`：按订单维度记连续失败，5 次失败锁 15 分钟（零分配定长 64 槽 + 原子自旋锁，无 deinit 负担，进程重启清零可接受；只对「码不匹配」计数，订单状态类失败不含码信息）；核销成功即清零；错误映射为 HTTP 429。② 路由层：`POST /shop/admin/orders/{id}/pickup` 单独套 per-IP 限流（不影响其余 admin 路由）。新增测试：PickupGuard 合成时钟单元行为（冷却窗/重计满/成功复位）+ 服务级「连错 5 次后正确码同样被拒」。

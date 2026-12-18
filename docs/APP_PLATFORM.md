@@ -838,3 +838,38 @@ payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus 
 - 闸门：pack → install → default_plan 自动订阅 → app 路径建文章 → 旧路径 articles 列表/详情可见
   → catalog 列表/详情/categories → 停 catalog 403 / content 200 → 未声明 trade 仍落宿主。
 - 还没做：trade / marketing 路由、content 的 outlets/ai/login/webhooks、旧表数据导出。
+
+## 33. outbox 管理 API + App 生命周期事件
+
+### outbox admin / replay API（`src/modules/apps/outbox_api.zig`）
+
+- `GET /api/v1/apps/{slug}/outbox?status=failed&limit=50&offset=0`（`apps:read`）
+  → `{items:[{id,event,status,attempts,max_attempts,last_error,available_at,created_at,updated_at,task_id}],
+  total,status,limit,offset}`。`status` 默认 `failed`，可选 pending / claimed / dispatched / skipped / failed；
+  `all`（或 `*` / 空串）返回全部，其它值 → 400。只返回该 tenant+slug 的行，id 倒序；
+  limit 1..200（默认 50），offset 默认 0。
+- `GET /api/v1/apps/{slug}/outbox/stats`（`apps:read`）→ `{pending,claimed,dispatched,skipped,failed,total}`。
+- `POST /api/v1/apps/{slug}/outbox/{id}/replay`（`apps:write`）→ `{ok:true,id}`。
+  只允许 `failed` / `skipped`（其它状态 → 409）；行不属于本租户 + URL slug → 404。
+  重置为 `status=pending, attempts=0, available_at=now, claim_owner='', claimed_until=0,
+  last_error='', task_id=0, updated_at=now`，随后立即 `pollEventOutbox()` 快路（定时
+  `apps.event_outbox` job 仍兜底）。同一个 outbox id 继续作为稳定 event_id（app 端幂等）。
+- 路由在 `outbox_api.zig` 的 `OutboxApi(Self).routes`，追加在 api.zig 的 routes 拼接行上
+  （api.zig 仍保持 1800 行）；逻辑在 `event_hub.listOutbox/countOutbox/outboxStats/replayOutbox`。
+
+### App 生命周期事件
+
+- `HostEvent` 新增：`app_installed` → `app.installed`、`app_upgraded` → `app.upgraded`、
+  `app_disabled` → `app.disabled`、`app_enabled` → `app.enabled`。
+  载荷 `AppLifecycle{tenant_id,slug,version}`，data_json = `{"slug":"<slug>","version":"<version>"}`
+  （version 取 App 行；空串 = 取不到）。
+- 触发点（迁移成功之后，`AppsService.emitAppLifecycle` → `emitHostEvent` → bus → outbox）：
+  `installPackage` / `installFromMarket` → app.installed；`upgradePackage` → app.upgraded；
+  `setStatus(active)` → app.enabled；`setStatus(disabled)` → app.disabled。
+  与其它事件一样由 `manifest.events` 订阅匹配 gate（未声明 → outbox 行 skipped）。
+- **已知边界**：`app.disabled` 在 status 已变 disabled 之后 emit，`buildDeliveryPayload` 的
+  active 闸门会让该行 `skipped`（sidecar 也已在停用流程里停掉）——按设计不特判，可在
+  outbox 管理列表 `status=skipped` 看到。`app.installed` / `app.upgraded` / `app.enabled`
+  在 active 状态下发，可正常投递。
+- **未做**：`app.uninstalled` 不 emit —— App 行删除后投递查不到 manifest，无法判断订阅，
+  不为此改投递语义。
