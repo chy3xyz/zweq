@@ -491,3 +491,20 @@ test "apps: plan.modules 写入 / listPlans 返回" {
     try std.testing.expectEqual(@as(usize, 1), plans.len);
     try std.testing.expectEqualStrings("alpha,beta", plans[0].modules);
 }
+
+test "apps: manifest.modules depends_on 校验" {
+    const allocator = std.testing.allocator;
+    const j =
+        \\{"modules": [
+        \\  {"name": "a", "title": "A"},
+        \\  {"name": "b", "title": "B", "depends_on": ["a"]}
+        \\]}
+    ;
+    var p = try apps.manifest.parse(allocator, j, "depapp");
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 1), p.value.modules[1].depends_on.len);
+
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"depends_on\":[\"nope\"]}]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"depends_on\":[\"a\"]}]}", "x"));
+    try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"depends_on\":[\"b\"]},{\"name\":\"b\",\"title\":\"B\",\"depends_on\":[\"a\"]}]}", "x"));
+}

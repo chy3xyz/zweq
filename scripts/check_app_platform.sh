@@ -779,6 +779,7 @@ manifest = {
         {"name": "alpha", "title": "Alpha", "menus": [{"label": "Alpha 菜单", "href": "/apps/modapp/alpha", "permission": "read"}],
          "permissions": ["read"], "events": ["alpha.created"]},
         {"name": "beta", "title": "Beta"},
+        {"name": "gamma", "title": "Gamma", "depends_on": ["beta"]},
     ],
     "server": {"cmd": f"python3 {install_dir}/modapp/side.py {port}", "health": "/healthz"},
 }
@@ -813,8 +814,8 @@ c=$(code "$BASE/api/v1/apps/modapp/modules")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys
 d = json.load(open(sys.argv[1]))["data"]
-assert d["modular"] is True and len(d["items"]) == 2, d
-assert [i["name"] for i in d["items"]] == ["alpha", "beta"], d
+assert d["modular"] is True and len(d["items"]) == 3, d
+assert [i["name"] for i in d["items"]] == ["alpha", "beta", "gamma"], d
 assert all(i["enabled"] for i in d["items"]), d
 PY2
 [ $? = 0 ] && ok "GET modules → alpha/beta enabled，modular=true" || bad "modules 列表不对"
@@ -824,7 +825,7 @@ c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
 [ "$c" = "200" ] && ok "alpha 代理 → 200" || bad "alpha 代理 → $c"
 c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
 [ "$c" = "200" ] && ok "beta 代理 → 200" || bad "beta 代理 → $c"
-c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
+c=$(code "$BASE/api/v1/apps/modapp/x/nosuch/ping")
 [ "$c" = "404" ] && ok "未声明的 module → 404 未知模块" || bad "未声明 module → $c"
 
 c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/alpha" -H 'Content-Type: application/json' -d '{"enabled":false}')
@@ -844,6 +845,14 @@ PY2
 c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/alpha" -H 'Content-Type: application/json' -d '{"enabled":true}')
 c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
 [ "$c" = "200" ] && ok "重新启用 alpha → 代理 200" || bad "重新启用 alpha → $c"
+c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
+[ "$c" = "200" ] && ok "gamma（depends_on beta）→ 200" || bad "gamma → $c"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/beta" -H 'Content-Type: application/json' -d '{"enabled":false}')
+c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
+[ "$c" = "403" ] && ok "beta 停用 → gamma（依赖）403" || bad "gamma 依赖检查 → $c"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/beta" -H 'Content-Type: application/json' -d '{"enabled":true}')
+c=$(code "$BASE/api/v1/apps/modapp/x/gamma/ping")
+[ "$c" = "200" ] && ok "启用 beta → gamma 200" || bad "启用 beta 后 gamma → $c"
 c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/nope" -H 'Content-Type: application/json' -d '{"enabled":false}')
 [ "$c" = "404" ] && ok "启停未声明 module → 404" || bad "启停未声明 module → $c"
 c=$(code "$BASE/api/v1/admin/nav")
@@ -878,6 +887,47 @@ c=$(code -X POST "$BASE/api/v1/apps/modapp/plans" -H 'Content-Type: application/
 c=$(code -X POST "$BASE/api/v1/apps/modapp/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"all","note":"gate"}')
 c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
 [ "$c" = "200" ] && ok "换成 modules 空（全部）的套餐 → beta 200" || bad "全 module 套餐 → $c"
+
+echo "== 升级后 module 集 reconcile（删掉的 module 状态行清掉） =="
+python3 - "$TMP" <<'PY'
+import json, zipfile, sys
+tmp = sys.argv[1]
+port = 38514
+install_dir = f"{tmp}/apps-install"
+manifest = {
+    "slug": "modapp", "name": "模块化 App", "version": "2.0.0", "trial_days": 3,
+    "base_url": f"http://127.0.0.1:{port}", "secret": "s6",
+    "modules": [{"name": "beta", "title": "Beta"}],
+    "server": {"cmd": f"python3 {install_dir}/modapp/side.py {port}", "health": "/healthz"},
+}
+side = '''from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, sys
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True, "path": self.path}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_POST = do_GET
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+'''
+with zipfile.ZipFile(f"{tmp}/modapp2.zip", "w") as z:
+    z.writestr("manifest.json", json.dumps(manifest))
+    z.writestr("side.py", side)
+PY
+c=$(code -X POST "$BASE/api/v1/apps/modapp/upgrade" -H 'Content-Type: application/zip' --data-binary @"$TMP/modapp2.zip")
+[ "$c" = "200" ] && ok "modapp 升级到 2.0.0（modules 只剩 beta）→ 200" || bad "modapp 升级 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/modapp/modules")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert [i["name"] for i in d["items"]] == ["beta"], d
+assert d["items"][0]["enabled"] is True, d
+PY2
+[ $? = 0 ] && ok "升级后 modules=[beta]（alpha 的 AppModuleState 被清）" || bad "reconcile 不对"
+c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
+[ "$c" = "200" ] && ok "升级后 beta 代理 → 200" || bad "升级后 beta 代理 → $c"
+
 
 
 

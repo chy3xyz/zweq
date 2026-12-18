@@ -22,6 +22,8 @@ export interface AppPlanItem {
   title: string
   price_cents: number
   days: number
+  /** 逗号分隔的 module 名；空 = 全部 */
+  modules?: string
 }
 
 export interface AppSubscription {

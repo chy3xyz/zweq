@@ -159,6 +159,7 @@ pub fn install(
 
     _ = try store.setInstallState(tenant_id, slug, "installed", "", now);
     _ = try store.setAppStatus(tenant_id, slug, "active", now);
+    reconcileModuleStates(allocator, store, tenant_id, slug, mp.value.modules);
 
     return .{
         .slug = try allocator.dupe(u8, slug),
@@ -253,6 +254,7 @@ pub fn upgrade(
     );
     _ = try store.setInstallState(tenant_id, slug_expected, "installed", "", now);
     _ = try store.setAppStatus(tenant_id, slug_expected, "active", now);
+    reconcileModuleStates(allocator, store, tenant_id, slug_expected, mp.value.modules);
     if (had_old) cwd.deleteTree(io, backup_path) catch {};
 
     return .{
@@ -260,6 +262,26 @@ pub fn upgrade(
         .files = ex.files,
         .migrations = applied,
     };
+}
+
+/// 安装 / 升级后 reconcile：删掉 manifest 已不存在的 module 的 AppModuleState 行
+/// （新 module 无行 = 默认启用；已 disabled 的保留）。
+fn reconcileModuleStates(allocator: std.mem.Allocator, store: *persist.AppsStore, tenant_id: i64, slug: []const u8, modules: []const manifest_mod.Module) void {
+    const names = store.listModuleStateNames(tenant_id, slug) catch return;
+    defer {
+        for (names) |n| allocator.free(n);
+        allocator.free(names);
+    }
+    for (names) |name| {
+        var keep = false;
+        for (modules) |m| {
+            if (std.mem.eql(u8, m.name, name)) {
+                keep = true;
+                break;
+            }
+        }
+        if (!keep) store.deleteModuleState(tenant_id, slug, name) catch {};
+    }
 }
 
 fn runMigrations(

@@ -47,6 +47,8 @@ pub const Module = struct {
     settings: []const Setting = &.{},
     events: []const []const u8 = &.{},
     webview_url: []const u8 = "",
+    /// 依赖的其它 module 名（必须在 modules 里，且不能成环）。
+    depends_on: []const []const u8 = &.{},
 };
 
 pub const Manifest = struct {
@@ -142,8 +144,46 @@ pub fn validate(m: Manifest) ManifestError!void {
             if (mod.webview_url.len > 0) {
                 if (!std.mem.startsWith(u8, mod.webview_url, "http://") and !std.mem.startsWith(u8, mod.webview_url, "https://")) return error.InvalidManifest;
             }
+            for (mod.depends_on) |dep| {
+                if (std.mem.eql(u8, dep, mod.name)) return error.InvalidManifest;
+                var dep_found = false;
+                for (m.modules) |other| {
+                    if (std.mem.eql(u8, other.name, dep)) {
+                        dep_found = true;
+                        break;
+                    }
+                }
+                if (!dep_found) return error.InvalidManifest;
+            }
+        }
+        if (hasDependencyCycle(m)) return error.InvalidManifest;
+    }
+}
+
+fn hasDependencyCycle(m: Manifest) bool {
+    for (m.modules, 0..) |mod, idx| {
+        var path: [32][]const u8 = undefined;
+        path[0] = mod.name;
+        if (depDfs(m, idx, &path, 0)) return true;
+    }
+    return false;
+}
+
+fn depDfs(m: Manifest, idx: usize, path: *[32][]const u8, depth: usize) bool {
+    if (depth >= 31) return true;
+    for (m.modules[idx].depends_on) |dep| {
+        for (path[0 .. depth + 1]) |p| {
+            if (std.mem.eql(u8, p, dep)) return true;
+        }
+        for (m.modules, 0..) |other, oi| {
+            if (std.mem.eql(u8, other.name, dep)) {
+                path[depth + 1] = dep;
+                if (depDfs(m, oi, path, depth + 1)) return true;
+                break;
+            }
         }
     }
+    return false;
 }
 
 /// modules → 扁平视图（原地写入 parsed.value；数组分配在 parsed.arena）。

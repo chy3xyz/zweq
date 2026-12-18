@@ -318,6 +318,14 @@ function Apps() {
   const [planDays, setPlanDays] = createSignal(30);
   const [planModules, setPlanModules] = createSignal('');
 
+  const openEditPlan = (p: AppPlanItem) => {
+    setPlanCode(p.code);
+    setPlanTitle(p.title);
+    setPlanPrice(p.price_cents);
+    setPlanDays(p.days);
+    setPlanModules(p.modules ?? '');
+  };
+
   const doAddPlan = async () => {
     const d = detail();
     if (!d || busy())
@@ -653,7 +661,7 @@ function Apps() {
               <div class="space-y-3">
                 <table class="table table-sm">
                   <thead>
-                    <tr><th>code</th><th>标题</th><th>价格（分）</th><th>天数</th><th /></tr>
+                    <tr><th>code</th><th>标题</th><th>价格（分）</th><th>天数</th><th>modules</th><th /></tr>
                   </thead>
                   <tbody>
                     <For each={plans()}>
@@ -663,9 +671,13 @@ function Apps() {
                           <td>{p.title}</td>
                           <td>{p.price_cents}</td>
                           <td>{p.days}</td>
+                          <td class="font-mono text-xs">{p.modules ? p.modules : '全部'}</td>
                           <td>
                             <button type="button" class="btn btn-ghost btn-xs" disabled={busy()} onClick={() => void doSubscribe(p.code)}>
                               订阅
+                            </button>
+                            <button type="button" class="btn btn-ghost btn-xs" onClick={() => openEditPlan(p)}>
+                              编辑
                             </button>
                           </td>
                         </tr>

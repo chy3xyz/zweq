@@ -419,3 +419,16 @@ manifest 声明了 `modules` 时，代理尾部第一段 = module 名（`/x/{mod
 
 **管理端**：App 详情新增「模块」页签（列表 + 启用/停用按钮，legacy manifest 提示未声明 modules）；
 套餐表单加 §modules§ 输入框。
+
+
+### 多 module 补充
+
+- **升级 reconcile**：install/upgrade 成功后把 manifest 已不存在的 module 的 AppModuleState 行删掉
+  （新 module 无行 = 默认启用；已 disabled 的保留）。
+- 管理端「套餐」表新增 modules 列（空显示「全部」）与「编辑」按钮（回填表单：code/title/price/days/modules → 保存）。
+
+### module 依赖（depends_on）
+
+- manifest.modules[].depends_on: ["beta"] —— 必须引用已声明的 module、不能自依赖、不能成环（否则 400）。
+- app_proxy gate：目标 module 已启用后，再查其直接依赖的 AppModuleState —— 任一依赖被停用 → 403 依赖的模块未启用。
+- 套餐授权不做依赖展开（plan.modules 直接写要放行的 module）。

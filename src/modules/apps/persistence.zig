@@ -1177,4 +1177,37 @@ pub const AppsStore = struct {
             preds.slugEQ(.{ .string = slug }),
         });
     }
+
+    /// 该 App 所有 AppModuleState.module 名字（升级后清理已删 module 用）。
+    pub fn listModuleStateNames(self: *AppsStore, tenant_id: i64, slug: []const u8) ![][]u8 {
+        var q = self.client.app_module_state.Query();
+        defer q.deinit();
+        const preds = self.client.app_module_state.predicates;
+        _ = try q.Where(.{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+        });
+        var paged = try q.paged(1, 200);
+        defer paged.deinit();
+        var out = try self.allocator.alloc([]u8, paged.items.items.len);
+        var n: usize = 0;
+        errdefer {
+            for (out[0..n]) |x| self.allocator.free(x);
+            self.allocator.free(out);
+        }
+        for (paged.items.items) |e| {
+            out[n] = try self.allocator.dupe(u8, e.module);
+            n += 1;
+        }
+        return out;
+    }
+
+    pub fn deleteModuleState(self: *AppsStore, tenant_id: i64, slug: []const u8, module_name: []const u8) !void {
+        const preds = self.client.app_module_state.predicates;
+        _ = try crud.delete(self.client.app_module_state, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.moduleEQ(.{ .string = module_name }),
+        });
+    }
 };

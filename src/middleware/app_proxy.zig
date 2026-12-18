@@ -252,6 +252,21 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
                 return;
             }
 
+            // depends_on：依赖的 module 也必须启用（只查直接依赖；manifest 已校验无环）。
+            for (parsed.value.modules) |mm| {
+                if (std.mem.eql(u8, mm.name, mod_name)) {
+                    for (mm.depends_on) |dep| {
+                        const dep_enabled = svc.isModuleEnabled(tid, slug, dep) catch true;
+                        if (!dep_enabled) {
+                            _ = proxy_blocked_total.fetchAdd(1, .monotonic);
+                            try ctx.sendErrorResponse(403, 403, "依赖的模块未启用");
+                            return;
+                        }
+                    }
+                    break;
+                }
+            }
+
             // 套餐是否包含该 module：plan.modules 逗号分隔，空 = 全部；找不到 plan（如 trial）→ 放行。
             if (svc.getSubscription(tid, slug) catch null) |sub| {
                 defer sub.free(svc.allocator);
