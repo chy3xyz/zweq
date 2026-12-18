@@ -842,13 +842,13 @@ payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus 
 
 ## 33. Bridge 契约单一来源 + discovery
 
-- `src/modules/apps/bridge_contract.zig`：9 个 capability 的
+- `src/modules/apps/bridge_contract.zig`：10 个 capability 的（§36 追加 bridge.batch）
   name / version / method / idempotent / description 只定义一份。
-- `bridge.zig` 的 dispatch 改成 `contract.indexOf(cap)→ switch(cap_idx)`（不再是 9 个 if-else 字符串比较）；
+- `bridge.zig` 的 dispatch 改成 `contract.indexOf(cap)→ switch(cap_idx)`（不再是一长串 if-else 字符串比较）；
   加能力 = 改 contract 表 + switch 加一个 case。
 - `GET /api/v1/apps/{slug}/bridge` → discovery（public，无敏感信息）：
   `{api_version, capabilities:[{name,version,method,idempotent,description}]}`。
-- 单测：contract 的 name 唯一 / indexOf / find；闸门：discovery 返回 9 capability + api_version。
+- 单测：contract 的 name 唯一 / indexOf / find；闸门：discovery 返回 10 capability + api_version。
 - 后续（按业界对标）：安装级 token（ZWEQ_APP_TOKEN Bearer）、outbox replay/DLQ、
   lifecycle events、bridge.batch / cursor / Idempotency-Key。
 ## 34. App Bridge installation token（ZWEQ_APP_TOKEN）
@@ -905,3 +905,41 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
   在 active 状态下发，可正常投递。
 - **未做**：`app.uninstalled` 不 emit —— App 行删除后投递查不到 manifest，无法判断订阅，
   不为此改投递语义。
+
+## 36. Bridge：bridge.batch / Idempotency-Key / coupon.userlist cursor
+
+### bridge.batch（contract 第 10 个 capability，index 9）
+
+- `POST /api/v1/apps/{slug}/bridge/bridge.batch`（同一套 HMAC 四头或 `zqt.` 安装 token；
+  `manifest.bridge` 必须声明 `bridge.batch`，否则 403）。
+- body：`{"calls":[{"capability":"user.get","query":"id=1"},{"capability":"audit.log","body":{...}}]}`；
+  `query` 是原始查询串（不带 `?`）；`body` 只对 POST 能力有效，必须是 JSON 对象（原样转给子调用）。
+  最多 20 条（超了整体 400）；`calls` 缺省 → `{"results":[]}`。请求体不是合法 JSON → 整体 400。
+- 响应：`{"results":[{"capability":"user.get","status":200,"body":<解析后的 JSON；解析不了是字符串>}, ...]}`，
+  顺序 = 请求顺序。子调用任一失败只体现在该条的 `status`（4xx/5xx/本地拒绝），整体仍 200
+  （只要 batch 本身合法）。
+- 执行：按能力契约里的 method 走本机回环 HTTP `http://<Host>/api/v1/apps/{slug}/bridge/{capability}`，
+  用 app.secret 重新计算 HMAC 四头（不是调用方 token）→ 同一个 dispatch 再走一遍认证 / 白名单 / 契约 switch。
+- 本地拒绝（per-result，不发 HTTP）：`bridge.batch` 自己（不允许递归，400）、未知 capability（400）、
+  未在 manifest.bridge 声明（403）、GET 能力带 body / 非对象 body / query 过长（400）。
+- discovery 现在 10 个 capability（bridge.batch 在最后，method POST，idempotent false）。
+
+### Idempotency-Key（写能力）
+
+- 写能力（contract.idempotent == false）：`audit.log`、`task.enqueue` 接受 `Idempotency-Key` 请求头
+  （trim 后 1..128 字节，否则 400）；读能力忽略该头。
+- 首次成功执行后，把响应 `data` JSON 存进新表 `AppBridgeIdempotency`（tenant_id, slug, capability,
+  key, result_json）。同 key 再调 → 不再执行 handler，直接回放同一 `data`，并带响应头
+  `X-Idempotency-Replay: 1`。
+- 维度 = (tenant, slug, capability, key)；同一个 key 换个 capability / 租户不会串。校验失败 / 未成功的
+  调用不存（不会把一次 400 的尝试锁死）。
+- 未做：没有 TTL / 清理任务（行一直留着）；并发同 key 两个请求都未命中时会各自执行一次（先查后写，
+  无唯一索引）；batch 的调用项没有 Idempotency-Key 字段。
+
+### coupon.userlist cursor（不改旧语义）
+
+- 可选 `cursor` 查询参数（不透明字符串，编码下一页页号 `p<page>`）；带 cursor 时用 cursor 的页号
+  （不能同时带 `page` → 400）；`cursor` 非法 → 400。
+- 响应总是多一个 `next_cursor`：还有下一页时是下一页的 token，否则 `null`。
+- 不带 cursor 时行为完全不变（page/page_size + created_at DESC；response 只是多了 next_cursor 字段）。
+- 这是 page-number cursor（稳定性与旧 page 语义一致），不是 id cursor。

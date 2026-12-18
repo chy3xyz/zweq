@@ -6,7 +6,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../../schema.zig");
 
-const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating, model.AppModuleState, model.AppEventOutbox });
+const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating, model.AppModuleState, model.AppEventOutbox, model.AppBridgeIdempotency });
 pub const infos = graph.types;
 pub const Client = schema.Client;
 
@@ -406,6 +406,10 @@ pub const AppsStore = struct {
         {
             const preds = self.client.app_event_outbox.predicates;
             _ = try crud.delete(self.client.app_event_outbox, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
+        }
+        {
+            const preds = self.client.app_bridge_idempotency.predicates;
+            _ = try crud.delete(self.client.app_bridge_idempotency, .{ preds.tenant_idEQ(.{ .int = tenant_id }), preds.slugEQ(.{ .string = slug }) });
         }
     }
 
@@ -1258,5 +1262,49 @@ pub const AppsStore = struct {
             preds.slugEQ(.{ .string = slug }),
             preds.moduleEQ(.{ .string = module_name }),
         });
+    }
+
+    // ── Bridge Idempotency-Key 缓存（tenant × slug × capability × key）──
+
+    pub const IdempotencyRow = struct {
+        id: i64,
+        result_json: []const u8,
+        created_at: i64,
+
+        pub fn free(self: IdempotencyRow, allocator: std.mem.Allocator) void {
+            allocator.free(self.result_json);
+        }
+    };
+
+    /// 命中已存的写能力响应 data JSON；没有 → null。
+    pub fn getIdempotency(self: *AppsStore, tenant_id: i64, slug: []const u8, capability: []const u8, key: []const u8) !?IdempotencyRow {
+        const preds = self.client.app_bridge_idempotency.predicates;
+        var e = (try crud.first(self.client.app_bridge_idempotency, .{
+            preds.tenant_idEQ(.{ .int = tenant_id }),
+            preds.slugEQ(.{ .string = slug }),
+            preds.capabilityEQ(.{ .string = capability }),
+            preds.keyEQ(.{ .string = key }),
+        })) orelse return null;
+        defer self.client.app_bridge_idempotency.deinitRow(&e);
+        return .{
+            .id = e.id,
+            .result_json = try self.allocator.dupe(u8, e.result_json),
+            .created_at = e.created_at orelse 0,
+        };
+    }
+
+    /// 记下写能力第一次成功执行的响应 data JSON。
+    pub fn putIdempotency(self: *AppsStore, tenant_id: i64, slug: []const u8, capability: []const u8, key: []const u8, result_json: []const u8, now: i64) !i64 {
+        var row = try crud.create(self.client.app_bridge_idempotency, .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .capability = capability,
+            .key = key,
+            .result_json = result_json,
+            .created_at = now,
+            .updated_at = now,
+        });
+        defer self.client.app_bridge_idempotency.deinitRow(&row);
+        return row.id;
     }
 };

@@ -191,3 +191,19 @@ pub const AppEventOutbox = Schema("AppEventOutbox", .{
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
+
+/// App Bridge 写能力的 Idempotency-Key 缓存。
+///
+/// 一条 (tenant_id, slug, capability, key) 对应第一次成功执行的响应 data JSON；
+/// 同 key 再次调用直接回放，不再执行副作用。查找/写入在 bridge.zig 里做
+/// （先查后写，唯一性由代码保证，不加 DB 唯一索引）。
+pub const AppBridgeIdempotency = Schema("AppBridgeIdempotency", .{
+    .fields = &.{
+        field.Int("tenant_id").Default(1),
+        field.String("slug"),
+        field.String("capability"),
+        field.String("key"),
+        field.String("result_json").Default("{}"),
+    },
+    .mixins = &.{zent.core.mixin.TimeMixin},
+});

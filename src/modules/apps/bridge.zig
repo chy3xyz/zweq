@@ -247,6 +247,19 @@ pub fn setDistributionService(svc: anytype) void {
 pub const PageQuery = struct { page: usize = 1, page_size: usize = 20 };
 pub const MAX_BRIDGE_PAGE_SIZE: usize = 100;
 
+/// coupon.userlist 的不透明游标：编码下一页页码（"p<page>"）。
+/// 不带 cursor 时保持原 page/page_size 语义（created_at DESC）；带 cursor 时覆盖 page。
+pub fn parseCouponCursor(text: []const u8) ?usize {
+    if (text.len < 2 or text[0] != 'p') return null;
+    const p = std.fmt.parseInt(usize, text[1..], 10) catch return null;
+    if (p == 0) return null;
+    return p;
+}
+
+pub fn encodeCouponCursor(allocator: std.mem.Allocator, page: usize) ![]u8 {
+    return std.fmt.allocPrint(allocator, "p{d}", .{page});
+}
+
 /// 可选 page / page_size：缺省 1 / 20；非法（空串、非整数、0、超上限）→ null → 400。
 pub fn parsePageQuery(page_text: ?[]const u8, page_size_text: ?[]const u8) ?PageQuery {
     var out: PageQuery = .{};
@@ -444,6 +457,34 @@ const TaskEnqueueReq = struct {
     delay_seconds: ?i64 = null,
 };
 
+pub const MAX_BATCH_CALLS: usize = 20;
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+
+/// bridge.batch 单条调用：capability 必填；query 是原始查询串（不含 '?'）；
+/// body 只对 POST 能力有效（JSON 对象，原样转给子调用）。
+const BatchCall = struct {
+    capability: []const u8 = "",
+    query: ?[]const u8 = null,
+    body: ?std.json.Value = null,
+};
+
+const BatchReq = struct {
+    calls: []const BatchCall = &.{},
+};
+
+const BatchResult = struct {
+    capability: []const u8,
+    status: u16,
+    body: std.json.Value,
+};
+
+/// Idempotency-Key 头值：trim 后 1..128 字节；空/过长 → null（400）。
+pub fn parseIdempotencyKey(raw: []const u8) ?[]const u8 {
+    const k = std.mem.trim(u8, raw, " \t");
+    if (k.len == 0 or k.len > MAX_IDEMPOTENCY_KEY_BYTES) return null;
+    return k;
+}
+
 pub fn Bridge(comptime Self: type) type {
     return struct {
         pub const routes: []const http.RouteSpec(Self) = &.{
@@ -588,21 +629,44 @@ pub fn Bridge(comptime Self: type) type {
                 try reject(ctx, 403, "未知的 bridge 能力");
                 return;
             };
+            // 写型能力（contract.idempotent == false）的 Idempotency-Key：
+            // 命中 (tenant, slug, capability, key) → 原样回放第一次成功响应的 data JSON。
+            var idem_key: ?[]const u8 = null;
+            if (!contract.all[cap_idx].idempotent) {
+                if (ctx.header("Idempotency-Key")) |raw_key| {
+                    const key = parseIdempotencyKey(raw_key) orelse {
+                        try reject(ctx, 400, "Idempotency-Key 不合法");
+                        return;
+                    };
+                    const hit = self.svc.store.getIdempotency(tenant, slug, capability, key) catch |err| {
+                        try db_error.sendDbError(ctx, err);
+                        return;
+                    };
+                    if (hit) |row| {
+                        defer row.free(self.svc.store.allocator);
+                        ctx.setHeader("X-Idempotency-Replay", "1") catch {};
+                        try ctx.ok(row.result_json);
+                        return;
+                    }
+                    idem_key = key;
+                }
+            }
             switch (cap_idx) {
-                0 => try auditLog(ctx, self, app.id, slug, tenant),
+                0 => try auditLog(ctx, self, app.id, slug, tenant, idem_key),
                 1 => try settingGet(ctx, self, &parsed.value, tenant),
                 2 => try userGet(ctx, tenant),
                 3 => try memberFan(ctx, tenant),
-                4 => try taskEnqueue(ctx, tenant, slug),
+                4 => try taskEnqueue(ctx, self, tenant, slug, idem_key),
                 5 => try paymentWallet(ctx, tenant),
                 6 => try couponUserlist(ctx, tenant),
                 7 => try memberCardView(ctx, tenant),
                 8 => try distributionGet(ctx, tenant),
+                9 => try bridgeBatch(ctx, self, slug, tenant, &parsed.value, app.secret),
                 else => try reject(ctx, 403, "未知的 bridge 能力"),
             }
         }
 
-        fn auditLog(ctx: *http.Context, self: *Self, app_id: i64, slug: []const u8, tenant: i64) !void {
+        fn auditLog(ctx: *http.Context, self: *Self, app_id: i64, slug: []const u8, tenant: i64, idem_key: ?[]const u8) !void {
             if (ctx.method != .POST) {
                 try reject(ctx, 405, "audit.log 需要 POST");
                 return;
@@ -631,7 +695,7 @@ pub fn Bridge(comptime Self: type) type {
             }
             const actor = std.fmt.allocPrint(ctx.allocator, "app:{s}", .{slug}) catch return error.OutOfMemory;
             audit.log(0, actor, action, "app", app_id, parsed.value.detail, http.RequestUtil.getRealIp(ctx), true, tenant);
-            try ctx.okValue(.{ .logged = true, .action = action });
+            try finishWrite(ctx, self, tenant, slug, "audit.log", idem_key, .{ .logged = true, .action = action });
         }
 
         fn settingGet(ctx: *http.Context, self: *Self, m: *const manifest_mod.Manifest, tenant: i64) !void {
@@ -753,7 +817,7 @@ pub fn Bridge(comptime Self: type) type {
             try ctx.okValue(.{ .id = row.id, .openid = row.openid, .nickname = row.nickname, .subscribed = row.subscribed, .points = row.points });
         }
 
-        fn taskEnqueue(ctx: *http.Context, tenant: i64, slug: []const u8) !void {
+        fn taskEnqueue(ctx: *http.Context, self: *Self, tenant: i64, slug: []const u8, idem_key: ?[]const u8) !void {
             if (ctx.method != .POST) {
                 try reject(ctx, 405, "task.enqueue 需要 POST");
                 return;
@@ -790,7 +854,122 @@ pub fn Bridge(comptime Self: type) type {
                 try db_error.sendDbError(ctx, err);
                 return;
             };
-            try ctx.okValue(.{ .id = id, .name = parsed.value.name, .delay_seconds = delay, .available_at = available_at });
+            try finishWrite(ctx, self, tenant, slug, "task.enqueue", idem_key, .{ .id = id, .name = parsed.value.name, .delay_seconds = delay, .available_at = available_at });
+        }
+
+        /// 写能力成功响应的统一出口：带 Idempotency-Key → 先存 data JSON，再返回同一份 data。
+        fn finishWrite(ctx: *http.Context, self: *Self, tenant: i64, slug: []const u8, capability: []const u8, idem_key: ?[]const u8, value: anytype) !void {
+            if (idem_key) |key| {
+                const json = try std.json.Stringify.valueAlloc(ctx.allocator, value, .{});
+                const now = zigmodu.time.wallClockSeconds(self.svc.io);
+                if (self.svc.store.putIdempotency(tenant, slug, capability, key, json, now)) |_| {} else |err| {
+                    std.log.warn("[bridge] Idempotency-Key 存储失败 cap={s} err={s}", .{ capability, @errorName(err) });
+                }
+                try ctx.ok(json);
+                return;
+            }
+            try ctx.okValue(value);
+        }
+
+        /// bridge.batch：按请求顺序调用同机 bridge 子能力（≤20 个）。
+        /// 子调用走本机回环 HTTP（Host 头 + HMAC 四头）→ 同一个 dispatch 的
+        /// 认证 / manifest 白名单 / 契约 switch 再走一遍，不复制 handler 逻辑。
+        fn bridgeBatch(ctx: *http.Context, self: *Self, slug: []const u8, tenant: i64, m: *const manifest_mod.Manifest, secret: []const u8) !void {
+            if (ctx.method != .POST) {
+                try reject(ctx, 405, "bridge.batch 需要 POST");
+                return;
+            }
+            const body = ctx.body orelse {
+                try reject(ctx, 400, "请求体格式错误");
+                return;
+            };
+            var parsed = std.json.parseFromSlice(BatchReq, ctx.allocator, body, .{ .ignore_unknown_fields = true }) catch {
+                try reject(ctx, 400, "请求体格式错误");
+                return;
+            };
+            defer parsed.deinit();
+            if (parsed.value.calls.len > MAX_BATCH_CALLS) {
+                try reject(ctx, 400, "calls 不能超过 20 个");
+                return;
+            }
+            const host = ctx.header("host") orelse ctx.header(":authority") orelse ctx.header("authority") orelse {
+                try reject(ctx, 400, "缺少 Host");
+                return;
+            };
+            if (host.len == 0 or host.len > 256 or std.mem.indexOfScalar(u8, host, '/') != null) {
+                try reject(ctx, 400, "Host 不合法");
+                return;
+            }
+
+            var results = std.ArrayList(BatchResult).empty;
+            defer results.deinit(ctx.allocator);
+            for (parsed.value.calls) |call| {
+                try results.append(ctx.allocator, try runBatchCall(self, ctx, slug, tenant, m, secret, host, call));
+            }
+            try ctx.okValue(.{ .results = results.items });
+        }
+
+        fn runBatchCall(self: *Self, ctx: *http.Context, slug: []const u8, tenant: i64, m: *const manifest_mod.Manifest, secret: []const u8, host: []const u8, call: BatchCall) !BatchResult {
+            const capability = call.capability;
+            if (capability.len == 0 or capability.len > 128) {
+                return .{ .capability = capability, .status = 400, .body = .{ .string = "capability 不合法" } };
+            }
+            if (std.mem.eql(u8, capability, "bridge.batch")) {
+                return .{ .capability = capability, .status = 400, .body = .{ .string = "bridge.batch 不能递归调用" } };
+            }
+            const cap_idx = contract.indexOf(capability) orelse {
+                return .{ .capability = capability, .status = 400, .body = .{ .string = "未知的 bridge 能力" } };
+            };
+            if (!hasCapability(m.bridge, capability)) {
+                return .{ .capability = capability, .status = 403, .body = .{ .string = "bridge 能力未在 manifest.bridge 声明" } };
+            }
+            const cap = contract.all[cap_idx];
+            const is_post = cap.method == .POST;
+            if (!is_post and call.body != null) {
+                return .{ .capability = capability, .status = 400, .body = .{ .string = "只有 POST 能力可以带 body" } };
+            }
+            if (call.body) |v| {
+                if (v != .object) {
+                    return .{ .capability = capability, .status = 400, .body = .{ .string = "body 必须是 JSON 对象" } };
+                }
+            }
+            var query: []const u8 = call.query orelse "";
+            if (query.len > 0 and query[0] == '?') query = query[1..];
+            if (query.len > 4096) {
+                return .{ .capability = capability, .status = 400, .body = .{ .string = "query 过长" } };
+            }
+
+            const path = try std.fmt.allocPrint(ctx.allocator, "/api/v1/apps/{s}/bridge/{s}", .{ slug, capability });
+            const url = if (query.len > 0)
+                try std.fmt.allocPrint(ctx.allocator, "http://{s}{s}?{s}", .{ host, path, query })
+            else
+                try std.fmt.allocPrint(ctx.allocator, "http://{s}{s}", .{ host, path });
+            const ts = try std.fmt.allocPrint(ctx.allocator, "{d}", .{zigmodu.time.wallClockSeconds(self.svc.io)});
+            const tenant_text = try std.fmt.allocPrint(ctx.allocator, "{d}", .{tenant});
+            const sig = signHex(secret, cap.method.toString(), path, ts, tenant_text);
+
+            var client = zigmodu.http.HttpClient.init(self.svc.allocator, self.svc.io, 4, 10_000);
+            defer client.deinit();
+            var req = zigmodu.http.HttpClient.HttpRequest.init(ctx.allocator, cap.method.toString(), url);
+            defer req.deinit();
+            req.setHeader("X-Zweq-App-Slug", slug) catch {};
+            req.setHeader("X-Zweq-Tenant", tenant_text) catch {};
+            req.setHeader("X-Zweq-Ts", ts) catch {};
+            req.setHeader("X-Zweq-Signature", &sig) catch {};
+            if (is_post) {
+                if (call.body) |v| {
+                    const body_json = try std.json.Stringify.valueAlloc(ctx.allocator, v, .{});
+                    req.setHeader("Content-Type", "application/json") catch {};
+                    req.setBody(body_json) catch {};
+                }
+            }
+            var resp = client.request(req) catch |err| {
+                std.log.warn("[bridge.batch] 子调用失败 slug={s} cap={s} err={s}", .{ slug, capability, @errorName(err) });
+                return .{ .capability = capability, .status = 502, .body = .{ .string = "子调用请求失败" } };
+            };
+            defer resp.deinit();
+            const value = std.json.parseFromSliceLeaky(std.json.Value, ctx.allocator, resp.body, .{}) catch (std.json.Value{ .string = resp.body });
+            return .{ .capability = capability, .status = resp.status_code, .body = value };
         }
 
         fn paymentWallet(ctx: *http.Context, tenant: i64) !void {
@@ -851,10 +1030,20 @@ pub fn Bridge(comptime Self: type) type {
                 try reject(ctx, 400, "openid 不合法");
                 return;
             }
-            const page = parsePageQuery(ctx.queryParam("page"), ctx.queryParam("page_size")) orelse {
+            var page = parsePageQuery(ctx.queryParam("page"), ctx.queryParam("page_size")) orelse {
                 try reject(ctx, 400, "page / page_size 不合法");
                 return;
             };
+            if (ctx.queryParam("cursor")) |cursor_text| {
+                if (ctx.queryParam("page") != null) {
+                    try reject(ctx, 400, "cursor 与 page 不能同时使用");
+                    return;
+                }
+                page.page = parseCouponCursor(cursor_text) orelse {
+                    try reject(ctx, 400, "cursor 不合法");
+                    return;
+                };
+            }
             const reader = g_coupon_user_reader orelse {
                 try reject(ctx, 503, "coupon 服务未启用");
                 return;
@@ -863,7 +1052,10 @@ pub fn Bridge(comptime Self: type) type {
                 try db_error.sendDbError(ctx, err);
                 return;
             };
-            try ctx.okValue(.{ .list = result.items, .total = result.total, .page = page.page, .page_size = page.page_size });
+            const total_u: usize = if (result.total > 0) @intCast(result.total) else 0;
+            const has_more = page.page < (total_u + page.page_size - 1) / page.page_size;
+            const next_cursor: ?[]const u8 = if (has_more) try encodeCouponCursor(ctx.allocator, page.page + 1) else null;
+            try ctx.okValue(.{ .list = result.items, .total = result.total, .page = page.page, .page_size = page.page_size, .next_cursor = next_cursor });
         }
 
         fn memberCardView(ctx: *http.Context, tenant: i64) !void {

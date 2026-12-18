@@ -33,6 +33,7 @@ pub const all: []const Capability = &.{
     .{ .name = "coupon.userlist", .method = .GET, .description = "用户券列表 ?account_id=&openid=&page=&page_size=" },
     .{ .name = "member_card.view", .method = .GET, .description = "会员卡视图 ?account_id=&openid=" },
     .{ .name = "distribution.get", .method = .GET, .description = "分销员 ?account_id=&openid=" },
+    .{ .name = "bridge.batch", .method = .POST, .idempotent = false, .description = "批量调用 bridge 能力（≤20）{calls:[{capability,query?,body?}]}" },
 };
 
 pub fn indexOf(name: []const u8) ?usize {

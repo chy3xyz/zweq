@@ -1287,7 +1287,7 @@ test "apps: tx outbox —— completeOrder 缺套餐 → order paid CAS 一起�
 
 test "apps: bridge contract 单一契约源（name 唯一 / find / index）" {
     const c = apps.bridge_contract;
-    try std.testing.expectEqual(@as(usize, 9), c.all.len);
+    try std.testing.expectEqual(@as(usize, 10), c.all.len);
     for (c.all, 0..) |cap, i| {
         try std.testing.expectEqual(i, c.indexOf(cap.name).?);
         try std.testing.expect(cap.version >= 1);
@@ -1297,6 +1297,49 @@ test "apps: bridge contract 单一契约源（name 唯一 / find / index）" {
     }
     try std.testing.expect(c.find("audit.log") != null);
     try std.testing.expect(c.find("nope") == null);
+    // bridge.batch 追加在末尾（index 9，dispatch switch 新 case）且是写型 POST。
+    const batch = c.find("bridge.batch").?;
+    try std.testing.expectEqual(@as(usize, 9), c.indexOf("bridge.batch").?);
+    try std.testing.expect(batch.method == .POST);
+    try std.testing.expect(!batch.idempotent);
+}
+
+test "apps: bridge Idempotency-Key 解析 + 幂等缓存读写（维度隔离）" {
+    try std.testing.expectEqualStrings("k1", apps.bridge.parseIdempotencyKey(" k1 ").?);
+    try std.testing.expect(apps.bridge.parseIdempotencyKey("") == null);
+    try std.testing.expect(apps.bridge.parseIdempotencyKey("   ") == null);
+    var keybuf: [apps.bridge.MAX_IDEMPOTENCY_KEY_BYTES + 1]u8 = undefined;
+    @memset(keybuf[0..], 'x');
+    try std.testing.expect(apps.bridge.parseIdempotencyKey(&keybuf) == null);
+    try std.testing.expect(apps.bridge.parseIdempotencyKey(keybuf[0 .. keybuf.len - 1]) != null);
+
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    try std.testing.expect((try store.getIdempotency(1, "x", "audit.log", "k1")) == null);
+    _ = try store.putIdempotency(1, "x", "audit.log", "k1", "{\"logged\":true}", 1000);
+    const hit = (try store.getIdempotency(1, "x", "audit.log", "k1")).?;
+    defer hit.free(allocator);
+    try std.testing.expectEqualStrings("{\"logged\":true}", hit.result_json);
+    // tenant / slug / capability / key 任一不同都查不到。
+    try std.testing.expect((try store.getIdempotency(2, "x", "audit.log", "k1")) == null);
+    try std.testing.expect((try store.getIdempotency(1, "y", "audit.log", "k1")) == null);
+    try std.testing.expect((try store.getIdempotency(1, "x", "task.enqueue", "k1")) == null);
+    try std.testing.expect((try store.getIdempotency(1, "x", "audit.log", "k2")) == null);
+}
+
+test "apps: bridge coupon.userlist cursor helper（p<page> 往返 / 非法拒绝）" {
+    try std.testing.expectEqual(@as(?usize, 2), apps.bridge.parseCouponCursor("p2"));
+    try std.testing.expect(apps.bridge.parseCouponCursor("p0") == null);
+    try std.testing.expect(apps.bridge.parseCouponCursor("p") == null);
+    try std.testing.expect(apps.bridge.parseCouponCursor("px") == null);
+    try std.testing.expect(apps.bridge.parseCouponCursor("2") == null);
+    try std.testing.expect(apps.bridge.parseCouponCursor("") == null);
+    const s = try apps.bridge.encodeCouponCursor(std.testing.allocator, 3);
+    defer std.testing.allocator.free(s);
+    try std.testing.expectEqualStrings("p3", s);
+    try std.testing.expectEqual(@as(?usize, 3), apps.bridge.parseCouponCursor(s));
 }
 
 test "apps: 生命周期 HostEvent —— installed/upgraded/disabled/enabled 名称 + data_json" {
