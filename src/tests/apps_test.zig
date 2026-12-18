@@ -7,6 +7,50 @@ const openMemory = @import("common.zig").openMemory;
 const task = @import("common.zig").task;
 const permission = @import("common.zig").permission;
 const event_hub = apps.event_hub;
+const zent = @import("common.zig").zent;
+
+/// 测试用：按 tenant 列出 outbox 行（含 dup 过的字符串，调用方 free）。
+fn listOutboxForTenant(allocator: std.mem.Allocator, client: anytype, tenant_id: i64) ![]event_hub.OutboxRow {
+    var q = client.app_event_outbox.Query();
+    defer q.deinit();
+    const preds = client.app_event_outbox.predicates;
+    _ = try q.Where(.{preds.tenant_idEQ(.{ .int = tenant_id })});
+    _ = try q.OrderBy(&[_]zent.sql.Order{zent.sql.OrderAsc("id")});
+    var found = try q.All();
+    defer client.app_event_outbox.deinitRows(&found);
+    var out = try allocator.alloc(event_hub.OutboxRow, found.items.len);
+    var n: usize = 0;
+    errdefer {
+        for (out[0..n]) |r| r.free(allocator);
+        allocator.free(out);
+    }
+    for (found.items) |e| {
+        out[n] = .{
+            .id = e.id,
+            .status = try allocator.dupe(u8, e.status),
+            .event = try allocator.dupe(u8, e.event),
+            .tenant_id = e.tenant_id,
+            .slug = try allocator.dupe(u8, e.slug),
+            .data_json = try allocator.dupe(u8, e.data_json),
+            .attempts = e.attempts,
+            .max_attempts = e.max_attempts,
+            .available_at = e.available_at,
+            .claim_owner = try allocator.dupe(u8, e.claim_owner),
+            .claimed_until = e.claimed_until,
+            .last_error = try allocator.dupe(u8, e.last_error),
+            .task_id = e.task_id,
+            .created_at = e.created_at orelse 0,
+            .updated_at = e.updated_at orelse 0,
+        };
+        n += 1;
+    }
+    return out;
+}
+
+fn freeOutboxRows(allocator: std.mem.Allocator, rows: []event_hub.OutboxRow) void {
+    for (rows) |r| r.free(allocator);
+    allocator.free(rows);
+}
 
 test "apps: 注册 → 套餐 → 订阅 → 续期累加到期时间 → 凭证两张" {
     const allocator = std.testing.allocator;
@@ -956,4 +1000,202 @@ test "apps: event outbox — 指数退避；attempts 超限 → failed（不再�
     var tasks = try task_store.listTasks(1, 20, "pending");
     defer tasks.free(allocator);
     try std.testing.expectEqual(@as(usize, 0), tasks.items.len);
+}
+
+test "apps: tx outbox —— subscribe / cancel 同事务写 outbox，提交后快路入队（不重复）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "txsub",
+        .name = "TxSub",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\",\"subscription.cancelled\"]}",
+    });
+    _ = try svc.upsertPlan(1, "txsub", "month", "月付", 9900, 30);
+
+    const res = try svc.subscribe(1, "txsub", "month", "tx");
+    defer {
+        res.subscription.free(allocator);
+        res.receipt.free(allocator);
+    }
+
+    const rows = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows);
+    try std.testing.expectEqual(@as(usize, 1), rows.len);
+    try std.testing.expectEqualStrings("subscription.changed", rows[0].event);
+    try std.testing.expectEqualStrings("dispatched", rows[0].status);
+    try std.testing.expect(std.mem.indexOf(u8, rows[0].data_json, "\"plan_code\":\"month\"") != null);
+
+    var tasks = try task_store.listTasks(1, 20, "pending");
+    defer tasks.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), tasks.items.len);
+    try std.testing.expectEqual(rows[0].task_id, tasks.items[0].id);
+
+    // cancel：tx 内改订阅状态 + 写 subscription.cancelled outbox → 提交后快路再入队 1 条。
+    try svc.cancel(1, "txsub");
+    const rows2 = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows2);
+    try std.testing.expectEqual(@as(usize, 2), rows2.len);
+    try std.testing.expectEqualStrings("subscription.cancelled", rows2[1].event);
+    try std.testing.expectEqualStrings("dispatched", rows2[1].status);
+
+    var tasks2 = try task_store.listTasks(1, 20, "pending");
+    defer tasks2.free(allocator);
+    try std.testing.expectEqual(@as(usize, 2), tasks2.items.len);
+}
+
+test "apps: tx outbox —— startTrial 同事务写 subscription_changed outbox" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "txtrial",
+        .name = "TxTrial",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .trial_days = 7,
+        .manifest = "{\"events\":[\"subscription.changed\"]}",
+    });
+    const res = try svc.startTrial(1, "txtrial");
+    defer {
+        res.subscription.free(allocator);
+        res.receipt.free(allocator);
+    }
+
+    const rows = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows);
+    try std.testing.expectEqual(@as(usize, 1), rows.len);
+    try std.testing.expectEqualStrings("subscription.changed", rows[0].event);
+    try std.testing.expectEqualStrings("dispatched", rows[0].status);
+    try std.testing.expect(std.mem.indexOf(u8, rows[0].data_json, "\"plan_code\":\"trial\"") != null);
+
+    var tasks = try task_store.listTasks(1, 20, "pending");
+    defer tasks.free(allocator);
+    try std.testing.expectEqual(@as(usize, 1), tasks.items.len);
+}
+
+test "apps: tx outbox —— completeOrder 一个事务写 subscription_changed + order_paid 两条 outbox 行" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    svc.task_svc = &task_svc;
+
+    _ = try svc.register(1, .{
+        .slug = "txord",
+        .name = "TxOrd",
+        .base_url = "http://127.0.0.1:9100",
+        .secret = "s3",
+        .manifest = "{\"events\":[\"subscription.changed\",\"order.paid\"]}",
+    });
+    _ = try svc.upsertPlan(1, "txord", "month", "月付", 9900, 30);
+    const order = try svc.createOrder(1, "txord", "month", "o_tx");
+    defer order.free(allocator);
+
+    try std.testing.expect(try svc.completeOrder(1, order.order_no));
+
+    const rows = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows);
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
+    try std.testing.expectEqualStrings("subscription.changed", rows[0].event);
+    try std.testing.expectEqualStrings("order.paid", rows[1].event);
+    try std.testing.expectEqualStrings("dispatched", rows[0].status);
+    try std.testing.expectEqualStrings("dispatched", rows[1].status);
+    try std.testing.expect(std.mem.indexOf(u8, rows[1].data_json, order.order_no) != null);
+
+    var tasks = try task_store.listTasks(1, 20, "pending");
+    defer tasks.free(allocator);
+    try std.testing.expectEqual(@as(usize, 2), tasks.items.len);
+
+    // 幂等：第二次 completeOrder → false，不再多写 outbox / task。
+    try std.testing.expect(!try svc.completeOrder(1, order.order_no));
+    const rows2 = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows2);
+    try std.testing.expectEqual(@as(usize, 2), rows2.len);
+
+    const sub = (try svc.getSubscription(1, "txord")).?;
+    defer sub.free(allocator);
+    try std.testing.expectEqualStrings("active", sub.status);
+}
+
+test "apps: tx outbox —— outbox insert 失败 → 订阅 / 凭证 / outbox 一起回滚" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "txroll", .name = "TxRoll", .trial_days = 3 });
+    _ = try svc.upsertPlan(1, "txroll", "month", "月付", 9900, 30);
+
+    // 用 SQLite trigger 让 outbox insert 失败 → 整个事务必须回滚。
+    try store.execRaw("CREATE TRIGGER fail_outbox BEFORE INSERT ON app_event_outbox BEGIN SELECT RAISE(ABORT, 'fail_outbox'); END;");
+    try std.testing.expectError(error.Unexpected, svc.subscribe(1, "txroll", "month", "rollback"));
+    try std.testing.expect((try store.getSubscription(1, "txroll")) == null);
+    const rs = try svc.receipts(1, "txroll");
+    defer {
+        for (rs) |r| r.free(allocator);
+        allocator.free(rs);
+    }
+    try std.testing.expectEqual(@as(usize, 0), rs.len);
+    const rows = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows);
+    try std.testing.expectEqual(@as(usize, 0), rows.len);
+
+    // 去掉 trigger 后同一连接可正常再开事务并成功（task_svc 未注入 → 只留 pending 行）。
+    try store.execRaw("DROP TRIGGER fail_outbox;");
+    const res = try svc.subscribe(1, "txroll", "month", "ok");
+    defer {
+        res.subscription.free(allocator);
+        res.receipt.free(allocator);
+    }
+    try std.testing.expect(try svc.isActive(1, "txroll"));
+    const rows2 = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows2);
+    try std.testing.expectEqual(@as(usize, 1), rows2.len);
+    try std.testing.expectEqualStrings("pending", rows2[0].status);
+}
+
+test "apps: tx outbox —— completeOrder 缺套餐 → order paid CAS 一起回滚（仍 pending，无 outbox）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    _ = try svc.register(1, .{ .slug = "txrollord", .name = "TxRollOrd" });
+    _ = try store.createAppOrder(1, "txrollord", "missing-plan", "A_rollback_ord", 100, 30, "", 0, 1);
+    try std.testing.expectError(error.InvalidPlan, svc.completeOrder(1, "A_rollback_ord"));
+
+    const order = (try store.getAppOrderByNo(1, "A_rollback_ord")).?;
+    defer order.free(allocator);
+    try std.testing.expectEqualStrings("pending", order.status);
+    try std.testing.expectEqual(@as(i64, 0), order.paid_at);
+    try std.testing.expect((try store.getSubscription(1, "txrollord")) == null);
+    const rs = try svc.receipts(1, "txrollord");
+    defer {
+        for (rs) |r| r.free(allocator);
+        allocator.free(rs);
+    }
+    try std.testing.expectEqual(@as(usize, 0), rs.len);
+    const rows = try listOutboxForTenant(allocator, env.client, 1);
+    defer freeOutboxRows(allocator, rows);
+    try std.testing.expectEqual(@as(usize, 0), rows.len);
 }

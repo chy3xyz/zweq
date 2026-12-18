@@ -212,12 +212,17 @@ pub const AppsStore = struct {
     // ── App registry ────────────────────────────────────────────
 
     pub fn getApp(self: *AppsStore, tenant_id: i64, slug: []const u8) !?AppRow {
-        const preds = self.client.app.predicates;
-        var e = (try crud.first(self.client.app, .{
+        return self.getAppOn(self.client, tenant_id, slug);
+    }
+
+    /// 事务内版本：读写都走传入的 client（zent Client 或 TxClient.client）。
+    pub fn getAppOn(self: *AppsStore, client: anytype, tenant_id: i64, slug: []const u8) !?AppRow {
+        const preds = client.app.predicates;
+        var e = (try crud.first(client.app, .{
             preds.tenant_idEQ(.{ .int = tenant_id }),
             preds.slugEQ(.{ .string = slug }),
         })) orelse return null;
-        defer self.client.app.deinitRow(&e);
+        defer client.app.deinitRow(&e);
         return try self.dupApp(e);
     }
 
@@ -455,13 +460,17 @@ pub const AppsStore = struct {
     // ── Plans ───────────────────────────────────────────────────
 
     pub fn getPlan(self: *AppsStore, tenant_id: i64, slug: []const u8, code: []const u8) !?AppPlanRow {
-        const preds = self.client.app_plan.predicates;
-        var e = (try crud.first(self.client.app_plan, .{
+        return self.getPlanOn(self.client, tenant_id, slug, code);
+    }
+
+    pub fn getPlanOn(self: *AppsStore, client: anytype, tenant_id: i64, slug: []const u8, code: []const u8) !?AppPlanRow {
+        const preds = client.app_plan.predicates;
+        var e = (try crud.first(client.app_plan, .{
             preds.tenant_idEQ(.{ .int = tenant_id }),
             preds.slugEQ(.{ .string = slug }),
             preds.codeEQ(.{ .string = code }),
         })) orelse return null;
-        defer self.client.app_plan.deinitRow(&e);
+        defer client.app_plan.deinitRow(&e);
         return try self.dupPlan(e);
     }
 
@@ -554,12 +563,16 @@ pub const AppsStore = struct {
     // ── Subscription ────────────────────────────────────────────
 
     pub fn getSubscription(self: *AppsStore, tenant_id: i64, slug: []const u8) !?AppSubscriptionRow {
-        const preds = self.client.app_subscription.predicates;
-        var e = (try crud.first(self.client.app_subscription, .{
+        return self.getSubscriptionOn(self.client, tenant_id, slug);
+    }
+
+    pub fn getSubscriptionOn(self: *AppsStore, client: anytype, tenant_id: i64, slug: []const u8) !?AppSubscriptionRow {
+        const preds = client.app_subscription.predicates;
+        var e = (try crud.first(client.app_subscription, .{
             preds.tenant_idEQ(.{ .int = tenant_id }),
             preds.slugEQ(.{ .string = slug }),
         })) orelse return null;
-        defer self.client.app_subscription.deinitRow(&e);
+        defer client.app_subscription.deinitRow(&e);
         return try self.dupSubscription(e);
     }
 
@@ -595,10 +608,26 @@ pub const AppsStore = struct {
         trial: bool,
         now: i64,
     ) !i64 {
-        if (try self.getSubscription(tenant_id, slug)) |row| {
+        return self.upsertSubscriptionOn(self.client, tenant_id, slug, plan_code, status, started_at, expires_at, trial, now);
+    }
+
+    /// 事务内版本：读旧行 + update/create 都走同一个 client。
+    pub fn upsertSubscriptionOn(
+        self: *AppsStore,
+        client: anytype,
+        tenant_id: i64,
+        slug: []const u8,
+        plan_code: []const u8,
+        status: []const u8,
+        started_at: i64,
+        expires_at: i64,
+        trial: bool,
+        now: i64,
+    ) !i64 {
+        if (try self.getSubscriptionOn(client, tenant_id, slug)) |row| {
             defer row.free(self.allocator);
-            const preds = self.client.app_subscription.predicates;
-            _ = try crud.update(self.client.app_subscription, .{
+            const preds = client.app_subscription.predicates;
+            _ = try crud.update(client.app_subscription, .{
                 .plan_code = plan_code,
                 .status = status,
                 .started_at = started_at,
@@ -608,7 +637,7 @@ pub const AppsStore = struct {
             }, .{preds.idEQ(.{ .int = row.id })});
             return row.id;
         }
-        var row = try crud.create(self.client.app_subscription, .{
+        var row = try crud.create(client.app_subscription, .{
             .tenant_id = tenant_id,
             .slug = slug,
             .plan_code = plan_code,
@@ -619,14 +648,18 @@ pub const AppsStore = struct {
             .created_at = now,
             .updated_at = now,
         });
-        defer self.client.app_subscription.deinitRow(&row);
+        defer client.app_subscription.deinitRow(&row);
         return row.id;
     }
 
     // ── Receipts ────────────────────────────────────────────────
 
     pub fn insertReceipt(self: *AppsStore, tenant_id: i64, slug: []const u8, plan_code: []const u8, amount_cents: i64, days: i64, note: []const u8, now: i64) !i64 {
-        var row = try crud.create(self.client.app_receipt, .{
+        return self.insertReceiptOn(self.client, tenant_id, slug, plan_code, amount_cents, days, note, now);
+    }
+
+    pub fn insertReceiptOn(_: *AppsStore, client: anytype, tenant_id: i64, slug: []const u8, plan_code: []const u8, amount_cents: i64, days: i64, note: []const u8, now: i64) !i64 {
+        var row = try crud.create(client.app_receipt, .{
             .tenant_id = tenant_id,
             .slug = slug,
             .plan_code = plan_code,
@@ -635,7 +668,7 @@ pub const AppsStore = struct {
             .note = note,
             .created_at = now,
         });
-        defer self.client.app_receipt.deinitRow(&row);
+        defer client.app_receipt.deinitRow(&row);
         return row.id;
     }
 
@@ -811,19 +844,27 @@ pub const AppsStore = struct {
     }
 
     pub fn getAppOrderByNo(self: *AppsStore, tenant_id: i64, order_no: []const u8) !?AppOrderRow {
-        const preds = self.client.app_order.predicates;
-        var e = (try crud.first(self.client.app_order, .{
+        return self.getAppOrderByNoOn(self.client, tenant_id, order_no);
+    }
+
+    pub fn getAppOrderByNoOn(self: *AppsStore, client: anytype, tenant_id: i64, order_no: []const u8) !?AppOrderRow {
+        const preds = client.app_order.predicates;
+        var e = (try crud.first(client.app_order, .{
             preds.tenant_idEQ(.{ .int = tenant_id }),
             preds.order_noEQ(.{ .string = order_no }),
         })) orelse return null;
-        defer self.client.app_order.deinitRow(&e);
+        defer client.app_order.deinitRow(&e);
         return try self.dupOrder(e);
     }
 
     /// pending → paid 的 CAS；返回 true 表示本次真正完成了状态迁移（幂等）。
     pub fn markAppOrderPaid(self: *AppsStore, tenant_id: i64, order_no: []const u8, now: i64) !bool {
-        const preds = self.client.app_order.predicates;
-        const n = try crud.update(self.client.app_order, .{
+        return self.markAppOrderPaidOn(self.client, tenant_id, order_no, now);
+    }
+
+    pub fn markAppOrderPaidOn(_: *AppsStore, client: anytype, tenant_id: i64, order_no: []const u8, now: i64) !bool {
+        const preds = client.app_order.predicates;
+        const n = try crud.update(client.app_order, .{
             .status = "paid",
             .paid_at = now,
             .updated_at = now,

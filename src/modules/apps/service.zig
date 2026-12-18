@@ -2,9 +2,11 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
+const zent = @import("zent");
 const persist = @import("persistence.zig");
 const manifest_mod = @import("manifest.zig");
 const db_mod = @import("../../db.zig");
+const schema = @import("../../schema.zig");
 const task_service = @import("../task/service.zig");
 const installer = @import("installer.zig");
 const event_hub = @import("event_hub.zig");
@@ -196,6 +198,8 @@ pub const AppsService = struct {
     /// 宿主事件（typed）发布入口：接上 zmodu bus 时走 bus.publish（listener 同步
     /// 匹配 manifest.events → 入队 apps.event.deliver）；未接线时直接走同一条
     /// 投递路径（单测 / 独立调用保持旧行为）。入队失败只记日志，不影响主流程。
+    /// 4 个事务事件流（subscribe / startTrial / cancel / completeOrder）不经这里：
+    /// 它们在业务 tx 内直接写 outbox 行，避免 listener 再写一条重复的。
     pub fn emitHostEvent(self: *AppsService, event: HostEvent) void {
         if (self.event_bus) |bus| {
             bus.publish(event);
@@ -231,39 +235,72 @@ pub const AppsService = struct {
         self.event_bus = bus;
     }
 
-    fn emitSubscriptionChanged(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, expires_at: i64) void {
-        self.emitHostEvent(.{ .subscription_changed = .{
-            .tenant_id = tenant_id,
-            .slug = slug,
-            .plan_code = plan_code,
-            .expires_at = expires_at,
-        } });
-    }
-
-    /// 开通 / 续费：按 plan.days 延长。已有有效订阅时从 expires_at 续；
-    /// 否则从 now 开始。写一张 AppReceipt 作为记账凭证。
-    pub fn subscribe(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, note: []const u8) AppsError!SubscribeResult {
-        const app_opt = self.store.getApp(tenant_id, slug) catch |e| return toAppsError(e);
-        const app = app_opt orelse return error.NotFound;
-        defer app.free(self.allocator);
-
-        const plan_opt = self.store.getPlan(tenant_id, slug, plan_code) catch |e| return toAppsError(e);
-        const plan = plan_opt orelse return error.InvalidPlan;
-        defer plan.free(self.allocator);
-
-        const now_ts = self.now();
+    /// 事务内订阅写入：读旧订阅（续期基准）→ upsert 订阅 → 写凭证 →
+    /// 写 subscription_changed outbox 行。调用方负责 beginTx/commit/rollback；
+    /// 全部读写只走传入的 client（TxClient.client）。
+    fn activateSubscriptionTx(
+        self: *AppsService,
+        client: anytype,
+        tenant_id: i64,
+        slug: []const u8,
+        plan_code: []const u8,
+        days: i64,
+        amount_cents: i64,
+        note: []const u8,
+        trial: bool,
+        now_ts: i64,
+    ) !void {
         var base: i64 = now_ts;
-        if (self.store.getSubscription(tenant_id, slug) catch |e| return toAppsError(e)) |old| {
+        if (try self.store.getSubscriptionOn(client, tenant_id, slug)) |old| {
             defer old.free(self.allocator);
             if (subscriptionValid(old, now_ts) and old.expires_at > base) base = old.expires_at;
         }
         // days == 0 → 永久（expires_at = 0；与 subscriptionValid 的约定一致）。
-        const expires = if (plan.days == 0) 0 else base + plan.days * 24 * 3600;
-        const sub_id = self.store.upsertSubscription(tenant_id, slug, plan_code, "active", now_ts, expires, false, now_ts) catch |e| return toAppsError(e);
-        _ = self.store.insertReceipt(tenant_id, slug, plan_code, plan.price_cents, plan.days, note, now_ts) catch |e| return toAppsError(e);
-        _ = sub_id;
-        self.emitSubscriptionChanged(tenant_id, slug, plan_code, expires);
+        const expires = if (days == 0) 0 else base + days * 24 * 3600;
+        _ = try self.store.upsertSubscriptionOn(client, tenant_id, slug, plan_code, "active", now_ts, expires, trial, now_ts);
+        _ = try self.store.insertReceiptOn(client, tenant_id, slug, plan_code, amount_cents, days, note, now_ts);
+        _ = try event_hub.enqueueOutboxOn(self.allocator, client, .{ .subscription_changed = .{
+            .tenant_id = tenant_id,
+            .slug = slug,
+            .plan_code = plan_code,
+            .expires_at = expires,
+        } }, now_ts);
+    }
 
+    /// 提交后的快路：立即 pollOutbox，保持「subscribe 后 task 立刻可查」。
+    /// 未注入 task_svc（单测）时只留 outbox 行，等定时 poller。
+    fn pollOutboxAfterCommit(self: *AppsService, now_ts: i64) void {
+        const ts = self.task_svc orelse return;
+        _ = event_hub.pollOutbox(self.allocator, self.store, ts, now_ts);
+    }
+
+    /// 开通 / 续费：按 plan.days 延长。已有有效订阅时从 expires_at 续；
+    /// 否则从 now 开始。写一张 AppReceipt 作为记账凭证。
+    /// 业务写（订阅 + 凭证）与 subscription_changed outbox 行进同一个 tx。
+    pub fn subscribe(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, note: []const u8) AppsError!SubscribeResult {
+        const now_ts = self.now();
+        var tx = zent.codegen.beginTxCtx(schema.infos, self.store.client, null) catch |e| return toAppsError(e);
+        var tx_closed = false;
+        defer if (!tx_closed) {
+            tx.rollback() catch {};
+            tx.deinit();
+        };
+
+        const app_opt = self.store.getAppOn(tx.client, tenant_id, slug) catch |e| return toAppsError(e);
+        const app = app_opt orelse return error.NotFound;
+        defer app.free(self.allocator);
+
+        const plan_opt = self.store.getPlanOn(tx.client, tenant_id, slug, plan_code) catch |e| return toAppsError(e);
+        const plan = plan_opt orelse return error.InvalidPlan;
+        defer plan.free(self.allocator);
+
+        self.activateSubscriptionTx(tx.client, tenant_id, slug, plan_code, plan.days, plan.price_cents, note, false, now_ts) catch |e| return toAppsError(e);
+
+        tx.commit() catch |e| return toAppsError(e);
+        tx.deinit();
+        tx_closed = true;
+
+        self.pollOutboxAfterCommit(now_ts);
         return self.loadSubscribeResult(tenant_id, slug) catch |e| return toAppsError(e);
     }
 
@@ -294,29 +331,53 @@ pub const AppsService = struct {
 
     /// 首次试用：仅当没有有效订阅且 app.trial_days > 0 时可用。
     pub fn startTrial(self: *AppsService, tenant_id: i64, slug: []const u8) AppsError!SubscribeResult {
-        const app_opt = self.store.getApp(tenant_id, slug) catch |e| return toAppsError(e);
+        const now_ts = self.now();
+        var tx = zent.codegen.beginTxCtx(schema.infos, self.store.client, null) catch |e| return toAppsError(e);
+        var tx_closed = false;
+        defer if (!tx_closed) {
+            tx.rollback() catch {};
+            tx.deinit();
+        };
+
+        const app_opt = self.store.getAppOn(tx.client, tenant_id, slug) catch |e| return toAppsError(e);
         const app = app_opt orelse return error.NotFound;
         defer app.free(self.allocator);
         if (app.trial_days <= 0) return error.NoTrial;
 
-        const now_ts = self.now();
-        if (self.store.getSubscription(tenant_id, slug) catch |e| return toAppsError(e)) |old| {
+        if (self.store.getSubscriptionOn(tx.client, tenant_id, slug) catch |e| return toAppsError(e)) |old| {
             defer old.free(self.allocator);
             if (subscriptionValid(old, now_ts)) return error.AlreadySubscribed;
         }
-        const expires = now_ts + app.trial_days * 24 * 3600;
-        _ = self.store.upsertSubscription(tenant_id, slug, "trial", "active", now_ts, expires, true, now_ts) catch |e| return toAppsError(e);
-        _ = self.store.insertReceipt(tenant_id, slug, "trial", 0, app.trial_days, "trial", now_ts) catch |e| return toAppsError(e);
-        self.emitSubscriptionChanged(tenant_id, slug, "trial", expires);
+        self.activateSubscriptionTx(tx.client, tenant_id, slug, "trial", app.trial_days, 0, "trial", true, now_ts) catch |e| return toAppsError(e);
+
+        tx.commit() catch |e| return toAppsError(e);
+        tx.deinit();
+        tx_closed = true;
+
+        self.pollOutboxAfterCommit(now_ts);
         return self.loadSubscribeResult(tenant_id, slug) catch |e| return toAppsError(e);
     }
 
     pub fn cancel(self: *AppsService, tenant_id: i64, slug: []const u8) AppsError!void {
-        const sub_opt = self.store.getSubscription(tenant_id, slug) catch |e| return toAppsError(e);
+        const now_ts = self.now();
+        var tx = zent.codegen.beginTxCtx(schema.infos, self.store.client, null) catch |e| return toAppsError(e);
+        var tx_closed = false;
+        defer if (!tx_closed) {
+            tx.rollback() catch {};
+            tx.deinit();
+        };
+
+        const sub_opt = self.store.getSubscriptionOn(tx.client, tenant_id, slug) catch |e| return toAppsError(e);
         const sub = sub_opt orelse return error.NotFound;
         defer sub.free(self.allocator);
-        _ = self.store.upsertSubscription(tenant_id, slug, sub.plan_code, "cancelled", sub.started_at, sub.expires_at, sub.trial, self.now()) catch |e| return toAppsError(e);
-        self.emitHostEvent(.{ .subscription_cancelled = .{ .tenant_id = tenant_id, .slug = slug } });
+        _ = self.store.upsertSubscriptionOn(tx.client, tenant_id, slug, sub.plan_code, "cancelled", sub.started_at, sub.expires_at, sub.trial, now_ts) catch |e| return toAppsError(e);
+        _ = event_hub.enqueueOutboxOn(self.allocator, tx.client, .{ .subscription_cancelled = .{ .tenant_id = tenant_id, .slug = slug } }, now_ts) catch |e| return toAppsError(e);
+
+        tx.commit() catch |e| return toAppsError(e);
+        tx.deinit();
+        tx_closed = true;
+
+        self.pollOutboxAfterCommit(now_ts);
     }
 
     pub fn receipts(self: *AppsService, tenant_id: i64, slug: []const u8) ![]AppReceiptRow {
@@ -419,30 +480,49 @@ pub const AppsService = struct {
 
     /// 支付成功：pending → paid（CAS，幂等）→ 激活订阅 + 写凭证。
     /// 已处理过 / 非 pending → 返回 false（回调幂等）。
+    /// order paid CAS + 订阅 upsert + receipt + subscription_changed / order_paid
+    /// 两条 outbox 行都在同一个 tx 里（不再内部调 subscribe，也不走 bus）。
     pub fn completeOrder(self: *AppsService, tenant_id: i64, order_no: []const u8) AppsError!bool {
-        const row_opt = self.store.getAppOrderByNo(tenant_id, order_no) catch |e| return toAppsError(e);
+        const now_ts = self.now();
+        var tx = zent.codegen.beginTxCtx(schema.infos, self.store.client, null) catch |e| return toAppsError(e);
+        var tx_closed = false;
+        defer if (!tx_closed) {
+            tx.rollback() catch {};
+            tx.deinit();
+        };
+
+        const row_opt = self.store.getAppOrderByNoOn(tx.client, tenant_id, order_no) catch |e| return toAppsError(e);
         const row = row_opt orelse return error.NotFound;
         defer row.free(self.allocator);
         if (!std.mem.eql(u8, row.status, "pending")) return false;
-        if (row.expires_at > 0 and self.now() > row.expires_at) return error.OrderExpired;
+        if (row.expires_at > 0 and now_ts > row.expires_at) return error.OrderExpired;
 
-        const paid = self.store.markAppOrderPaid(tenant_id, order_no, self.now()) catch |e| return toAppsError(e);
+        const paid = self.store.markAppOrderPaidOn(tx.client, tenant_id, order_no, now_ts) catch |e| return toAppsError(e);
         if (!paid) return false;
+
+        const app_opt = self.store.getAppOn(tx.client, tenant_id, row.slug) catch |e| return toAppsError(e);
+        const app = app_opt orelse return error.NotFound;
+        defer app.free(self.allocator);
+        const plan_opt = self.store.getPlanOn(tx.client, tenant_id, row.slug, row.plan_code) catch |e| return toAppsError(e);
+        const plan = plan_opt orelse return error.InvalidPlan;
+        defer plan.free(self.allocator);
 
         const note = std.fmt.allocPrint(self.allocator, "online:{s}", .{order_no}) catch return error.Unexpected;
         defer self.allocator.free(note);
-        const res = self.subscribe(tenant_id, row.slug, row.plan_code, note) catch |e| return toAppsError(e);
-        defer {
-            res.subscription.free(self.allocator);
-            res.receipt.free(self.allocator);
-        }
-        self.emitHostEvent(.{ .order_paid = .{
+        self.activateSubscriptionTx(tx.client, tenant_id, row.slug, row.plan_code, plan.days, plan.price_cents, note, false, now_ts) catch |e| return toAppsError(e);
+        _ = event_hub.enqueueOutboxOn(self.allocator, tx.client, .{ .order_paid = .{
             .tenant_id = tenant_id,
             .slug = row.slug,
             .order_no = order_no,
             .amount_cents = row.amount_cents,
             .days = row.days,
-        } });
+        } }, now_ts) catch |e| return toAppsError(e);
+
+        tx.commit() catch |e| return toAppsError(e);
+        tx.deinit();
+        tx_closed = true;
+
+        self.pollOutboxAfterCommit(now_ts);
         return true;
     }
 
