@@ -508,3 +508,17 @@ test "apps: manifest.modules depends_on 校验" {
     try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"depends_on\":[\"a\"]}]}", "x"));
     try std.testing.expectError(error.InvalidManifest, apps.manifest.parse(allocator, "{\"modules\":[{\"name\":\"a\",\"title\":\"A\",\"depends_on\":[\"b\"]},{\"name\":\"b\",\"title\":\"B\",\"depends_on\":[\"a\"]}]}", "x"));
 }
+
+test "apps: manifest.modules webview_url 归一化（顶层回退第一个 module）" {
+    const allocator = std.testing.allocator;
+    const j =
+        \\{"modules": [
+        \\  {"name": "alpha", "title": "Alpha", "webview_url": "https://h5.example/a"},
+        \\  {"name": "beta", "title": "Beta", "webview_url": "https://h5.example/b"}
+        \\]}
+    ;
+    var p = try apps.manifest.parse(allocator, j, "wv");
+    defer p.deinit();
+    try std.testing.expectEqualStrings("https://h5.example/a", p.value.webview_url);
+    try std.testing.expectEqualStrings("https://h5.example/a", p.value.modules[0].webview_url);
+}

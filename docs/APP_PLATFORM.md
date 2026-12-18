@@ -432,3 +432,11 @@ manifest 声明了 `modules` 时，代理尾部第一段 = module 名（`/x/{mod
 - manifest.modules[].depends_on: ["beta"] —— 必须引用已声明的 module、不能自依赖、不能成环（否则 400）。
 - app_proxy gate：目标 module 已启用后，再查其直接依赖的 AppModuleState —— 任一依赖被停用 → 403 依赖的模块未启用。
 - 套餐授权不做依赖展开（plan.modules 直接写要放行的 module）。
+
+### module 级 webview_url + 卸载清理
+
+- manifest.modules[].webview_url：`GET /api/v1/apps/{slug}/webview?module=alpha` → 该 module 的 URL
+  （module 未声明 → 404，未配置 → 400，module 停用 → 403）。
+- 不带 `?module` → 顶层 webview_url（归一化时若顶层为空，回退第一个有 webview_url 的 module）。
+- `GET /api/v1/app-webviews`：modular App 每个启用的、带 webview_url 的 module 一条（WebAppDto.module 字段）。
+- `purgeAppData`（删 App）现在也清 `app_module_state` 行。

@@ -7,7 +7,7 @@
 
 | 层 | 命令 | 跑什么 | 典型耗时 |
 | --- | --- | --- | --- |
-| 单元 / 集成 | `zig build test` | 183 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
+| 单元 / 集成 | `zig build test` | 184 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
 | 进程级 e2e | `./scripts/run_e2e.sh` | 真二进制 + 真库 + 真 HTTP：管理员套件 **71** 条、C 端套件 **16** 条，收尾做停机泄漏门禁 | 2–3 min |
 | 故障注入 | `python3 scripts/chaos_test.py --mode pool\|pg` | 池饥饿 / 掐断 PG 连接时的错误分类、自愈、停机泄漏 | 30 s |
 | 浏览器 e2e | `cd web && npm run e2e:browser` | 真后端 + rsbuild dev + Playwright：登录 → 侧栏 → /apps → 注册弹窗，pageerror 门禁 | 1–2 min |

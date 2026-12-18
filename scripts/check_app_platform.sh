@@ -777,7 +777,7 @@ manifest = {
     "base_url": f"http://127.0.0.1:{port}", "secret": "s6",
     "modules": [
         {"name": "alpha", "title": "Alpha", "menus": [{"label": "Alpha 菜单", "href": "/apps/modapp/alpha", "permission": "read"}],
-         "permissions": ["read"], "events": ["alpha.created"]},
+         "permissions": ["read"], "events": ["alpha.created"], "webview_url": "https://h5.example/modapp/alpha"},
         {"name": "beta", "title": "Beta"},
         {"name": "gamma", "title": "Gamma", "depends_on": ["beta"]},
     ],
@@ -865,6 +865,38 @@ assert m[0].get("module") == "apps", m[0]
 assert m[0].get("permission") == "modapp:alpha:read", m[0]
 PY2
 [ $? = 0 ] && ok "modular manifest 的 menus 归一化后进 nav" || bad "modular menus 未进 nav"
+
+echo "== module 级 webview_url =="
+c=$(code "$BASE/api/v1/apps/modapp/webview")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["url"] == "https://h5.example/modapp/alpha", d
+PY2
+[ $? = 0 ] && ok "webview（无 module）→ 第一个 module 的 webview_url" || bad "webview fallback 不对"
+c=$(code "$BASE/api/v1/apps/modapp/webview?module=alpha")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["url"] == "https://h5.example/modapp/alpha" and d.get("module") == "alpha", d
+PY2
+[ $? = 0 ] && ok "webview?module=alpha → 该 module 的 url" || bad "module webview 不对"
+c=$(code "$BASE/api/v1/apps/modapp/webview?module=beta")
+[ "$c" = "400" ] && ok "module 无 webview_url → 400" || bad "无 webview → $c"
+c=$(code "$BASE/api/v1/apps/modapp/webview?module=nope")
+[ "$c" = "404" ] && ok "webview 未知 module → 404" || bad "webview 未知 module → $c"
+c=$(code "$BASE/api/v1/app-webviews")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+m = [i for i in items if i.get("module") == "alpha"]
+assert m and m[0]["slug"] == "modapp", items
+PY2
+[ $? = 0 ] && ok "app-webviews 列表含 module=alpha 条目" || bad "app-webviews 缺 module 条目"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/alpha" -H 'Content-Type: application/json' -d '{"enabled":false}')
+c=$(code "$BASE/api/v1/apps/modapp/webview?module=alpha")
+[ "$c" = "403" ] && ok "module 停用 → webview 403" || bad "module 停用 webview → $c"
+c=$(code -X POST "$BASE/api/v1/apps/modapp/modules/alpha" -H 'Content-Type: application/json' -d '{"enabled":true}')
 
 echo "== 套餐按 module 授权（plan.modules） =="
 c=$(code -X POST "$BASE/api/v1/apps/modapp/plans" -H 'Content-Type: application/json' -d '{"code":"alpha-only","title":"仅 Alpha","price_cents":0,"days":30,"modules":"alpha"}')

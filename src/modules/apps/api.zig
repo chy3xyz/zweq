@@ -1665,10 +1665,36 @@ pub fn AppsApi(comptime Service: type) type {
                 try ctx.sendErrorResponse(402, 402, "未订阅该 App 或订阅已过期，请先开通");
                 return;
             }
+            // ?module=xxx → 该 module 自己的 webview_url；不带 → 顶层（或第一个 module 的）webview_url。
+            const want_module = ctx.queryParam("module") orelse "";
             var url: []const u8 = "";
+            var title: []const u8 = app.name;
             if (manifest_mod.parse(ctx.allocator, app.manifest, slug)) |parsed| {
                 defer parsed.deinit();
-                if (parsed.value.webview_url.len > 0) {
+                if (want_module.len > 0) {
+                    var found = false;
+                    for (parsed.value.modules) |mod| {
+                        if (std.mem.eql(u8, mod.name, want_module)) {
+                            found = true;
+                            if (mod.webview_url.len > 0) url = ctx.allocator.dupe(u8, mod.webview_url) catch "";
+                            if (mod.title.len > 0) title = try ctx.allocator.dupe(u8, mod.title);
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        try ctx.sendErrorResponse(404, 404, "未知模块");
+                        return;
+                    }
+                    if (url.len == 0) {
+                        try ctx.sendErrorResponse(400, 400, "该 module 未配置 webview_url");
+                        return;
+                    }
+                    const enabled = self.svc.isModuleEnabled(tid, slug, want_module) catch true;
+                    if (!enabled) {
+                        try ctx.sendErrorResponse(403, 403, "模块未启用");
+                        return;
+                    }
+                } else if (parsed.value.webview_url.len > 0) {
                     url = ctx.allocator.dupe(u8, parsed.value.webview_url) catch "";
                 }
             } else |_| {}
@@ -1676,7 +1702,7 @@ pub fn AppsApi(comptime Service: type) type {
                 try ctx.sendErrorResponse(400, 400, "该 App 未配置 webview_url（manifest）");
                 return;
             }
-            try ctx.okValue(.{ .slug = slug, .name = app.name, .title = app.name, .url = url });
+            try ctx.okValue(.{ .slug = slug, .name = app.name, .title = title, .url = url, .module = if (want_module.len > 0) want_module else "" });
         }
 
         const WebAppDto = struct {
@@ -1684,6 +1710,7 @@ pub fn AppsApi(comptime Service: type) type {
             name: []const u8,
             title: []const u8,
             url: []const u8,
+            module: []const u8 = "",
         };
 
         /// C 端（小程序）可见的 App 入口列表：租户订阅有效 + 有 webview_url。
@@ -1706,13 +1733,29 @@ pub fn AppsApi(comptime Service: type) type {
                 if (!active) continue;
                 if (manifest_mod.parse(ctx.allocator, r.manifest, r.slug)) |parsed| {
                     defer parsed.deinit();
-                    if (parsed.value.webview_url.len == 0) continue;
-                    try out.append(ctx.allocator, .{
-                        .slug = try ctx.allocator.dupe(u8, r.slug),
-                        .name = try ctx.allocator.dupe(u8, r.name),
-                        .title = try ctx.allocator.dupe(u8, r.name),
-                        .url = try ctx.allocator.dupe(u8, parsed.value.webview_url),
-                    });
+                    if (parsed.value.modules.len > 0) {
+                        // 每个声明了 webview_url 且启用的 module 一条入口（module 字段带名字）。
+                        for (parsed.value.modules) |mod| {
+                            if (mod.webview_url.len == 0) continue;
+                            const enabled = self.svc.isModuleEnabled(tid, r.slug, mod.name) catch true;
+                            if (!enabled) continue;
+                            try out.append(ctx.allocator, .{
+                                .slug = try ctx.allocator.dupe(u8, r.slug),
+                                .name = try ctx.allocator.dupe(u8, r.name),
+                                .title = try ctx.allocator.dupe(u8, if (mod.title.len > 0) mod.title else r.name),
+                                .url = try ctx.allocator.dupe(u8, mod.webview_url),
+                                .module = try ctx.allocator.dupe(u8, mod.name),
+                            });
+                        }
+                    } else {
+                        if (parsed.value.webview_url.len == 0) continue;
+                        try out.append(ctx.allocator, .{
+                            .slug = try ctx.allocator.dupe(u8, r.slug),
+                            .name = try ctx.allocator.dupe(u8, r.name),
+                            .title = try ctx.allocator.dupe(u8, r.name),
+                            .url = try ctx.allocator.dupe(u8, parsed.value.webview_url),
+                        });
+                    }
                 } else |_| {}
             }
             try ctx.okValue(.{ .items = out.items });

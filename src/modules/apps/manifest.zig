@@ -217,4 +217,14 @@ fn normalize(parsed: *std.json.Parsed(Manifest), slug: []const u8) ManifestError
     parsed.value.settings = settings.toOwnedSlice(aa) catch return error.OutOfMemory;
     parsed.value.events = events.toOwnedSlice(aa) catch return error.OutOfMemory;
     parsed.value.permissions = perms.toOwnedSlice(aa) catch return error.OutOfMemory;
+
+    // 顶层 webview_url 没写时，用第一个声明了 webview_url 的 module（旧客户端只传 slug 也能拿到入口）。
+    if (parsed.value.webview_url.len == 0) {
+        for (m.modules) |mod| {
+            if (mod.webview_url.len > 0) {
+                parsed.value.webview_url = mod.webview_url;
+                break;
+            }
+        }
+    }
 }
