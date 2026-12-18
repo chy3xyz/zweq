@@ -13,6 +13,9 @@
 //! v2 能力：user.get（按 id 取同租户用户的安全字段）、member.fan（按
 //! account_id + openid 取粉丝安全字段）、task.enqueue（只允许入队调用方
 //! App 自己命名空间 app.<slug>.* 的任务）。
+//! v3 能力（只读）：payment.wallet / coupon.userlist / member_card.view /
+//! distribution.get。全部走同一 HMAC + manifest.bridge 白名单，tenant 取
+//! 签名头里的 X-Zweq-Tenant（不接受 query 的 tenant）。
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
@@ -43,6 +46,227 @@ pub fn setUserService(svc: *user_service_mod.UserService) void {
 
 pub fn setFanStore(store: *fan_store_mod.FanStore) void {
     g_fan_store = store;
+}
+
+/// G2 v3 只读能力用的最小视图：不把 service 行原样透出（不含 tenant_id /
+/// 其他租户数据 / secret 列）。这些 service 通过 main.zig 的 setter 注入，
+/// 而不是在 apps 里 @import——coupon/member_card/distribution 都经 message →
+/// module → apps 连回 apps，直接 import 会形成模块依赖环（validateModules
+/// 在 app.start() 拒绝启动）。
+pub const WalletView = struct {
+    account_id: i64,
+    fan_id: i64,
+    balance: i64,
+    updated_at: i64,
+};
+
+pub const CouponUserView = struct {
+    id: i64,
+    coupon_id: i64,
+    code: []const u8,
+    status: []const u8,
+    used_at: i64,
+    created_at: i64,
+    title: []const u8,
+    amount: i64,
+    min_amount: i64,
+    end_at: i64,
+    expired: bool,
+};
+
+pub const CouponUserPage = struct {
+    items: []const CouponUserView,
+    total: i64,
+};
+
+pub const MemberCardView = struct {
+    account_id: i64,
+    openid: []const u8,
+    level_name: []const u8,
+    level: i64,
+    discount: i64,
+    points: i64,
+    total_points: i64,
+    created_at: i64,
+};
+
+pub const DistributorView = struct {
+    id: i64,
+    account_id: i64,
+    openid: []const u8,
+    commission_balance: i64,
+    total_commission: i64,
+    status: i64,
+    created_at: i64,
+};
+
+pub const WalletReader = struct {
+    ctx: *anyopaque,
+    readFn: *const fn (ctx: *anyopaque, tenant: i64, account_id: i64, fan_id: i64) anyerror!?WalletView,
+};
+
+pub const CouponUserReader = struct {
+    ctx: *anyopaque,
+    readFn: *const fn (ctx: *anyopaque, allocator: std.mem.Allocator, tenant: i64, account_id: i64, openid: []const u8, page: usize, page_size: usize) anyerror!CouponUserPage,
+};
+
+pub const MemberCardReader = struct {
+    ctx: *anyopaque,
+    readFn: *const fn (ctx: *anyopaque, allocator: std.mem.Allocator, tenant: i64, account_id: i64, openid: []const u8) anyerror!?MemberCardView,
+};
+
+pub const DistributorReader = struct {
+    ctx: *anyopaque,
+    readFn: *const fn (ctx: *anyopaque, allocator: std.mem.Allocator, tenant: i64, account_id: i64, openid: []const u8) anyerror!?DistributorView,
+};
+
+var g_wallet_reader: ?WalletReader = null;
+var g_coupon_user_reader: ?CouponUserReader = null;
+var g_member_card_reader: ?MemberCardReader = null;
+var g_distributor_reader: ?DistributorReader = null;
+
+/// v3 适配：setter 是 anytype，避免 bridge.zig 直接 import 这些 service 模块
+/// （见上）。适配函数只把 service 行裁成最小视图，字符串用请求 allocator
+/// 复制（ctx.allocator 是连接 arena，随请求结束释放）。
+pub fn setPaymentService(svc: anytype) void {
+    const P = @TypeOf(svc.*);
+    g_wallet_reader = .{ .ctx = @ptrCast(svc), .readFn = struct {
+        fn read(ctx: *anyopaque, tenant: i64, account_id: i64, fan_id: i64) anyerror!?WalletView {
+            const s: *P = @ptrCast(@alignCast(ctx));
+            const row_opt = s.walletBalance(tenant, account_id, fan_id) catch |err| return err;
+            const row = row_opt orelse return null;
+            defer row.free(s.allocator);
+            return .{
+                .account_id = row.account_id,
+                .fan_id = row.fan_id,
+                .balance = std.fmt.parseInt(i64, row.balance, 10) catch 0,
+                .updated_at = row.updated_at,
+            };
+        }
+    }.read };
+}
+
+pub fn setCouponService(svc: anytype) void {
+    const P = @TypeOf(svc.*);
+    g_coupon_user_reader = .{
+        .ctx = @ptrCast(svc),
+        .readFn = struct {
+            fn read(ctx: *anyopaque, allocator: std.mem.Allocator, tenant: i64, account_id: i64, openid: []const u8, page: usize, page_size: usize) anyerror!CouponUserPage {
+                const s: *P = @ptrCast(@alignCast(ctx));
+                var result = s.listUserCoupons(page, page_size, tenant, account_id, openid, "", "") catch |err| return err;
+                defer result.free(s.allocator);
+                const items = try allocator.alloc(CouponUserView, result.items.len);
+                // 视图里的字符串用请求 allocator 复制；ctx.allocator 是连接 arena，
+                // 错误路径随请求结束释放（不做 errdefer 回收）。
+                const now = zigmodu.time.wallClockSeconds(s.io);
+                for (result.items, 0..) |row, i| {
+                    var title: []const u8 = "";
+                    var amount: i64 = 0;
+                    var min_amount: i64 = 0;
+                    var end_at: i64 = 0;
+                    var expired = false;
+                    if (s.getCouponById(tenant, row.coupon_id) catch |err| return err) |c| {
+                        defer c.free(s.allocator);
+                        title = try allocator.dupe(u8, c.title);
+                        amount = std.fmt.parseInt(i64, c.amount, 10) catch 0;
+                        min_amount = std.fmt.parseInt(i64, c.min_amount, 10) catch 0;
+                        end_at = c.end_at;
+                        expired = c.end_at > 0 and now > c.end_at;
+                    }
+                    items[i] = .{
+                        .id = row.id,
+                        .coupon_id = row.coupon_id,
+                        .code = try allocator.dupe(u8, row.code),
+                        .status = try allocator.dupe(u8, row.status),
+                        .used_at = row.used_at,
+                        .created_at = row.created_at,
+                        .title = if (title.len == 0) try allocator.dupe(u8, "") else title,
+                        .amount = amount,
+                        .min_amount = min_amount,
+                        .end_at = end_at,
+                        .expired = expired,
+                    };
+                }
+                return .{ .items = items, .total = result.total };
+            }
+        }.read,
+    };
+}
+
+pub fn setMemberCardService(svc: anytype) void {
+    const P = @TypeOf(svc.*);
+    g_member_card_reader = .{ .ctx = @ptrCast(svc), .readFn = struct {
+        fn read(ctx: *anyopaque, allocator: std.mem.Allocator, tenant: i64, account_id: i64, openid: []const u8) anyerror!?MemberCardView {
+            const s: *P = @ptrCast(@alignCast(ctx));
+            const view_opt = s.view(tenant, account_id, openid) catch |err| return err;
+            const v = view_opt orelse return null;
+            defer v.free(s.allocator);
+            return .{
+                .account_id = account_id,
+                .openid = try allocator.dupe(u8, v.openid),
+                .level_name = try allocator.dupe(u8, v.level_name),
+                .level = v.level,
+                .discount = v.discount,
+                .points = v.points,
+                .total_points = v.total_points,
+                .created_at = v.created_at,
+            };
+        }
+    }.read };
+}
+
+pub fn setDistributionService(svc: anytype) void {
+    const P = @TypeOf(svc.*);
+    g_distributor_reader = .{ .ctx = @ptrCast(svc), .readFn = struct {
+        fn read(ctx: *anyopaque, allocator: std.mem.Allocator, tenant: i64, account_id: i64, openid: []const u8) anyerror!?DistributorView {
+            const s: *P = @ptrCast(@alignCast(ctx));
+            const row_opt = s.getDistributor(tenant, account_id, openid) catch |err| return err;
+            const row = row_opt orelse return null;
+            defer row.free(s.allocator);
+            return .{
+                .id = row.id,
+                .account_id = row.account_id,
+                .openid = try allocator.dupe(u8, row.openid),
+                .commission_balance = std.fmt.parseInt(i64, row.commission_balance, 10) catch 0,
+                .total_commission = std.fmt.parseInt(i64, row.total_commission, 10) catch 0,
+                .status = row.status,
+                .created_at = row.created_at,
+            };
+        }
+    }.read };
+}
+
+pub const PageQuery = struct { page: usize = 1, page_size: usize = 20 };
+pub const MAX_BRIDGE_PAGE_SIZE: usize = 100;
+
+/// 可选 page / page_size：缺省 1 / 20；非法（空串、非整数、0、超上限）→ null → 400。
+pub fn parsePageQuery(page_text: ?[]const u8, page_size_text: ?[]const u8) ?PageQuery {
+    var out: PageQuery = .{};
+    if (page_text) |t| {
+        if (t.len == 0) return null;
+        const p = std.fmt.parseInt(usize, t, 10) catch return null;
+        if (p == 0) return null;
+        out.page = p;
+    }
+    if (page_size_text) |t| {
+        if (t.len == 0) return null;
+        const ps = std.fmt.parseInt(usize, t, 10) catch return null;
+        if (ps == 0 or ps > MAX_BRIDGE_PAGE_SIZE) return null;
+        out.page_size = ps;
+    }
+    return out;
+}
+
+/// account_id / fan_id：非负整数（0 合法，例如 C 端 account_id 缺省 0）。
+pub fn parseNonNegativeId(text: []const u8) ?i64 {
+    const v = std.fmt.parseInt(i64, text, 10) catch return null;
+    if (v < 0) return null;
+    return v;
+}
+
+/// 与 member.fan 同一约束：非空且 ≤128 字节。
+pub fn isValidOpenid(openid: []const u8) bool {
+    return openid.len > 0 and openid.len <= 128;
 }
 
 /// 规范签名原文：METHOD\npath\nts\ntenant（message 即此 4 段用 \n 连接）。
@@ -225,6 +449,14 @@ pub fn Bridge(comptime Self: type) type {
                 try memberFan(ctx, tenant);
             } else if (std.mem.eql(u8, capability, "task.enqueue")) {
                 try taskEnqueue(ctx, tenant, slug);
+            } else if (std.mem.eql(u8, capability, "payment.wallet")) {
+                try paymentWallet(ctx, tenant);
+            } else if (std.mem.eql(u8, capability, "coupon.userlist")) {
+                try couponUserlist(ctx, tenant);
+            } else if (std.mem.eql(u8, capability, "member_card.view")) {
+                try memberCardView(ctx, tenant);
+            } else if (std.mem.eql(u8, capability, "distribution.get")) {
+                try distributionGet(ctx, tenant);
             } else {
                 try reject(ctx, 403, "未知的 bridge 能力");
             }
@@ -419,6 +651,168 @@ pub fn Bridge(comptime Self: type) type {
                 return;
             };
             try ctx.okValue(.{ .id = id, .name = parsed.value.name, .delay_seconds = delay, .available_at = available_at });
+        }
+
+        fn paymentWallet(ctx: *http.Context, tenant: i64) !void {
+            if (ctx.method != .GET) {
+                try reject(ctx, 405, "payment.wallet 需要 GET");
+                return;
+            }
+            const account_text = ctx.queryParam("account_id") orelse {
+                try reject(ctx, 400, "缺少 account_id");
+                return;
+            };
+            const account_id = parseNonNegativeId(account_text) orelse {
+                try reject(ctx, 400, "account_id 不合法");
+                return;
+            };
+            const fan_text = ctx.queryParam("fan_id") orelse {
+                try reject(ctx, 400, "缺少 fan_id");
+                return;
+            };
+            const fan_id = parseNonNegativeId(fan_text) orelse {
+                try reject(ctx, 400, "fan_id 不合法");
+                return;
+            };
+            const reader = g_wallet_reader orelse {
+                try reject(ctx, 503, "payment 服务未启用");
+                return;
+            };
+            const view_opt = reader.readFn(reader.ctx, tenant, account_id, fan_id) catch |err| {
+                try db_error.sendDbError(ctx, err);
+                return;
+            };
+            if (view_opt) |v| {
+                try ctx.okValue(.{ .account_id = v.account_id, .fan_id = v.fan_id, .balance = v.balance, .updated_at = v.updated_at });
+                return;
+            }
+            // 与 payment.wallet HTTP 接口一致：无钱包行 → 余额 0（不是 404）。
+            try ctx.okValue(.{ .account_id = account_id, .fan_id = fan_id, .balance = @as(i64, 0), .updated_at = @as(i64, 0) });
+        }
+
+        fn couponUserlist(ctx: *http.Context, tenant: i64) !void {
+            if (ctx.method != .GET) {
+                try reject(ctx, 405, "coupon.userlist 需要 GET");
+                return;
+            }
+            const account_text = ctx.queryParam("account_id") orelse {
+                try reject(ctx, 400, "缺少 account_id");
+                return;
+            };
+            const account_id = parseNonNegativeId(account_text) orelse {
+                try reject(ctx, 400, "account_id 不合法");
+                return;
+            };
+            const openid = ctx.queryParam("openid") orelse {
+                try reject(ctx, 400, "缺少 openid");
+                return;
+            };
+            if (!isValidOpenid(openid)) {
+                try reject(ctx, 400, "openid 不合法");
+                return;
+            }
+            const page = parsePageQuery(ctx.queryParam("page"), ctx.queryParam("page_size")) orelse {
+                try reject(ctx, 400, "page / page_size 不合法");
+                return;
+            };
+            const reader = g_coupon_user_reader orelse {
+                try reject(ctx, 503, "coupon 服务未启用");
+                return;
+            };
+            const result = reader.readFn(reader.ctx, ctx.allocator, tenant, account_id, openid, page.page, page.page_size) catch |err| {
+                try db_error.sendDbError(ctx, err);
+                return;
+            };
+            try ctx.okValue(.{ .list = result.items, .total = result.total, .page = page.page, .page_size = page.page_size });
+        }
+
+        fn memberCardView(ctx: *http.Context, tenant: i64) !void {
+            if (ctx.method != .GET) {
+                try reject(ctx, 405, "member_card.view 需要 GET");
+                return;
+            }
+            const account_text = ctx.queryParam("account_id") orelse {
+                try reject(ctx, 400, "缺少 account_id");
+                return;
+            };
+            const account_id = parseNonNegativeId(account_text) orelse {
+                try reject(ctx, 400, "account_id 不合法");
+                return;
+            };
+            const openid = ctx.queryParam("openid") orelse {
+                try reject(ctx, 400, "缺少 openid");
+                return;
+            };
+            if (!isValidOpenid(openid)) {
+                try reject(ctx, 400, "openid 不合法");
+                return;
+            }
+            const reader = g_member_card_reader orelse {
+                try reject(ctx, 503, "member_card 服务未启用");
+                return;
+            };
+            const view_opt = reader.readFn(reader.ctx, ctx.allocator, tenant, account_id, openid) catch |err| {
+                try db_error.sendDbError(ctx, err);
+                return;
+            };
+            const view = view_opt orelse {
+                try reject(ctx, 404, "会员卡不存在");
+                return;
+            };
+            try ctx.okValue(.{
+                .account_id = view.account_id,
+                .openid = view.openid,
+                .level_name = view.level_name,
+                .level = view.level,
+                .discount = view.discount,
+                .points = view.points,
+                .total_points = view.total_points,
+                .created_at = view.created_at,
+            });
+        }
+
+        fn distributionGet(ctx: *http.Context, tenant: i64) !void {
+            if (ctx.method != .GET) {
+                try reject(ctx, 405, "distribution.get 需要 GET");
+                return;
+            }
+            const account_text = ctx.queryParam("account_id") orelse {
+                try reject(ctx, 400, "缺少 account_id");
+                return;
+            };
+            const account_id = parseNonNegativeId(account_text) orelse {
+                try reject(ctx, 400, "account_id 不合法");
+                return;
+            };
+            const openid = ctx.queryParam("openid") orelse {
+                try reject(ctx, 400, "缺少 openid");
+                return;
+            };
+            if (!isValidOpenid(openid)) {
+                try reject(ctx, 400, "openid 不合法");
+                return;
+            }
+            const reader = g_distributor_reader orelse {
+                try reject(ctx, 503, "distribution 服务未启用");
+                return;
+            };
+            const view_opt = reader.readFn(reader.ctx, ctx.allocator, tenant, account_id, openid) catch |err| {
+                try db_error.sendDbError(ctx, err);
+                return;
+            };
+            const view = view_opt orelse {
+                try reject(ctx, 404, "分销员不存在");
+                return;
+            };
+            try ctx.okValue(.{
+                .id = view.id,
+                .account_id = view.account_id,
+                .openid = view.openid,
+                .commission_balance = view.commission_balance,
+                .total_commission = view.total_commission,
+                .status = view.status,
+                .created_at = view.created_at,
+            });
         }
     };
 }

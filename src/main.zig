@@ -757,6 +757,13 @@ fn mainBody(init: std.process.Init) !void {
     apps.bridge.setUserService(&user_svc);
     apps.bridge.setFanStore(&fan_store);
     apps.bridge.setTaskService(&task_svc);
+    // G2 App Bridge v3 只读能力依赖：payment.wallet / coupon.userlist /
+    // member_card.view / distribution.get（generic setter，bridge 不 import
+    // 这些模块，避免 module 依赖环）。
+    apps.bridge.setPaymentService(&payment_svc);
+    apps.bridge.setCouponService(&coupon_svc);
+    apps.bridge.setMemberCardService(&member_card_svc);
+    apps.bridge.setDistributionService(&distribution_svc);
     // App sidecar 自动拉起已改由 scheduled job「apps.supervisor」负责（带 cron_locks 领导锁）。
     var audit_api = audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)).init(&audit_svc, &user_svc);
     var mail_template_api = mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)).init(&template_svc, &user_svc);

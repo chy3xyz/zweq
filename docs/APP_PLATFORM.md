@@ -748,6 +748,22 @@ outbox insert 前行 crash 仍会丢事件。**不采用 zmodu.outbox**：它要
     name 仅允许调用方自己的命名空间 `app.<slug>.<action>`，宿主内部任务名
     （如 `apps.event.deliver` / `mail.send`）→ 400。注意：宿主当前没有 `app.*`
     handler，除未来注册的 App 任务 handler 外这些任务会按无 handler 失败标记。
+- 能力 v3（只读；同 HMAC 路径、仍须 manifest.bridge 声明，tenant 只取签名头）：
+  - `payment.wallet`（GET ?account_id=&fan_id= → `{account_id,fan_id,balance,updated_at}`；
+    无钱包行 → balance=0）。
+  - `coupon.userlist`（GET ?account_id=&openid=&page=&page_size= →
+    `{list,total,page,page_size}`；每项 `{id,coupon_id,code,status,used_at,created_at,title,
+    amount,min_amount,end_at,expired}`；page 默认 1，page_size 默认 20 / 最大 100）。
+  - `member_card.view`（GET ?account_id=&openid= → `{account_id,openid,level_name,level,
+    discount,points,total_points,created_at}`；不存在 → 404）。
+  - `distribution.get`（GET ?account_id=&openid= → `{id,account_id,openid,commission_balance,
+    total_commission,status,created_at}`；不存在 → 404）。
+  - 参数非法 → 400，非 GET → 405，服务未注入 → 503。全部只读（不开放写 / 核销 / 提现）。
+  - 服务经 main.zig 的 generic setter 注入（setPaymentService / setCouponService /
+    setMemberCardService / setDistributionService）：coupon / member_card / distribution →
+    message → module → apps 已连回 apps，bridge 直接 import 会触发 validateModules 的
+    CircularDependency，故用 `*anyopaque` + 函数表的 reader 适配层（最小视图，不返回
+    tenant_id / secret 列 / 上级 openid）。
 - 路由 meta `.auth = .public`（HMAC 是认证，不走 JWT）。
 - 闸门：有效 HMAC → 200；错签 401；未声明能力 403；setting.get 200 + value；secret key 403。
 

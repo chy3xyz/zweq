@@ -755,6 +755,47 @@ test "apps: bridge task.enqueue 仅允许 app.<slug>.* 命名空间" {
     try std.testing.expect(!apps.bridge.isAllowedTaskName(&long_name, "bridgegate"));
 }
 
+test "apps: bridge v3 query helper（page / page_size / id / openid）" {
+    const pq = apps.bridge.parsePageQuery(null, null).?;
+    try std.testing.expectEqual(@as(usize, 1), pq.page);
+    try std.testing.expectEqual(@as(usize, 20), pq.page_size);
+    const pq2 = apps.bridge.parsePageQuery("3", "100").?;
+    try std.testing.expectEqual(@as(usize, 3), pq2.page);
+    try std.testing.expectEqual(@as(usize, 100), pq2.page_size);
+    try std.testing.expectEqual(@as(usize, 1), apps.bridge.parsePageQuery(null, "10").?.page);
+    try std.testing.expectEqual(@as(usize, 20), apps.bridge.parsePageQuery("2", null).?.page_size);
+    try std.testing.expect(apps.bridge.parsePageQuery("0", "10") == null);
+    try std.testing.expect(apps.bridge.parsePageQuery("1", "0") == null);
+    try std.testing.expect(apps.bridge.parsePageQuery("1", "101") == null);
+    try std.testing.expect(apps.bridge.parsePageQuery("x", "10") == null);
+    try std.testing.expect(apps.bridge.parsePageQuery("1", "") == null);
+    try std.testing.expect(apps.bridge.parsePageQuery("-1", "10") == null);
+
+    try std.testing.expectEqual(@as(i64, 0), apps.bridge.parseNonNegativeId("0").?);
+    try std.testing.expectEqual(@as(i64, 42), apps.bridge.parseNonNegativeId("42").?);
+    try std.testing.expect(apps.bridge.parseNonNegativeId("-1") == null);
+    try std.testing.expect(apps.bridge.parseNonNegativeId("abc") == null);
+    try std.testing.expect(apps.bridge.parseNonNegativeId("") == null);
+
+    try std.testing.expect(apps.bridge.isValidOpenid("abc"));
+    try std.testing.expect(!apps.bridge.isValidOpenid(""));
+    var long_openid: [129]u8 = undefined;
+    @memset(&long_openid, 'a');
+    try std.testing.expect(!apps.bridge.isValidOpenid(&long_openid));
+    try std.testing.expect(apps.bridge.isValidOpenid(long_openid[0..128]));
+}
+
+test "apps: bridge v3 只读能力 manifest 声明" {
+    const allocator = std.testing.allocator;
+    var p = try apps.manifest.parse(allocator, "{\"bridge\":[\"payment.wallet\",\"coupon.userlist\",\"member_card.view\",\"distribution.get\"]}", "x");
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 4), p.value.bridge.len);
+    try std.testing.expect(apps.bridge.hasCapability(p.value.bridge, "payment.wallet"));
+    try std.testing.expect(apps.bridge.hasCapability(p.value.bridge, "coupon.userlist"));
+    try std.testing.expect(apps.bridge.hasCapability(p.value.bridge, "member_card.view"));
+    try std.testing.expect(apps.bridge.hasCapability(p.value.bridge, "distribution.get"));
+}
+
 test "permission: ensureAppPermissions 迁移旧权限码授权（shop:read → shop:catalog:read）" {
     const allocator = std.testing.allocator;
     var env = try openMemory(allocator);
