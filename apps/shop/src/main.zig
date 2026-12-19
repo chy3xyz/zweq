@@ -1,10 +1,13 @@
 //! apps/shop sidecar — Zig zmodu modulith implementation of side.py.
 //!
 //! HTTP surface (mounted without an `/api/v1` prefix; app_proxy strips it):
-//!   /content/articles, /content/articles/{id},
-//!   /content/admin/articles, /content/admin/articles/{id},
-//!   /catalog/categories, /catalog/products, /catalog/products/{id},
-//!   /catalog/admin/products, /healthz.
+//!   content: /content/articles, /content/articles/{id},
+//!     /content/admin/articles, /content/admin/articles/{id},
+//!     /content/outlets, /content/admin/outlets, /content/admin/outlets/{id},
+//!     /content/admin/webhooks, /content/admin/webhooks/{id};
+//!   catalog: /catalog/categories, /catalog/categories/{id},
+//!     /catalog/products, /catalog/products/{id}, /catalog/admin/products;
+//!   /healthz.
 //!
 //! DB: ZWEQ_APP_DB (sqlite file). Secret: ZWEQ_APP_SECRET, defaulting to the
 //! manifest secret. Port: argv[1], else ZWEQ_APP_PORT, else 39010.

@@ -10,19 +10,24 @@ sidecar 是 **Zig + zmodu modulith** 程序（自有 `build.zig` / `build.zig.zo
 |---|---|---|
 | content | GET articles, GET articles/{id} | /content/articles, /content/articles/{id} |
 | content | GET admin/articles, POST admin/articles, DELETE admin/articles/{id} | /content/admin/articles … |
-| catalog | GET categories, GET products, GET products/{id} | /catalog/categories, /catalog/products, /catalog/products/{id} |
+| content | GET outlets, POST admin/outlets, DELETE admin/outlets/{id} | /content/outlets, /content/admin/outlets … |
+| content | POST admin/webhooks, GET admin/webhooks, DELETE admin/webhooks/{id} | /content/admin/webhooks … |
+| catalog | GET categories, POST categories, DELETE categories/{id} | /catalog/categories, /catalog/categories/{id} |
+| catalog | GET products, GET products/{id}, POST products, PUT products/{id}, DELETE products/{id} | /catalog/products, /catalog/products/{id} |
 | catalog | GET admin/products（?status=0/1 过滤） | /catalog/admin/products |
 
-其余旧路由（trade / marketing / outlets / ai / login / webhooks）**还没迁**：
-- 这两个 module 没有在 manifest 里声明 → 旧路径 `/api/v1/shop/orders` 之类仍落回宿主 shop（legacy alias 只接管已声明的 module）。
-- 但已声明 module 里尚未实现的路径（如 `/api/v1/shop/outlets`、`/api/v1/shop/ai/assistant`、`/api/v1/shop/auth/login`）会落到 sidecar → 回 501。
+共 **20 条**：content 11（articles 5 + outlets 3 + webhooks 3）+ catalog 9（categories 3 + products 5 + admin/products 1）。
+
+还没迁的旧路由：
+- trade / marketing 的 module 没有在 manifest 里声明 → 旧路径 `/api/v1/shop/orders` 之类仍落回宿主 shop（legacy alias 只接管已声明的 module）。
+- 已声明 module 里尚未实现的路径（`/api/v1/shop/ai/assistant`、`/api/v1/shop/auth/login`）会落到 sidecar → 回 501。
   所以现在只适合试点租户；要全面切换得把这些也补完（见 README 末）。
 
 ## 构建 / 运行 / 打包
 
 ```bash
 cd apps/shop && zig build          # → apps/shop/zig-out/bin/shop-sidecar（Zig 0.17.1）
-cd apps/shop && zig build test     # 13 tests
+cd apps/shop && zig build test     # 17 tests
 ZWEQ_APP_DB=/abs/shop.db ./apps/shop/zig-out/bin/shop-sidecar 39010
 python3 scripts/pack_app.py apps/shop --app-dir /abs/apps-install/shop --out dist/apps
 # 上传安装：POST /api/v1/apps/install  (zip body)
@@ -49,8 +54,9 @@ apps/shop/
   src/auth.zig                     # HmacSha256 验签（X-Zweq-Signature，±300s）
   src/db.zig                       # ZWEQ_APP_DB → zent.sql_sqlite.SQLiteDriver
   src/envelope.zig params.zig routes.zig state.zig
-  src/modules/content/{model,persistence,service,api,module}.zig   # 文章 5 路由
-  src/modules/catalog/{model,persistence,service,api,module}.zig   # 分类/商品 4 路由
+  src/modules/content/{model,persistence,service,api,module}.zig   # 文章 5 + 门店 3 + webhook 3 = 11 路由
+  src/modules/catalog/{model,persistence,service,api,module}.zig   # 分类/商品 9 路由
+  src/url_guard.zig                 # 出站 URL SSRF 基线（webhook 创建用，搬自主仓 src/http/url_guard.zig）
   src/tests.zig
   migrations/content/001_init.sql   # shop_article, shop_webhook
   migrations/catalog/001_init.sql   # shop_category, shop_product, shop_product_sku, shop_comment, shop_favorite
@@ -59,6 +65,12 @@ apps/shop/
 ```
 
 - 表结构是从旧 zent schema 的 SQLite DDL 导出的（含 2 个 unique index）；未迁 module 的表也先建好，等路由补上。
+- 新增写路由照旧 host handler/service 语义：name trim 空 / 商品 price<0 或 stock<0 → 400 `InvalidInput`；
+  商品 skus 为空 → 建默认 SKU（spec_json `[]`）；update 删旧 SKU 重建；delete 连带删 SKU；
+  webhook 先过 `url_guard.isAcceptableOutboundUrl` → 400 `Webhook 地址不允许（需 http(s) 且非内网地址）`；
+  非法 `{id}` 段 → 400 中文消息（无效的分类/商品/门店/Webhook ID）。
+- **tenant 硬化**：旧 updateProduct / deleteCategory / deleteProduct / deleteOutlet / deleteWebhook 只按 id，
+  sidecar 一律加 `and tenant_id = ?`（SKU 重建/清理同）。
 - 响应信封与旧 shop 一致：`{"code":0,"msg":"ok","data":…}` / 失败 `{"code":<status>,"msg":…,"data":null}`（ruoyi 分页 `data.{list,total,page,pageSize}`）。
 - sidecar 校验 app_proxy 的 HMAC 头（`X-Zweq-Signature`，`{tenant}\n{user}\n{slug}\n{ts}`，300s 窗口）。
 - zmodu http server 绑定 0.0.0.0（zmodu 0.43.17 无 host 配置）；只有 `/healthz` 不验签。
@@ -67,7 +79,7 @@ apps/shop/
 ## 还没做（下一步）
 
 - trade：cart / address / order / refund / pay（最重，含库存、coupon、distribution 等）
-- marketing：outlet / balance_plan / groupon / invite
-- content 的 outlets / ai/assistant / auth/login / admin/webhooks
+- marketing：balance_plan / groupon / invite
+- content 的 ai/assistant、auth/login
 - 旧 `shop_*` 数据导出 → App 私有 SQLite 的迁移脚本（当前 App 库是空的）
 - 迁完后：删旧 shop routes/schema（docs/APP_PLATFORM.md `31 清单）

@@ -13,6 +13,7 @@ const shared_mod = @import("../../state.zig");
 const db = @import("../../db.zig");
 const model = @import("model.zig");
 const service = @import("service.zig");
+const url_guard = @import("../../url_guard.zig");
 
 pub const ContentApi = struct {
     pub const module_name = "content";
@@ -27,6 +28,12 @@ pub const ContentApi = struct {
         .{ .method = .GET, .path = "admin/articles", .handler = listAdmin, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "admin/articles", .handler = create, .meta = .{ .auth = .public } },
         .{ .method = .DELETE, .path = "admin/articles/{id}", .handler = remove, .meta = .{ .auth = .public } },
+        .{ .method = .GET, .path = "outlets", .handler = outletList, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "admin/outlets", .handler = outletCreate, .meta = .{ .auth = .public } },
+        .{ .method = .DELETE, .path = "admin/outlets/{id}", .handler = outletDelete, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "admin/webhooks", .handler = webhookCreate, .meta = .{ .auth = .public } },
+        .{ .method = .GET, .path = "admin/webhooks", .handler = webhookList, .meta = .{ .auth = .public } },
+        .{ .method = .DELETE, .path = "admin/webhooks/{id}", .handler = webhookDelete, .meta = .{ .auth = .public } },
     };
 
     const ListData = struct {
@@ -175,6 +182,105 @@ pub const ContentApi = struct {
         service.deleteArticle(&holder, tenant, id) catch |err| return failInternal(ctx, err);
         try envelope.okRaw(ctx, "null");
     }
+
+    // ── 门店（outlets） ─────────────────────────────────────────────
+
+    fn outletList(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const tenant = auth.tenantId(ctx);
+        const account_id = params.queryInt(ctx, "account_id", 0);
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+
+        const list = service.listOutlets(ctx.allocator, &holder, tenant, account_id) catch |err|
+            return failInternal(ctx, err);
+        try envelope.ok(ctx, list);
+    }
+
+    fn outletCreate(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const tenant = auth.tenantId(ctx);
+        const req = (try bindJson(OutletReq, ctx)) orelse return;
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+
+        const now_sec = zmodu.time.wallClockSeconds(self.shared.io);
+        const created = service.createOutlet(&holder, tenant, req.account_id, req.name, req.address, req.mobile, now_sec) catch |err|
+            return failInternal(ctx, err);
+        const new_id = created orelse {
+            try envelope.fail(ctx, 400, "InvalidInput");
+            return;
+        };
+        try envelope.ok(ctx, Created{ .id = new_id });
+    }
+
+    fn outletDelete(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const id = route_meta.parsePathId(ctx.param("id") orelse "") orelse {
+            try envelope.fail(ctx, 400, "无效的门店 ID");
+            return;
+        };
+        const tenant = auth.tenantId(ctx);
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+        service.deleteOutlet(&holder, tenant, id) catch |err| return failInternal(ctx, err);
+        try envelope.okRaw(ctx, "null");
+    }
+
+    // ── Webhook ────────────────────────────────────────────────────
+
+    fn webhookCreate(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const tenant = auth.tenantId(ctx);
+        const req = (try bindJson(WebhookReq, ctx)) orelse return;
+        // SSRF 基线（old host handler 在 service 校验前先跑 url_guard）。
+        if (!url_guard.isAcceptableOutboundUrl(req.url)) {
+            try envelope.fail(ctx, 400, "Webhook 地址不允许（需 http(s) 且非内网地址）");
+            return;
+        }
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+
+        const now_sec = zmodu.time.wallClockSeconds(self.shared.io);
+        const created = service.createWebhook(&holder, tenant, req.account_id, req.url, req.events, now_sec) catch |err|
+            return failInternal(ctx, err);
+        const new_id = created orelse {
+            try envelope.fail(ctx, 400, "InvalidInput");
+            return;
+        };
+        try envelope.ok(ctx, Created{ .id = new_id });
+    }
+
+    fn webhookList(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const tenant = auth.tenantId(ctx);
+        const account_id = params.queryInt(ctx, "account_id", 0);
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+
+        const list = service.listWebhooks(ctx.allocator, &holder, tenant, account_id) catch |err|
+            return failInternal(ctx, err);
+        try envelope.ok(ctx, list);
+    }
+
+    fn webhookDelete(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const id = route_meta.parsePathId(ctx.param("id") orelse "") orelse {
+            try envelope.fail(ctx, 400, "无效的 Webhook ID");
+            return;
+        };
+        const tenant = auth.tenantId(ctx);
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+        service.deleteWebhook(&holder, tenant, id) catch |err| return failInternal(ctx, err);
+        try envelope.okRaw(ctx, "null");
+    }
 };
 
 /// side.py's `as_int(body.get(...), 0)` for a JSON value.
@@ -207,4 +313,34 @@ fn jsonText(allocator: std.mem.Allocator, value: ?std.json.Value) ![]const u8 {
         .string => |s| s,
         .array, .object => "",
     };
+}
+
+// ── old host OutletReq / WebhookReq DTOs + strict JSON binding ──────
+
+const OutletReq = struct {
+    account_id: i64,
+    name: []const u8,
+    address: []const u8 = "",
+    mobile: []const u8 = "",
+};
+
+const WebhookReq = struct {
+    account_id: i64,
+    url: []const u8,
+    events: []const u8 = "order.paid",
+};
+
+/// old host ctx.bindJson(T): strict field types, unknown fields ignored,
+/// declared defaults honoured; malformed/missing body → 400 请求体格式错误.
+fn bindJson(comptime T: type, ctx: *http.Context) !?T {
+    const raw = ctx.body orelse "";
+    if (raw.len == 0) {
+        try envelope.fail(ctx, 400, "请求体格式错误");
+        return null;
+    }
+    const parsed = std.json.parseFromSlice(T, ctx.allocator, raw, .{ .ignore_unknown_fields = true }) catch {
+        try envelope.fail(ctx, 400, "请求体格式错误");
+        return null;
+    };
+    return parsed.value;
 }

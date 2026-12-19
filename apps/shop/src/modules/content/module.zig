@@ -8,7 +8,7 @@ pub const ContentApi = api.ContentApi;
 pub const ContentModule = struct {
     pub const info = zmodu.api.Module{
         .name = "content",
-        .description = "shop content: articles (public list/detail, admin list/create/delete)",
+        .description = "shop content: articles, outlets, webhooks",
         .dependencies = &.{},
     };
 

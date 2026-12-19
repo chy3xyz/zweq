@@ -12,9 +12,15 @@ pub const PathKind = enum {
     article_admin_list,
     article_admin_detail,
     category_list,
+    category_detail,
     product_list,
     product_detail,
     product_admin_list,
+    outlet_list,
+    outlet_admin_list,
+    outlet_admin_detail,
+    webhook_admin_list,
+    webhook_admin_detail,
 };
 
 pub fn isDigits(s: []const u8) bool {
@@ -39,6 +45,9 @@ pub fn classify(path: []const u8) ?PathKind {
     if (std.mem.eql(u8, path, "/catalog/categories")) return .category_list;
     if (std.mem.eql(u8, path, "/catalog/products")) return .product_list;
     if (std.mem.eql(u8, path, "/catalog/admin/products")) return .product_admin_list;
+    if (std.mem.eql(u8, path, "/content/outlets")) return .outlet_list;
+    if (std.mem.eql(u8, path, "/content/admin/outlets")) return .outlet_admin_list;
+    if (std.mem.eql(u8, path, "/content/admin/webhooks")) return .webhook_admin_list;
 
     if (std.mem.startsWith(u8, path, "/content/articles/") and isDigits(path["/content/articles/".len..]))
         return .article_detail;
@@ -46,6 +55,12 @@ pub fn classify(path: []const u8) ?PathKind {
         return .article_admin_detail;
     if (std.mem.startsWith(u8, path, "/catalog/products/") and isDigits(path["/catalog/products/".len..]))
         return .product_detail;
+    if (std.mem.startsWith(u8, path, "/catalog/categories/") and isDigits(path["/catalog/categories/".len..]))
+        return .category_detail;
+    if (std.mem.startsWith(u8, path, "/content/admin/outlets/") and isDigits(path["/content/admin/outlets/".len..]))
+        return .outlet_admin_detail;
+    if (std.mem.startsWith(u8, path, "/content/admin/webhooks/") and isDigits(path["/content/admin/webhooks/".len..]))
+        return .webhook_admin_detail;
     return null;
 }
 
@@ -71,6 +86,13 @@ test "classify matches only numeric ids" {
     try std.testing.expect(classify("/content/articles/abc") == null);
     try std.testing.expect(classify("/content/articles/") == null);
     try std.testing.expect(classify("/content/articles") == .article_list);
+    try std.testing.expectEqual(PathKind.category_detail, classify("/catalog/categories/3").?);
+    try std.testing.expectEqual(PathKind.outlet_list, classify("/content/outlets").?);
+    try std.testing.expectEqual(PathKind.outlet_admin_list, classify("/content/admin/outlets").?);
+    try std.testing.expectEqual(PathKind.outlet_admin_detail, classify("/content/admin/outlets/4").?);
+    try std.testing.expectEqual(PathKind.webhook_admin_list, classify("/content/admin/webhooks").?);
+    try std.testing.expectEqual(PathKind.webhook_admin_detail, classify("/content/admin/webhooks/5").?);
+    try std.testing.expect(classify("/content/admin/outlets/abc") == null);
     try std.testing.expect(classify("/nope") == null);
 }
 

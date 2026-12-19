@@ -7,12 +7,16 @@ test {
     std.testing.refAllDecls(@import("envelope.zig"));
     std.testing.refAllDecls(@import("params.zig"));
     std.testing.refAllDecls(@import("routes.zig"));
+    std.testing.refAllDecls(@import("url_guard.zig"));
     std.testing.refAllDecls(@import("modules/content/persistence.zig"));
     std.testing.refAllDecls(@import("modules/catalog/persistence.zig"));
 }
 const db = @import("db.zig");
 const catalog_persistence = @import("modules/catalog/persistence.zig");
 const content_persistence = @import("modules/content/persistence.zig");
+const catalog_service = @import("modules/catalog/service.zig");
+const content_service = @import("modules/content/service.zig");
+const catalog_model = @import("modules/catalog/model.zig");
 
 const catalog_ddl =
     \\CREATE TABLE shop_category (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL DEFAULT 1, account_id INTEGER NOT NULL, name TEXT NOT NULL, parent_id INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, created_at BIGINT DEFAULT (unixepoch()), updated_at BIGINT DEFAULT (unixepoch()));
@@ -97,4 +101,99 @@ test "content persistence create/list/detail/delete" {
 
     try content_persistence.deleteArticle(&drv, 1, id);
     try std.testing.expect((try content_persistence.getArticle(a, &drv, 1, id)) == null);
+}
+
+test "validation helpers: category/product name, price, stock and webhook url" {
+    try std.testing.expect(catalog_service.validName("x"));
+    try std.testing.expect(!catalog_service.validName(""));
+    try std.testing.expect(!catalog_service.validName(" \t "));
+    try std.testing.expect(catalog_service.validProduct(.{ .name = "x", .price = 0, .stock = 0 }));
+    try std.testing.expect(!catalog_service.validProduct(.{ .name = " ", .price = 1, .stock = 1 }));
+    try std.testing.expect(!catalog_service.validProduct(.{ .name = "x", .price = -1, .stock = 1 }));
+    try std.testing.expect(!catalog_service.validProduct(.{ .name = "x", .price = 1, .stock = -1 }));
+    try std.testing.expect(content_service.validWebhookUrl("https://example.com/hook"));
+    try std.testing.expect(!content_service.validWebhookUrl(""));
+    try std.testing.expect(!content_service.validWebhookUrl("   "));
+    try std.testing.expect(!content_service.validWebhookUrl("ftp://example.com/hook"));
+}
+
+test "catalog write service: category CRUD + product default SKU + update rebuild + tenant scope" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var drv = try db.open(a, ":memory:");
+    defer drv.close();
+    try seedCatalog(&drv);
+
+    const cid = (try catalog_service.createCategory(&drv, 1, 10, "新分类", 0, 7, 1000)).?;
+    try std.testing.expect(cid > 2);
+    try std.testing.expect((try catalog_service.createCategory(&drv, 1, 10, " ", 0, 0, 1000)) == null);
+    try catalog_service.deleteCategory(&drv, 2, cid);
+    var cats = try catalog_service.listCategories(a, &drv, 1, 10);
+    try std.testing.expectEqual(@as(usize, 3), cats.len);
+    try catalog_service.deleteCategory(&drv, 1, cid);
+    cats = try catalog_service.listCategories(a, &drv, 1, 10);
+    try std.testing.expectEqual(@as(usize, 2), cats.len);
+
+    const pid = (try catalog_service.createProduct(&drv, 1, 10, .{ .name = "新商品", .price = 77, .stock = 4 }, 1000)).?;
+    const detail = (try catalog_persistence.getProductDetail(a, &drv, 1, pid)).?;
+    try std.testing.expectEqual(@as(usize, 1), detail.skus.len);
+    try std.testing.expectEqualStrings("[]", detail.skus[0].spec_json);
+    try std.testing.expectEqual(@as(i64, 77), detail.skus[0].price);
+    try std.testing.expectEqual(@as(i64, 4), detail.skus[0].stock);
+    try std.testing.expect((try catalog_service.createProduct(&drv, 1, 10, .{ .name = "", .price = 1, .stock = 1 }, 1000)) == null);
+
+    try catalog_service.updateProduct(&drv, 1, 10, pid, .{
+        .name = "改名商品",
+        .price = 88,
+        .stock = 5,
+        .skus = &.{.{ .spec_json = "[1]", .image = "i.png", .price = 66, .stock = 1 }},
+    }, 2000);
+    const detail2 = (try catalog_persistence.getProductDetail(a, &drv, 1, pid)).?;
+    try std.testing.expectEqualStrings("改名商品", detail2.product.name);
+    try std.testing.expectEqual(@as(i64, 88), detail2.product.price);
+    try std.testing.expectEqual(@as(usize, 1), detail2.skus.len);
+    try std.testing.expectEqual(@as(i64, 66), detail2.skus[0].price);
+    try std.testing.expectError(error.NotFound, catalog_service.updateProduct(&drv, 2, 10, pid, .{ .name = "x", .price = 1, .stock = 1 }, 2000));
+
+    try catalog_service.deleteProduct(&drv, 2, pid);
+    try std.testing.expect((try catalog_persistence.getProductDetail(a, &drv, 1, pid)) != null);
+    try catalog_service.deleteProduct(&drv, 1, pid);
+    try std.testing.expect((try catalog_persistence.getProductDetail(a, &drv, 1, pid)) == null);
+}
+
+test "content outlet and webhook persistence: filters, order, tenant scope" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var drv = try db.open(a, ":memory:");
+    defer drv.close();
+    try execScript(&drv, content_ddl);
+    _ = try drv.exec("CREATE TABLE shop_outlet (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL DEFAULT 1, account_id INTEGER NOT NULL, name TEXT NOT NULL, address TEXT NOT NULL DEFAULT '', mobile TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1, created_at BIGINT DEFAULT (unixepoch()), updated_at BIGINT DEFAULT (unixepoch()))", &.{});
+    _ = try drv.exec("CREATE TABLE shop_webhook (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL DEFAULT 1, account_id INTEGER NOT NULL, url TEXT NOT NULL, events TEXT NOT NULL DEFAULT 'order.paid', status INTEGER NOT NULL DEFAULT 1, created_at BIGINT DEFAULT (unixepoch()), updated_at BIGINT DEFAULT (unixepoch()))", &.{});
+
+    const oid = try content_persistence.createOutlet(&drv, 1, 10, "门店一", "地址", "13800000000", 100);
+    _ = try content_persistence.createOutlet(&drv, 1, 20, "门店二", "", "", 100);
+    const outlets = try content_persistence.listOutlets(a, &drv, 1, 0);
+    try std.testing.expectEqual(@as(usize, 2), outlets.len);
+    try std.testing.expectEqualStrings("门店一", outlets[0].name);
+    try std.testing.expectEqual(@as(i64, 1), outlets[0].status);
+    try std.testing.expectEqual(@as(usize, 1), (try content_persistence.listOutlets(a, &drv, 1, 20)).len);
+    try std.testing.expectEqual(@as(usize, 0), (try content_persistence.listOutlets(a, &drv, 2, 0)).len);
+    try content_persistence.deleteOutlet(&drv, 2, oid);
+    try std.testing.expectEqual(@as(usize, 2), (try content_persistence.listOutlets(a, &drv, 1, 0)).len);
+    try content_persistence.deleteOutlet(&drv, 1, oid);
+    try std.testing.expectEqual(@as(usize, 1), (try content_persistence.listOutlets(a, &drv, 1, 0)).len);
+
+    const wid = try content_persistence.createWebhook(&drv, 1, 10, "https://hook.example/a", "order.paid", 100);
+    _ = try content_persistence.createWebhook(&drv, 1, 10, "https://hook.example/b", "order.paid", 100);
+    _ = try drv.exec("update shop_webhook set status = 0 where url = 'https://hook.example/b'", &.{});
+    const hooks = try content_persistence.listWebhooks(a, &drv, 1, 0);
+    try std.testing.expectEqual(@as(usize, 1), hooks.len);
+    try std.testing.expectEqualStrings("https://hook.example/a", hooks[0].url);
+    try std.testing.expectEqual(@as(usize, 0), (try content_persistence.listWebhooks(a, &drv, 2, 0)).len);
+    try content_persistence.deleteWebhook(&drv, 2, wid);
+    try std.testing.expectEqual(@as(usize, 1), (try content_persistence.listWebhooks(a, &drv, 1, 0)).len);
+    try content_persistence.deleteWebhook(&drv, 1, wid);
+    try std.testing.expectEqual(@as(usize, 0), (try content_persistence.listWebhooks(a, &drv, 1, 0)).len);
 }

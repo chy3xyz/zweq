@@ -8,7 +8,7 @@ pub const CatalogApi = api.CatalogApi;
 pub const CatalogModule = struct {
     pub const info = zmodu.api.Module{
         .name = "catalog",
-        .description = "shop catalog: categories, products, product detail, admin products",
+        .description = "shop catalog: categories/products list, detail, admin CRUD",
         .dependencies = &.{},
     };
 

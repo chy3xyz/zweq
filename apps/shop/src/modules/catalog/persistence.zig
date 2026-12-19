@@ -205,3 +205,145 @@ pub fn getProductDetail(
     const skus = try listSkus(allocator, driver, id);
     return .{ .product = product, .skus = skus };
 }
+
+// ── 管理端写操作（旧 host 的 handler/service/store 语义） ─────────────
+
+pub fn createCategory(
+    driver: *db.Sqlite,
+    tenant_id: i64,
+    account_id: i64,
+    name: []const u8,
+    parent_id: i64,
+    sort: i64,
+    now_sec: i64,
+) !i64 {
+    const result = try driver.exec(
+        "insert into shop_category (tenant_id, account_id, name, parent_id, sort, created_at, updated_at) values (?,?,?,?,?,?,?)",
+        &.{
+            .{ .int = tenant_id },
+            .{ .int = account_id },
+            .{ .string = name },
+            .{ .int = parent_id },
+            .{ .int = sort },
+            .{ .int = now_sec },
+            .{ .int = now_sec },
+        },
+    );
+    return result.last_insert_id orelse 0;
+}
+
+/// 旧 host 的 deleteCategory 只按 id 删；sidecar 有意加 tenant_id 条件（硬化）。
+pub fn deleteCategory(driver: *db.Sqlite, tenant_id: i64, id: i64) !void {
+    _ = try driver.exec(
+        "delete from shop_category where id = ? and tenant_id = ?",
+        &.{ .{ .int = id }, .{ .int = tenant_id } },
+    );
+}
+
+pub fn createProduct(
+    driver: *db.Sqlite,
+    tenant_id: i64,
+    account_id: i64,
+    p: model.ProductInput,
+    now_sec: i64,
+) !i64 {
+    var price_buf: [32]u8 = undefined;
+    const price = try std.fmt.bufPrint(&price_buf, "{d}", .{p.price});
+    var original_buf: [32]u8 = undefined;
+    const original_price = try std.fmt.bufPrint(&original_buf, "{d}", .{p.original_price});
+    const result = try driver.exec(
+        "insert into shop_product (tenant_id, account_id, category_id, name, image, images, content, price, original_price, stock, sales, status, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
+        &.{
+            .{ .int = tenant_id },
+            .{ .int = account_id },
+            .{ .int = p.category_id },
+            .{ .string = p.name },
+            .{ .string = p.image },
+            .{ .string = p.images },
+            .{ .string = p.content },
+            .{ .string = price },
+            .{ .string = original_price },
+            .{ .int = p.stock },
+            .{ .int = p.status },
+            .{ .int = now_sec },
+            .{ .int = now_sec },
+        },
+    );
+    return result.last_insert_id orelse 0;
+}
+
+/// 旧 host 只按 id 更新；sidecar 一律带 tenant_id 条件（硬化）。
+pub fn updateProduct(
+    driver: *db.Sqlite,
+    tenant_id: i64,
+    id: i64,
+    p: model.ProductInput,
+    now_sec: i64,
+) !bool {
+    var price_buf: [32]u8 = undefined;
+    const price = try std.fmt.bufPrint(&price_buf, "{d}", .{p.price});
+    var original_buf: [32]u8 = undefined;
+    const original_price = try std.fmt.bufPrint(&original_buf, "{d}", .{p.original_price});
+    const result = try driver.exec(
+        "update shop_product set category_id = ?, name = ?, image = ?, images = ?, content = ?, price = ?, original_price = ?, stock = ?, status = ?, updated_at = ? where id = ? and tenant_id = ?",
+        &.{
+            .{ .int = p.category_id },
+            .{ .string = p.name },
+            .{ .string = p.image },
+            .{ .string = p.images },
+            .{ .string = p.content },
+            .{ .string = price },
+            .{ .string = original_price },
+            .{ .int = p.stock },
+            .{ .int = p.status },
+            .{ .int = now_sec },
+            .{ .int = id },
+            .{ .int = tenant_id },
+        },
+    );
+    return result.rows_affected > 0;
+}
+
+pub fn deleteProduct(driver: *db.Sqlite, tenant_id: i64, id: i64) !void {
+    _ = try driver.exec(
+        "delete from shop_product where id = ? and tenant_id = ?",
+        &.{ .{ .int = id }, .{ .int = tenant_id } },
+    );
+}
+
+pub fn deleteSkusByProduct(driver: *db.Sqlite, tenant_id: i64, product_id: i64) !void {
+    _ = try driver.exec(
+        "delete from shop_product_sku where product_id = ? and tenant_id = ?",
+        &.{ .{ .int = product_id }, .{ .int = tenant_id } },
+    );
+}
+
+pub fn createSku(
+    driver: *db.Sqlite,
+    tenant_id: i64,
+    account_id: i64,
+    product_id: i64,
+    spec_json: []const u8,
+    image: []const u8,
+    price_value: i64,
+    stock: i64,
+    now_sec: i64,
+) !i64 {
+    var price_buf: [32]u8 = undefined;
+    const price = try std.fmt.bufPrint(&price_buf, "{d}", .{price_value});
+    const result = try driver.exec(
+        "insert into shop_product_sku (tenant_id, account_id, product_id, spec_json, image, price, stock, created_at, updated_at) values (?,?,?,?,?,?,?,?,?)",
+        &.{
+            .{ .int = tenant_id },
+            .{ .int = account_id },
+            .{ .int = product_id },
+            .{ .string = spec_json },
+            .{ .string = image },
+            .{ .string = price },
+            .{ .int = stock },
+            .{ .int = now_sec },
+            .{ .int = now_sec },
+        },
+    );
+    return result.last_insert_id orelse 0;
+}

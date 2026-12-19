@@ -965,3 +965,31 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
 - `zig build test`（apps/shop）= 13 tests；`zig build test`（主仓）= 209/209。
 - 已知：zmodu http.Server 绑 0.0.0.0（不能配 host，只有 /healthz 不验签）；500 的 msg 是 Zig error name（不是 Python 异常文本）；
   `/content//articles` 空段 zmodu trie 会匹配（Python 502）；重复 query key 取第一个。
+
+## 38. apps/shop sidecar：catalog 管理端 CRUD + content outlets / webhooks（20 路由）
+
+在 §37 的 9 条路由上再补 11 条（共 20 = content 11 + catalog 9）：
+- catalog：`POST /catalog/categories`、`DELETE /catalog/categories/{id}`、`POST /catalog/products`、
+  `PUT /catalog/products/{id}`、`DELETE /catalog/products/{id}`
+- content：`GET /content/outlets`、`POST /content/admin/outlets`、`DELETE /content/admin/outlets/{id}`、
+  `POST /content/admin/webhooks`、`GET /content/admin/webhooks`、`DELETE /content/admin/webhooks/{id}`
+
+语义照旧 host（src/modules/shop/handlers/{catalog,content}.zig + service/{catalog,content}.zig）：
+name trim 后为空 → 400 `InvalidInput`；商品 price<0 / stock<0 → 400 `InvalidInput`；
+create → `{id}`，update / delete → `data:null`；create 未给 skus → 建一条默认 SKU
+（spec_json "[]"、image/price/stock 取商品主数据）；update 删旧 SKU 再按 skus 重建（空则默认 SKU）；
+delete 连带删 SKU；update 不存在的商品 → 400 `NotFound`。JSON 按旧 ctx.bindJson（缺必填字段 / 坏 body →
+400 `请求体格式错误`，未知字段忽略）。`price`/`original_price` 仍是 TEXT 十进制串，DTO 转 int（parseInt fallback 0）。
+
+- **tenant 硬化（有意）**：旧 updateProduct / deleteCategory / deleteProduct（以及 outlet/webhook delete）
+  只按 id，sidecar 一律 `where id=? and tenant_id=?`（SKU 重建/清理也带 tenant）；create 用 header tenant + body account_id。
+- outlets：list 按 tenant + 可选 account_id（0=all），`ORDER BY id asc`（旧 q.All() 在 sqlite 实际 PK asc），
+  DTO `{id,account_id,name,address,mobile,status}`。
+- webhooks：list 按 tenant + 可选 account_id + `status=1`，`ORDER BY id asc`；DTO `{id,account_id,url,events,status}`。
+  create 先跑搬自主仓 `src/http/url_guard.zig` 的 `isAcceptableOutboundUrl`（apps/shop/src/url_guard.zig）→ 400
+  `Webhook 地址不允许（需 http(s) 且非内网地址）`；再 service 校验（trim url 空 / 不含 "http" → 400 `InvalidInput`）。
+- 非法 `{id}` 段 → 400 中文消息：`无效的分类 ID` / `无效的商品 ID` / `无效的门店 ID` / `无效的 Webhook ID`
+  （旧 host ctx.paramInt 语义；与既有 content 数字 id 路由的 501 约定不同）。
+- 测试：`zig build test`（apps/shop）= 17 tests（+url_guard、validation helpers、catalog CRUD、outlet/webhook persistence）。
+  闸门块 `/tmp/gate_shopcrud_block.sh`（插在 shutdown gate 之前；主闸门文件未改）。还没做：content 的 ai/assistant、
+  auth/login；trade；marketing。
