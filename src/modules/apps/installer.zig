@@ -135,6 +135,7 @@ pub fn install(
     cwd.deleteTree(io, final_path) catch {};
     try cwd.rename(ex.dir, cwd, final_path, io);
     errdefer cwd.deleteTree(io, final_path) catch {};
+    if (mp.value.server) |srv| restoreServerCmdExecBit(io, final_path, srv.cmd);
 
     // 5) 写 App 行 → installing（先 disabled，装完才 active）
     _ = try store.upsertApp(
@@ -232,6 +233,7 @@ pub fn upgrade(
         return err;
     };
 
+    if (mp.value.server) |srv| restoreServerCmdExecBit(io, final_path, srv.cmd);
     _ = try store.setInstallState(tenant_id, slug_expected, "installing", "", now);
 
     const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, data_dir, now) catch |err| {
@@ -394,5 +396,26 @@ pub fn loadMarketPackage(allocator: std.mem.Allocator, io: std.Io, root: []const
     return cwd.readFileAlloc(io, p, allocator, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => return error.PackageNotFound,
         else => return err,
+    };
+}
+
+/// std.zip.extract 不保留 unix 执行位（zip 里 755 → 解出来 644），所以 server.cmd 指向的
+/// App 目录内的可执行文件要补 chmod +x。只处理 App 目录内的绝对路径（防越界 chmod）。
+fn restoreServerCmdExecBit(io: std.Io, app_dir: []const u8, cmd: []const u8) void {
+    const trimmed = std.mem.trim(u8, cmd, " \t");
+    const end = std.mem.indexOfScalar(u8, trimmed, ' ') orelse trimmed.len;
+    const prog = trimmed[0..end];
+    if (prog.len == 0 or prog[0] != '/') return;
+    if (!std.mem.startsWith(u8, prog, app_dir)) return;
+    if (std.mem.indexOf(u8, prog[app_dir.len..], "..") != null) return;
+    const cwd = std.Io.Dir.cwd();
+    var f = cwd.openFile(io, prog, .{}) catch return;
+    defer f.close(io);
+    const st = f.stat(io) catch return;
+    if (st.kind != .file) return;
+    const mode = st.permissions.toMode();
+    if (mode & 0o111 != 0) return;
+    f.setPermissions(io, .fromMode(mode | 0o111)) catch |err| {
+        std.log.warn("[apps] 恢复 server.cmd 可执行位失败 path={s} err={s}", .{ prog, @errorName(err) });
     };
 }

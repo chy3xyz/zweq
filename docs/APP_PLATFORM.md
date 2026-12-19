@@ -943,3 +943,25 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
 - 响应总是多一个 `next_cursor`：还有下一页时是下一页的 token，否则 `null`。
 - 不带 cursor 时行为完全不变（page/page_size + created_at DESC；response 只是多了 next_cursor 字段）。
 - 这是 page-number cursor（稳定性与旧 page 语义一致），不是 id cursor。
+
+
+## 37. apps/shop sidecar Zig 重写（zmodu modulith，v0.2）
+
+`apps/shop` 的 Python `side.py` 换成 **Zig zmodu modulith** sidecar：独立 `build.zig` / `build.zig.zon`
+（zmodu 0.43.17 + zent 0.99.3 同主仓 pin），`zmodu.builder(allocator, io).withName("shop").build(.{content, catalog})`
+两个 zmodu module（`name` 与 manifest.modules 同名），`zmodu.http.Server` + Router 挂
+`/content/...` `/catalog/...`（app_proxy 转的是无 `/api/v1` 前缀的 tail），`/healthz`。
+
+- src：`main.zig` `auth.zig`（HMAC 验签）`db.zig`（zent.sql_sqlite.SQLiteDriver on `ZWEQ_APP_DB`）
+  `envelope.zig` `params.zig` `routes.zig` `state.zig` `tests.zig` + `src/modules/{content,catalog}/{model,persistence,service,api,module}.zig`。
+- 路由/JSON 与旧 Python 版 1:1（差分测试 62 ops 0 diff）：文章 5 + 分类/商品 4，ruoyi 信封/分页夹取/LIKE 转义/DTO/错误码一致。
+- manifest.version → 0.2.0，`server.cmd` = `{{APP_DIR}}/zig-out/bin/shop-sidecar 39010`；port：argv[1] > `ZWEQ_APP_PORT` > 39010；
+  `ZWEQ_APP_SECRET` 可覆盖默认 secret。
+- `.appignore` 只打 `manifest.json/README/migrations/zig-out/bin/shop-sidecar`（src/build/zig-pkg/.zig-cache 不进 zip）。
+- **installer chmod 修复**：`std.zip.extract` 不保留 unix 执行位（zip 755 → 解出 644）→ spawn `AccessDenied`。
+  在 `installer.zig` install/upgrade 的 rename 后、`restoreServerCmdExecBit`：若 `server.cmd` 第一个 token 是 App 目录内的
+  绝对路径就补 chmod `| 0o111`（只认 app_dir 前缀 + 不含 `..`）。同源修 upgrade。
+- 闸门：`( cd apps/shop && zig build )` + 「zig build → zig-out/bin/shop-sidecar」断言；后面 13 条 shop 断言原样通过。248 PASS。
+- `zig build test`（apps/shop）= 13 tests；`zig build test`（主仓）= 209/209。
+- 已知：zmodu http.Server 绑 0.0.0.0（不能配 host，只有 /healthz 不验签）；500 的 msg 是 Zig error name（不是 Python 异常文本）；
+  `/content//articles` 空段 zmodu trie 会匹配（Python 502）；重复 query key 取第一个。

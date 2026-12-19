@@ -1,0 +1,7 @@
+# 只打 sidecar 二进制 + manifest + migrations；源码 / build 文件 / 依赖缓存不进 zip
+src/
+build.zig
+build.zig.zon
+.zig-cache/
+zig-pkg/
+zig-out/**/*.o

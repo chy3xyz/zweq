@@ -1418,10 +1418,12 @@ c=$(code "$BASE$BRIDGE3_WALLET_PATH?account_id=1&fan_id=424242" \
   -H "X-Zweq-Ts: $BRIDGE3_BTS" -H "X-Zweq-Signature: $BRIDGE3_BSIG")
 [ "$c" = "401" ] && ok "bridge3 错误签名 → 401" || bad "bridge3 错误签名 → $c"
 
-echo "== apps/shop 本体（content+catalog 切片，legacy_prefix 接管 /api/v1/shop） =="
+echo "== apps/shop 本体（Zig zmodu modulith sidecar；content+catalog 切片，legacy_prefix 接管 /api/v1/shop） =="
+( cd apps/shop && zig build ) > "$TMP/shop_zigbuild.out" 2>&1
+[ -x apps/shop/zig-out/bin/shop-sidecar ] && ok "apps/shop zig build → zig-out/bin/shop-sidecar" || bad "shop zig build → $(tail -5 "$TMP/shop_zigbuild.out")"
 python3 scripts/pack_app.py apps/shop --app-dir "$TMP/apps-install/shop" --out "$TMP/pack" > "$TMP/pack_shop.out" 2>&1
-[ -f "$TMP/pack/shop-0.1.0.zip" ] && ok "pack_app.py 打出 shop-0.1.0.zip" || bad "pack shop → $(cat "$TMP/pack_shop.out")"
-c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pack/shop-0.1.0.zip")
+[ -f "$TMP/pack/shop-0.2.0.zip" ] && ok "pack_app.py 打出 shop-0.2.0.zip" || bad "pack shop → $(cat "$TMP/pack_shop.out")"
+c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pack/shop-0.2.0.zip")
 [ "$c" = "200" ] && ok "shop app 安装 → 200" || bad "shop app 安装 → $c ($(cat "$TMP/out.json"))"
 c=$(code "$BASE/api/v1/apps/shop")
 python3 - "$TMP/out.json" <<'PY2'

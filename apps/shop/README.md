@@ -1,7 +1,8 @@
-# apps/shop — 商城 App 版（迁移中，v0.1）
+# apps/shop — 商城 App 版（迁移中，v0.2 · Zig zmodu modulith）
 
 从内置 `src/modules/shop`（7,041 行 / 19 表 / 66 路由）迁出的第一批切片：**content + catalog**。
-sidecar 是纯标准库 Python（http.server + sqlite3），数据在 host 注入的 `ZWEQ_APP_DB`（App 私有 SQLite）里。
+sidecar 是 **Zig + zmodu modulith** 程序（自有 `build.zig` / `build.zig.zon`，不 import 主仓 `src/modules`），
+数据在宿主注入的 `ZWEQ_APP_DB`（App 私有 SQLite，zent sqlite driver）里。
 
 ## 已迁（可用的旧路径，经 `legacy_prefix: /api/v1/shop` 冒名接管）
 
@@ -17,24 +18,40 @@ sidecar 是纯标准库 Python（http.server + sqlite3），数据在 host 注�
 - 但已声明 module 里尚未实现的路径（如 `/api/v1/shop/outlets`、`/api/v1/shop/ai/assistant`、`/api/v1/shop/auth/login`）会落到 sidecar → 回 501。
   所以现在只适合试点租户；要全面切换得把这些也补完（见 README 末）。
 
-## 安装 / 打包
+## 构建 / 运行 / 打包
 
 ```bash
+cd apps/shop && zig build          # → apps/shop/zig-out/bin/shop-sidecar（Zig 0.17.1）
+cd apps/shop && zig build test     # 13 tests
+ZWEQ_APP_DB=/abs/shop.db ./apps/shop/zig-out/bin/shop-sidecar 39010
 python3 scripts/pack_app.py apps/shop --app-dir /abs/apps-install/shop --out dist/apps
 # 上传安装：POST /api/v1/apps/install  (zip body)
 ```
 
+- port 优先级：argv[1] > env `ZWEQ_APP_PORT` > 39010。
+- env：`ZWEQ_APP_DB`（sqlite 路径）、`ZWEQ_APP_SLUG`；HMAC secret 默认与 manifest 一致（`shop-app-secret-dev`），可用 `ZWEQ_APP_SECRET` 覆盖。
+- manifest `server.cmd` = `{{APP_DIR}}/zig-out/bin/shop-sidecar 39010`；`pack_app.py` 打 zip 时把 `{{APP_DIR}}` 换成实际安装目录。
+- zip 只带 `manifest.json / README / migrations / zig-out/bin/shop-sidecar`（`.appignore` 排除 src、build 文件、zig-pkg、.zig-cache）。
+- 宿主 installer 解 zip 后会给 `server.cmd` 的 App 目录内可执行文件补 chmod +x（`std.zip.extract` 不保留 unix 执行位）。
+
 安装后自动生效：
 - `default_plan: "legacy"` → 安装时自动订阅永久的免费 legacy plan（不需要手工建 plan）
-- `legacy_prefix: "/api/v1/shop"` → 旧路径按 §24 的 `RouteMeta.module`（`shop.content` → content）转给 sidecar
+- `legacy_prefix: "/api/v1/shop"` → 旧路径按 `24` 的 `RouteMeta.module`（`shop.content` → content）转给 sidecar
 - manifest.modules[].permissions 派生 `shop:content:read/write`、`shop:catalog:read/write`；旧 `shop:read` 的授权经 G4b 迁到新码
 
-## 内部结构
+## 内部结构（zmodu modulith）
 
 ```
 apps/shop/
-  manifest.json        # 2 modules (content, catalog) + legacy_prefix + default_plan + server.cmd
-  side.py              # sidecar（HMAC 校验 + route → sqlite）
+  build.zig / build.zig.zon        # 独立 exe（zmodu 0.43.17 + zent 0.99.3，同主仓 pin）
+  manifest.json                    # content + catalog modules + legacy_prefix + default_plan + server.cmd
+  src/main.zig                     # zmodu.builder(...).withName("shop").build(.{content, catalog}) → http server
+  src/auth.zig                     # HmacSha256 验签（X-Zweq-Signature，±300s）
+  src/db.zig                       # ZWEQ_APP_DB → zent.sql_sqlite.SQLiteDriver
+  src/envelope.zig params.zig routes.zig state.zig
+  src/modules/content/{model,persistence,service,api,module}.zig   # 文章 5 路由
+  src/modules/catalog/{model,persistence,service,api,module}.zig   # 分类/商品 4 路由
+  src/tests.zig
   migrations/content/001_init.sql   # shop_article, shop_webhook
   migrations/catalog/001_init.sql   # shop_category, shop_product, shop_product_sku, shop_comment, shop_favorite
   migrations/trade/001_init.sql     # 预先建表（尚未有路由）：cart/address/order/order_product/refund/pickup_guard
@@ -43,7 +60,9 @@ apps/shop/
 
 - 表结构是从旧 zent schema 的 SQLite DDL 导出的（含 2 个 unique index）；未迁 module 的表也先建好，等路由补上。
 - 响应信封与旧 shop 一致：`{"code":0,"msg":"ok","data":…}` / 失败 `{"code":<status>,"msg":…,"data":null}`（ruoyi 分页 `data.{list,total,page,pageSize}`）。
-- sidecar 校验 app_proxy 的 HMAC 头（`X-Zweq-Signature`，`{tenant}\n{user}\n{slug}\n{ts}`，300s 窗口）；secret 默认与 manifest 一致（`shop-app-secret-dev`），可用 `ZWEQ_APP_SECRET` 覆盖。
+- sidecar 校验 app_proxy 的 HMAC 头（`X-Zweq-Signature`，`{tenant}\n{user}\n{slug}\n{ts}`，300s 窗口）。
+- zmodu http server 绑定 0.0.0.0（zmodu 0.43.17 无 host 配置）；只有 `/healthz` 不验签。
+- 旧 Python `side.py` 已删除（git 历史里还在）。
 
 ## 还没做（下一步）
 
@@ -51,4 +70,4 @@ apps/shop/
 - marketing：outlet / balance_plan / groupon / invite
 - content 的 outlets / ai/assistant / auth/login / admin/webhooks
 - 旧 `shop_*` 数据导出 → App 私有 SQLite 的迁移脚本（当前 App 库是空的）
-- 迁完后：删旧 shop routes/schema（docs/APP_PLATFORM.md §31 清单）
+- 迁完后：删旧 shop routes/schema（docs/APP_PLATFORM.md `31 清单）
