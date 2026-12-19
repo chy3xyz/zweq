@@ -459,6 +459,8 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
     req.setHeader("X-Zweq-User", hdr_user) catch {};
     req.setHeader("X-Zweq-Slug", slug) catch {};
     req.setHeader("X-Zweq-Ts", ts_buf) catch {};
+    // sidecar 调宿主 bridge 的回调地址提示（ZWEQ_APP_HOST_BASE 优先；此头兜底）。
+    if (ctx.header("host")) |host_hdr| req.setHeader("X-Zweq-Host", host_hdr) catch {};
 
     if (app.secret.len > 0) {
         var mac: [32]u8 = undefined;

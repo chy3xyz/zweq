@@ -28,6 +28,9 @@ pub const Supervisor = struct {
     data_dir: []const u8 = "",
     /// 父进程环境（main 传 init.environ_map）：clone 后剥掉 ZWEQ_*（不泄漏宿主 DB/JWT 等）。
     environ: ?*const std.process.Environ.Map = null,
+    /// 宿主自身 HTTP 入口（main 填 http://127.0.0.1:<http_port>）：spawn 时注入
+    /// ZWEQ_APP_HOST_BASE，sidecar 调宿主 bridge 用（不信任客户端可伪造的 Host 头）。
+    host_base_url: []const u8 = "",
 
     pub const Entry = struct {
         sup: *Supervisor,
@@ -357,6 +360,7 @@ fn threadMain(entry: *Supervisor.Entry) void {
                 } else |_| {}
                 envp.put("ZWEQ_APP_SLUG", entry.slug) catch {};
                 if (entry.install_token.len > 0) envp.put("ZWEQ_APP_TOKEN", entry.install_token) catch {};
+                if (sup.host_base_url.len > 0) envp.put("ZWEQ_APP_HOST_BASE", sup.host_base_url) catch {};
                 child_env = envp;
             } else |_| {}
         }

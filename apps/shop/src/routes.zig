@@ -21,6 +21,8 @@ pub const PathKind = enum {
     outlet_admin_detail,
     webhook_admin_list,
     webhook_admin_detail,
+    assistant,
+    c_login,
 };
 
 pub fn isDigits(s: []const u8) bool {
@@ -48,6 +50,8 @@ pub fn classify(path: []const u8) ?PathKind {
     if (std.mem.eql(u8, path, "/content/outlets")) return .outlet_list;
     if (std.mem.eql(u8, path, "/content/admin/outlets")) return .outlet_admin_list;
     if (std.mem.eql(u8, path, "/content/admin/webhooks")) return .webhook_admin_list;
+    if (std.mem.eql(u8, path, "/content/ai/assistant")) return .assistant;
+    if (std.mem.eql(u8, path, "/content/auth/login")) return .c_login;
 
     if (std.mem.startsWith(u8, path, "/content/articles/") and isDigits(path["/content/articles/".len..]))
         return .article_detail;
@@ -92,6 +96,8 @@ test "classify matches only numeric ids" {
     try std.testing.expectEqual(PathKind.outlet_admin_detail, classify("/content/admin/outlets/4").?);
     try std.testing.expectEqual(PathKind.webhook_admin_list, classify("/content/admin/webhooks").?);
     try std.testing.expectEqual(PathKind.webhook_admin_detail, classify("/content/admin/webhooks/5").?);
+    try std.testing.expectEqual(PathKind.assistant, classify("/content/ai/assistant").?);
+    try std.testing.expectEqual(PathKind.c_login, classify("/content/auth/login").?);
     try std.testing.expect(classify("/content/admin/outlets/abc") == null);
     try std.testing.expect(classify("/nope") == null);
 }

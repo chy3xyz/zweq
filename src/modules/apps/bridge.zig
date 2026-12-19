@@ -43,6 +43,8 @@ pub const MAX_TASK_DELAY_SECONDS: i64 = 7 * 24 * 3600;
 var g_task_svc: ?*task_service_mod.TaskService = null;
 var g_user_svc: ?*user_service_mod.UserService = null;
 var g_fan_store: ?*fan_store_mod.FanStore = null;
+/// member.fan.login 的 fan JWT 签发器（main.zig 注入，避免 bridge import user 模块）。
+var g_fan_login_security: ?*zigmodu.security.AppSecurity = null;
 
 pub fn setTaskService(svc: *task_service_mod.TaskService) void {
     g_task_svc = svc;
@@ -54,6 +56,11 @@ pub fn setUserService(svc: *user_service_mod.UserService) void {
 
 pub fn setFanStore(store: *fan_store_mod.FanStore) void {
     g_fan_store = store;
+}
+
+/// member.fan.login 的 token 签发器（main.zig 的 `var sec`）。
+pub fn setFanLoginIssuer(sec: *zigmodu.security.AppSecurity) void {
+    g_fan_login_security = sec;
 }
 
 /// G2 v3 只读能力用的最小视图：不把 service 行原样透出（不含 tenant_id /
@@ -457,6 +464,11 @@ const TaskEnqueueReq = struct {
     delay_seconds: ?i64 = null,
 };
 
+const FanLoginReq = struct {
+    account_id: i64,
+    openid: []const u8,
+};
+
 pub const MAX_BATCH_CALLS: usize = 20;
 pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 
@@ -662,6 +674,7 @@ pub fn Bridge(comptime Self: type) type {
                 7 => try memberCardView(ctx, tenant),
                 8 => try distributionGet(ctx, tenant),
                 9 => try bridgeBatch(ctx, self, slug, tenant, &parsed.value, app.secret),
+                10 => try memberFanLogin(ctx, self, tenant, slug, idem_key),
                 else => try reject(ctx, 403, "未知的 bridge 能力"),
             }
         }
@@ -1145,6 +1158,63 @@ pub fn Bridge(comptime Self: type) type {
                 .status = view.status,
                 .created_at = view.created_at,
             });
+        }
+
+        /// member.fan.login：旧 shop cLogin（content.zig）——fan get-or-create
+        /// （nickname "小程序用户" / subscribed true，now = 宿主钟）后签 fan JWT
+        /// （roles=["fan"]、tenant aud "0"）。返回 {token}。
+        fn memberFanLogin(ctx: *http.Context, self: *Self, tenant: i64, slug: []const u8, idem_key: ?[]const u8) !void {
+            if (ctx.method != .POST) {
+                try reject(ctx, 405, "member.fan.login 需要 POST");
+                return;
+            }
+            const body = ctx.body orelse {
+                try reject(ctx, 400, "请求体格式错误");
+                return;
+            };
+            var parsed = std.json.parseFromSlice(FanLoginReq, ctx.allocator, body, .{ .ignore_unknown_fields = true }) catch {
+                try reject(ctx, 400, "请求体格式错误");
+                return;
+            };
+            defer parsed.deinit();
+            const account_id = parsed.value.account_id;
+            const openid = parsed.value.openid;
+            if (account_id <= 0) {
+                try reject(ctx, 400, "account_id 不合法");
+                return;
+            }
+            if (openid.len == 0 or openid.len > 128) {
+                try reject(ctx, 400, "openid 不合法");
+                return;
+            }
+            const store = g_fan_store orelse {
+                try reject(ctx, 503, "member 服务未启用");
+                return;
+            };
+            const sec = g_fan_login_security orelse {
+                try reject(ctx, 503, "token 签发服务未启用");
+                return;
+            };
+
+            const fan_opt = store.getByOpenid(tenant, account_id, openid) catch |err| {
+                try db_error.sendDbError(ctx, err);
+                return;
+            };
+            if (fan_opt) |row| {
+                row.free(store.allocator);
+            } else {
+                const now = zigmodu.time.wallClockSeconds(self.svc.io);
+                _ = store.upsert(tenant, account_id, openid, "", "小程序用户", "", true, now, now) catch |err| {
+                    try db_error.sendDbError(ctx, err);
+                    return;
+                };
+            }
+            const token = sec.module.generateTokenWithTenant(openid, &.{"fan"}, "0") catch |err| {
+                try db_error.sendDbError(ctx, err);
+                return;
+            };
+            defer sec.module.allocator.free(token);
+            try finishWrite(ctx, self, tenant, slug, "member.fan.login", idem_key, .{ .token = token });
         }
     };
 }

@@ -14,6 +14,7 @@ const db = @import("../../db.zig");
 const model = @import("model.zig");
 const service = @import("service.zig");
 const url_guard = @import("../../url_guard.zig");
+const host_bridge = @import("../../host_bridge.zig");
 
 pub const ContentApi = struct {
     pub const module_name = "content";
@@ -34,6 +35,8 @@ pub const ContentApi = struct {
         .{ .method = .POST, .path = "admin/webhooks", .handler = webhookCreate, .meta = .{ .auth = .public } },
         .{ .method = .GET, .path = "admin/webhooks", .handler = webhookList, .meta = .{ .auth = .public } },
         .{ .method = .DELETE, .path = "admin/webhooks/{id}", .handler = webhookDelete, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "ai/assistant", .handler = assistant, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "auth/login", .handler = cLogin, .meta = .{ .auth = .public } },
     };
 
     const ListData = struct {
@@ -281,6 +284,48 @@ pub const ContentApi = struct {
         service.deleteWebhook(&holder, tenant, id) catch |err| return failInternal(ctx, err);
         try envelope.okRaw(ctx, "null");
     }
+
+    // ── AI 助手 / C 端登录（sidecar-only） ─────────────────────────
+
+    /// 旧 host aiAssistant：assistant() 的关键词规则 + `{reply}`。
+    fn assistant(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const tenant = auth.tenantId(ctx);
+        const req = (try bindJson(AssistantReq, ctx)) orelse return;
+
+        var holder = (try openDb(ctx, self)) orelse return;
+        defer holder.close();
+
+        const reply = service.assistant(ctx.allocator, &holder, tenant, req.account_id, req.openid, req.question) catch |err| {
+            try envelope.fail(ctx, 400, @errorName(err));
+            return;
+        };
+        try envelope.ok(ctx, .{ .reply = reply });
+    }
+
+    /// 旧 host cLogin：宿主 bridge member.fan.login 做「fan get-or-create + 签 fan token」。
+    fn cLogin(ctx: *http.Context, self: *State) !void {
+        if (!try requireAuth(ctx, self)) return;
+        const req = (try bindJson(CLoginReq, ctx)) orelse return;
+
+        const base = host_bridge.resolveBaseUrl(ctx.allocator, self.shared.host_base, ctx.header("x-zweq-host")) catch |err| {
+            try envelope.fail(ctx, host_bridge.statusFor(err), host_bridge.messageFor(err));
+            return;
+        };
+        const token = host_bridge.fanLogin(
+            ctx.allocator,
+            self.shared.io,
+            base,
+            self.shared.slug,
+            self.shared.app_token,
+            req.account_id,
+            req.openid,
+        ) catch |err| {
+            try envelope.fail(ctx, host_bridge.statusFor(err), host_bridge.messageFor(err));
+            return;
+        };
+        try envelope.ok(ctx, .{ .token = token });
+    }
 };
 
 /// side.py's `as_int(body.get(...), 0)` for a JSON value.
@@ -328,6 +373,17 @@ const WebhookReq = struct {
     account_id: i64,
     url: []const u8,
     events: []const u8 = "order.paid",
+};
+
+const AssistantReq = struct {
+    account_id: i64,
+    openid: []const u8,
+    question: []const u8,
+};
+
+const CLoginReq = struct {
+    account_id: i64,
+    openid: []const u8,
 };
 
 /// old host ctx.bindJson(T): strict field types, unknown fields ignored,

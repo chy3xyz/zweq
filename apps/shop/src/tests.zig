@@ -8,6 +8,7 @@ test {
     std.testing.refAllDecls(@import("params.zig"));
     std.testing.refAllDecls(@import("routes.zig"));
     std.testing.refAllDecls(@import("url_guard.zig"));
+    std.testing.refAllDecls(@import("host_bridge.zig"));
     std.testing.refAllDecls(@import("modules/content/persistence.zig"));
     std.testing.refAllDecls(@import("modules/catalog/persistence.zig"));
 }
@@ -196,4 +197,96 @@ test "content outlet and webhook persistence: filters, order, tenant scope" {
     try std.testing.expectEqual(@as(usize, 1), (try content_persistence.listWebhooks(a, &drv, 1, 0)).len);
     try content_persistence.deleteWebhook(&drv, 1, wid);
     try std.testing.expectEqual(@as(usize, 0), (try content_persistence.listWebhooks(a, &drv, 1, 0)).len);
+}
+
+const assistant_ddl =
+    \\CREATE TABLE shop_order (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL DEFAULT 1, account_id INTEGER NOT NULL, order_no TEXT NOT NULL, openid TEXT NOT NULL, pay_amount TEXT NOT NULL DEFAULT '0', status INTEGER NOT NULL DEFAULT 0, express_company TEXT NOT NULL DEFAULT '', express_no TEXT NOT NULL DEFAULT '', created_at BIGINT DEFAULT (unixepoch()));
+    \\CREATE TABLE shop_favorite (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL DEFAULT 1, account_id INTEGER NOT NULL, openid TEXT NOT NULL, product_id INTEGER NOT NULL, created_at BIGINT DEFAULT (unixepoch()), updated_at BIGINT DEFAULT (unixepoch()));
+;
+
+fn seedAssistant(drv: *db.Sqlite) !void {
+    try execScript(drv, assistant_ddl);
+    _ = try drv.exec(
+        "insert into shop_order (tenant_id, account_id, order_no, openid, pay_amount, status, express_company, express_no, created_at) values " ++
+            "(1,10,'A100','o1','1234',0,'','',100)," ++
+            "(1,10,'A200','o1','105',1,'','',200)," ++
+            "(1,10,'A300','o1','5',2,'顺丰','SF123',300)," ++
+            "(1,10,'A400','o1','0',3,'','',400)," ++
+            "(1,10,'A500','o1','9999',4,'','',500)," ++
+            "(1,10,'B100','o2','999',1,'','',600)," ++
+            "(1,10,'B200','o2','777',0,'','',650)," ++
+            "(1,10,'A050','o1','1',2,'旧物流','OLD',50)," ++
+            "(2,10,'T200','o1','5000',0,'','',700)",
+        &.{},
+    );
+    _ = try drv.exec(
+        "insert into shop_favorite (tenant_id, account_id, openid, product_id) values " ++
+            "(1,20,'o1',1),(1,20,'o1',2),(1,20,'o1',3),(1,20,'o2',4),(2,20,'o1',5)",
+        &.{},
+    );
+}
+
+test "content assistant: keyword dispatch, filters, order formatting and counts" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var drv = try db.open(a, ":memory:");
+    defer drv.close();
+    try seedAssistant(&drv);
+
+    const orders = try content_service.assistant(a, &drv, 1, 10, "o1", "我的订单");
+    try std.testing.expectEqualStrings(
+        "最近订单：\nA500 · 已取消 · 99.99 元\nA400 · 已完成 · 0.00 元\nA300 · 已发货 · 0.05 元\n",
+        orders,
+    );
+    // trim(question) + 英文 order 关键字也走订单分支。
+    const orders2 = try content_service.assistant(a, &drv, 1, 10, "o1", "  my order \t\n");
+    try std.testing.expectEqualStrings(orders, orders2);
+
+    const logistics = try content_service.assistant(a, &drv, 1, 10, "o1", "物流到哪了");
+    try std.testing.expectEqualStrings("最新物流：顺丰 单号 SF123", logistics);
+    const express = try content_service.assistant(a, &drv, 1, 10, "o1", "快递");
+    try std.testing.expectEqualStrings(logistics, express);
+
+    // 支付统计照旧只按 tenant + account_id（没有 openid 过滤）：o2 的两单也算进去。
+    const pay = try content_service.assistant(a, &drv, 1, 10, "o1", "支付状态");
+    try std.testing.expectEqualStrings("待支付 2 单，已支付 2 单", pay);
+    const pay2 = try content_service.assistant(a, &drv, 1, 10, "o1", "怎么付款");
+    try std.testing.expectEqualStrings(pay, pay2);
+
+    // 收藏按 tenant + openid（无 account_id）→ o1 的 3 条。
+    const fav = try content_service.assistant(a, &drv, 1, 10, "o1", "我的收藏");
+    try std.testing.expectEqualStrings("您收藏了 3 件商品", fav);
+
+    const fallback = try content_service.assistant(a, &drv, 1, 10, "o1", "你好");
+    try std.testing.expectEqualStrings("我可以帮您查询订单、物流、支付状态和收藏。试试问我「我的订单」「物流到哪了」", fallback);
+
+    // 空结果文案 + tenant 隔离。
+    const empty_orders = try content_service.assistant(a, &drv, 9, 10, "o1", "订单");
+    try std.testing.expectEqualStrings("您还没有订单，快去商城逛逛吧～", empty_orders);
+    const no_shipping = try content_service.assistant(a, &drv, 9, 10, "o1", "物流");
+    try std.testing.expectEqualStrings("您没有已发货的订单", no_shipping);
+    const empty_fav = try content_service.assistant(a, &drv, 9, 10, "o1", "收藏");
+    try std.testing.expectEqualStrings("您收藏了 0 件商品", empty_fav);
+    const empty_pay = try content_service.assistant(a, &drv, 9, 10, "o1", "支付");
+    try std.testing.expectEqualStrings("待支付 0 单，已支付 0 单", empty_pay);
+}
+
+test "content assistant: malformed pay_amount falls back to 0" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var drv = try db.open(a, ":memory:");
+    defer drv.close();
+    try execScript(&drv, assistant_ddl);
+    _ = try drv.exec(
+        "insert into shop_order (tenant_id, account_id, order_no, openid, pay_amount, status, created_at) values " ++
+            "(1,10,'X1','o1','not-a-number',1,100),(1,10,'X2','o1','1050',1,101),(1,10,'X3','o1','110',1,102)",
+        &.{},
+    );
+    const reply = try content_service.assistant(a, &drv, 1, 10, "o1", "订单");
+    try std.testing.expectEqualStrings(
+        "最近订单：\nX3 · 已支付 · 1.10 元\nX2 · 已支付 · 10.50 元\nX1 · 已支付 · 0.00 元\n",
+        reply,
+    );
 }

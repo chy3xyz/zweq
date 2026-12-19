@@ -264,3 +264,100 @@ pub fn deleteWebhook(driver: *db.Sqlite, tenant_id: i64, id: i64) !void {
         &.{ .{ .int = id }, .{ .int = tenant_id } },
     );
 }
+
+// ── AI 助手（shop_order / shop_favorite）──────────────────────────
+
+pub const AssistantOrder = struct {
+    order_no: []const u8,
+    status: i64,
+    pay_amount: []const u8,
+    express_company: []const u8,
+    express_no: []const u8,
+};
+
+/// 旧 trade.listOrders(1, limit, tenant, account_id, openid, status, ""):
+/// tenant 必有；account_id > 0 才加条件；openid 非空才加；status >= 0 才加；
+/// `order by created_at desc`（旧实现无次级排序）+ limit/offset。
+pub fn assistantListOrders(
+    allocator: std.mem.Allocator,
+    driver: *db.Sqlite,
+    tenant_id: i64,
+    account_id: i64,
+    openid: []const u8,
+    status: i64,
+    limit: i64,
+) ![]const AssistantOrder {
+    var sql: std.ArrayList(u8) = .empty;
+    defer sql.deinit(allocator);
+    var args: std.ArrayList(db.Value) = .empty;
+    defer args.deinit(allocator);
+
+    try sql.appendSlice(allocator, "select order_no, status, pay_amount, express_company, express_no from shop_order where tenant_id = ?");
+    try args.append(allocator, .{ .int = tenant_id });
+    if (account_id > 0) {
+        try sql.appendSlice(allocator, " and account_id = ?");
+        try args.append(allocator, .{ .int = account_id });
+    }
+    if (openid.len > 0) {
+        try sql.appendSlice(allocator, " and openid = ?");
+        try args.append(allocator, .{ .string = openid });
+    }
+    if (status >= 0) {
+        try sql.appendSlice(allocator, " and status = ?");
+        try args.append(allocator, .{ .int = status });
+    }
+    try sql.appendSlice(allocator, " order by created_at desc limit ?");
+    try args.append(allocator, .{ .int = limit });
+
+    var items: std.ArrayList(AssistantOrder) = .empty;
+    errdefer items.deinit(allocator);
+    var rows = try driver.query(sql.items, args.items);
+    defer rows.deinit();
+    while (rows.next()) |row| {
+        try items.append(allocator, .{
+            .order_no = try db.textDup(allocator, row, 0),
+            .status = db.intOr(row, 1, 0),
+            .pay_amount = try db.textDup(allocator, row, 2),
+            .express_company = try db.textDup(allocator, row, 3),
+            .express_no = try db.textDup(allocator, row, 4),
+        });
+    }
+    if (rows.nextError()) |err| return err;
+    return items.toOwnedSlice(allocator);
+}
+
+/// 旧 trade.countOrdersByStatus：tenant +（account_id > 0）+ status。
+/// **没有 openid 过滤**（旧实现如此，照搬）。
+pub fn countOrdersByStatus(driver: *db.Sqlite, tenant_id: i64, account_id: i64, status: i64) !i64 {
+    var sql: std.ArrayList(u8) = .empty;
+    defer sql.deinit(driver.allocator);
+    var args: std.ArrayList(db.Value) = .empty;
+    defer args.deinit(driver.allocator);
+
+    try sql.appendSlice(driver.allocator, "select count(*) from shop_order where tenant_id = ?");
+    try args.append(driver.allocator, .{ .int = tenant_id });
+    if (account_id > 0) {
+        try sql.appendSlice(driver.allocator, " and account_id = ?");
+        try args.append(driver.allocator, .{ .int = account_id });
+    }
+    try sql.appendSlice(driver.allocator, " and status = ?");
+    try args.append(driver.allocator, .{ .int = status });
+
+    var rows = try driver.query(sql.items, args.items);
+    defer rows.deinit();
+    if (rows.next()) |row| return db.intOr(row, 0, 0);
+    if (rows.nextError()) |err| return err;
+    return 0;
+}
+
+/// 旧 trade.listFavorites(tenant_id, openid).len：tenant + openid（无 account_id）。
+pub fn countFavorites(driver: *db.Sqlite, tenant_id: i64, openid: []const u8) !i64 {
+    var rows = try driver.query(
+        "select count(*) from shop_favorite where tenant_id = ? and openid = ?",
+        &.{ .{ .int = tenant_id }, .{ .string = openid } },
+    );
+    defer rows.deinit();
+    if (rows.next()) |row| return db.intOr(row, 0, 0);
+    if (rows.nextError()) |err| return err;
+    return 0;
+}

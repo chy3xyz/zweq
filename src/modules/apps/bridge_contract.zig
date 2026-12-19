@@ -34,6 +34,7 @@ pub const all: []const Capability = &.{
     .{ .name = "member_card.view", .method = .GET, .description = "会员卡视图 ?account_id=&openid=" },
     .{ .name = "distribution.get", .method = .GET, .description = "分销员 ?account_id=&openid=" },
     .{ .name = "bridge.batch", .method = .POST, .idempotent = false, .description = "批量调用 bridge 能力（≤20）{calls:[{capability,query?,body?}]}" },
+    .{ .name = "member.fan.login", .method = .POST, .idempotent = false, .description = "C 端粉丝登录：fan get-or-create + 签 fan token {account_id, openid}" },
 };
 
 pub fn indexOf(name: []const u8) ?usize {

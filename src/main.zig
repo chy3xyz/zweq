@@ -357,6 +357,11 @@ fn mainBody(init: std.process.Init) !void {
     apps_supervisor.health_interval_ms = cfg.apps_health_interval_ms;
     apps_supervisor.data_dir = apps_data_dir;
     apps_supervisor.environ = init.environ_map;
+    // sidecar 回调宿主 bridge 的入口（ZWEQ_APP_HOST_BASE）：本机 loopback，
+    // 不信任入站 Host 头（X-Zweq-Host 只作无 env 时的兜底）。
+    const apps_host_base: ?[]u8 = std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{cfg.http_port}) catch null;
+    defer if (apps_host_base) |s| allocator.free(s);
+    apps_supervisor.host_base_url = apps_host_base orelse "";
     defer apps_supervisor.deinit();
     std.log.info("[module] built-in modules seeded", .{});
     var payment_store = payment.persistence.PaymentStore.init(allocator, store_env.client);
@@ -756,6 +761,7 @@ fn mainBody(init: std.process.Init) !void {
     // G2 App Bridge v2 能力依赖：user.get / member.fan / task.enqueue。
     apps.bridge.setUserService(&user_svc);
     apps.bridge.setFanStore(&fan_store);
+    apps.bridge.setFanLoginIssuer(&sec);
     apps.bridge.setTaskService(&task_svc);
     // G2 App Bridge v3 只读能力依赖：payment.wallet / coupon.userlist /
     // member_card.view / distribution.get（generic setter，bridge 不 import

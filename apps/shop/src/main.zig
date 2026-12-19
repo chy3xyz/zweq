@@ -101,6 +101,9 @@ pub fn main(init: std.process.Init) !void {
         .io = io,
         .db_path = init.environ_map.get("ZWEQ_APP_DB") orelse "",
         .secret = if (secret_env.len > 0) secret_env else auth.default_secret,
+        .app_token = init.environ_map.get("ZWEQ_APP_TOKEN") orelse "",
+        .slug = init.environ_map.get("ZWEQ_APP_SLUG") orelse "shop",
+        .host_base = init.environ_map.get("ZWEQ_APP_HOST_BASE") orelse "",
     };
     fallback_shared = &shared;
 

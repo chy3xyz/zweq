@@ -106,3 +106,85 @@ pub fn listWebhooks(
 pub fn deleteWebhook(driver: *db.Sqlite, tenant_id: i64, id: i64) !void {
     return persistence.deleteWebhook(driver, tenant_id, id);
 }
+
+// ── AI 助手（旧 content.zig assistant 的关键词规则逐字搬） ──────────
+
+/// 智能客服：关键词规则解析订单上下文（不依赖 LLM）；返回引导文本。
+/// 关键词顺序 / 过滤条件 / 文案 / 金额小数格式化都与旧 host 的
+/// `ShopService.assistant` 一致（含旧 bug：支付统计不过滤 openid）。
+pub fn assistant(
+    allocator: std.mem.Allocator,
+    driver: *db.Sqlite,
+    tenant_id: i64,
+    account_id: i64,
+    openid: []const u8,
+    question: []const u8,
+) ![]u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    errdefer buf.deinit(allocator);
+    const q = std.mem.trim(u8, question, " \t\n");
+
+    // 订单状态
+    if (std.mem.indexOf(u8, q, "订单") != null or std.mem.indexOf(u8, q, "order") != null) {
+        const orders = try persistence.assistantListOrders(allocator, driver, tenant_id, account_id, openid, -1, 3);
+        if (orders.len == 0) {
+            try buf.appendSlice(allocator, "您还没有订单，快去商城逛逛吧～");
+        } else {
+            try buf.appendSlice(allocator, "最近订单：\n");
+            for (orders) |o| {
+                try buf.appendSlice(allocator, o.order_no);
+                try buf.appendSlice(allocator, " · ");
+                try buf.appendSlice(allocator, switch (o.status) {
+                    0 => "待支付",
+                    1 => "已支付",
+                    2 => "已发货",
+                    3 => "已完成",
+                    else => "已取消",
+                });
+                try buf.appendSlice(allocator, " · ");
+                const pay = std.fmt.parseInt(i64, o.pay_amount, 10) catch 0;
+                const fen = @mod(pay, 100);
+                if (fen < 10) {
+                    try buf.print(allocator, "{d}.0{d} 元\n", .{ @divTrunc(pay, 100), fen });
+                } else {
+                    try buf.print(allocator, "{d}.{d} 元\n", .{ @divTrunc(pay, 100), fen });
+                }
+            }
+        }
+        return buf.toOwnedSlice(allocator);
+    }
+
+    // 物流
+    if (std.mem.indexOf(u8, q, "物流") != null or std.mem.indexOf(u8, q, "快递") != null) {
+        const orders = try persistence.assistantListOrders(allocator, driver, tenant_id, account_id, openid, 2, 1);
+        if (orders.len == 0) {
+            try buf.appendSlice(allocator, "您没有已发货的订单");
+        } else {
+            const o = orders[0];
+            try buf.appendSlice(allocator, "最新物流：");
+            try buf.appendSlice(allocator, o.express_company);
+            try buf.appendSlice(allocator, " 单号 ");
+            try buf.appendSlice(allocator, o.express_no);
+        }
+        return buf.toOwnedSlice(allocator);
+    }
+
+    // 待支付（旧 countOrdersByStatus 不带 openid）
+    if (std.mem.indexOf(u8, q, "支付") != null or std.mem.indexOf(u8, q, "付款") != null) {
+        const pending = persistence.countOrdersByStatus(driver, tenant_id, account_id, 0) catch 0;
+        const paid = persistence.countOrdersByStatus(driver, tenant_id, account_id, 1) catch 0;
+        try buf.print(allocator, "待支付 {d} 单，已支付 {d} 单", .{ pending, paid });
+        return buf.toOwnedSlice(allocator);
+    }
+
+    // 收藏（tenant + openid，无 account_id）
+    if (std.mem.indexOf(u8, q, "收藏") != null) {
+        const n = persistence.countFavorites(driver, tenant_id, openid) catch 0;
+        try buf.print(allocator, "您收藏了 {d} 件商品", .{n});
+        return buf.toOwnedSlice(allocator);
+    }
+
+    // 默认引导
+    try buf.appendSlice(allocator, "我可以帮您查询订单、物流、支付状态和收藏。试试问我「我的订单」「物流到哪了」");
+    return buf.toOwnedSlice(allocator);
+}

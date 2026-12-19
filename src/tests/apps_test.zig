@@ -1287,7 +1287,7 @@ test "apps: tx outbox —— completeOrder 缺套餐 → order paid CAS 一起�
 
 test "apps: bridge contract 单一契约源（name 唯一 / find / index）" {
     const c = apps.bridge_contract;
-    try std.testing.expectEqual(@as(usize, 10), c.all.len);
+    try std.testing.expectEqual(@as(usize, 11), c.all.len);
     for (c.all, 0..) |cap, i| {
         try std.testing.expectEqual(i, c.indexOf(cap.name).?);
         try std.testing.expect(cap.version >= 1);
@@ -1302,6 +1302,11 @@ test "apps: bridge contract 单一契约源（name 唯一 / find / index）" {
     try std.testing.expectEqual(@as(usize, 9), c.indexOf("bridge.batch").?);
     try std.testing.expect(batch.method == .POST);
     try std.testing.expect(!batch.idempotent);
+    // member.fan.login 追加在末尾（index 10）且是写型 POST。
+    const fan_login = c.find("member.fan.login").?;
+    try std.testing.expectEqual(@as(usize, 10), c.indexOf("member.fan.login").?);
+    try std.testing.expect(fan_login.method == .POST);
+    try std.testing.expect(!fan_login.idempotent);
 }
 
 test "apps: bridge Idempotency-Key 解析 + 幂等缓存读写（维度隔离）" {
