@@ -1936,6 +1936,101 @@ fi
 c=$(b3_get "$BRIDGE3_COUPON_PATH" "?account_id=1&openid=$BRIDGE3_OPENID&cursor=bogus")
 [ "$c" = "400" ] && ok "coupon.userlist cursor 非法 → 400" || bad "coupon.userlist cursor 非法 → $c"
 
+# ===== apps/shop second batch: catalog admin CRUD + content outlets/webhooks =====
+# Insert this block right BEFORE the shutdown leak gate in scripts/check_app_platform.sh.
+# Depends on: $BASE $AUTH $TMP, code()/ok()/bad(), shop app installed + legacy_prefix active.
+echo "== apps/shop 第二批：catalog 管理端 CRUD + content outlets/webhooks =="
+
+c=$(code -X POST "$BASE/api/v1/shop/categories" -H 'Content-Type: application/json' -d '{"account_id":1,"name":"CRUD 分类"}')
+SHOPCRUD_CAT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
+if [ "$c" = "200" ] && [ -n "$SHOPCRUD_CAT" ]; then ok "shop CRUD: POST /shop/categories → 200 (id=$SHOPCRUD_CAT)"; else bad "shop CRUD: create category → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X POST "$BASE/api/v1/shop/products" -H 'Content-Type: application/json' -d "{\"account_id\":1,\"category_id\":$SHOPCRUD_CAT,\"name\":\"CRUD 商品\",\"price\":123,\"stock\":5,\"skus\":[{\"spec_json\":\"[]\",\"image\":\"s.png\",\"price\":100,\"stock\":2}]}")
+SHOPCRUD_PID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
+if [ "$c" = "200" ] && [ -n "$SHOPCRUD_PID" ]; then ok "shop CRUD: POST /shop/products (with sku) → 200 (id=$SHOPCRUD_PID)"; else bad "shop CRUD: create product → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["product"]["name"] == "CRUD 商品" and d["product"]["price"] == 123, d
+assert len(d["skus"]) == 1 and d["skus"][0]["price"] == 100 and d["skus"][0]["stock"] == 2, d
+PY2
+then ok "shop CRUD: GET /shop/products/{id} → product + skus"; else bad "shop CRUD: product detail → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X PUT "$BASE/api/v1/shop/products/$SHOPCRUD_PID" -H 'Content-Type: application/json' -d '{"account_id":1,"name":"CRUD 商品改名","price":123,"stock":5}')
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0 and d.get("data") is None, d
+PY2
+then ok "shop CRUD: PUT /shop/products/{id} 改名 → 200 data:null"; else bad "shop CRUD: update product → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["product"]["name"] == "CRUD 商品改名", d
+assert len(d["skus"]) == 1 and d["skus"][0]["spec_json"] == "[]" and d["skus"][0]["price"] == 123, d
+PY2
+then ok "shop CRUD: detail name changed + default SKU rebuilt"; else bad "shop CRUD: detail after PUT → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X DELETE "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0 and d.get("data") is None, d
+PY2
+then ok "shop CRUD: DELETE /shop/products/{id} → 200 data:null"; else bad "shop CRUD: delete product → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
+[ "$c" = "404" ] && ok "shop CRUD: deleted product detail → 404" || bad "shop CRUD: deleted product detail → $c"
+
+c=$(code -X DELETE "$BASE/api/v1/shop/categories/abc")
+if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 400 and d.get("msg") == "无效的分类 ID", d
+PY2
+then ok "shop CRUD: 非法分类 id → 400 无效的分类 ID"; else bad "shop CRUD: bad category id → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code -X DELETE "$BASE/api/v1/shop/categories/$SHOPCRUD_CAT")
+[ "$c" = "200" ] && ok "shop CRUD: DELETE /shop/categories/{id} → 200" || bad "shop CRUD: delete category → $c ($(cat "$TMP/out.json"))"
+
+c=$(code -X POST "$BASE/api/v1/shop/admin/outlets" -H 'Content-Type: application/json' -d '{"account_id":1,"name":"CRUD 门店","address":"某路 1 号","mobile":"13800000000"}')
+SHOPCRUD_OID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
+if [ "$c" = "200" ] && [ -n "$SHOPCRUD_OID" ]; then ok "shop CRUD: POST /shop/admin/outlets → 200 (id=$SHOPCRUD_OID)"; else bad "shop CRUD: create outlet → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code "$BASE/api/v1/shop/outlets?account_id=1")
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" "$SHOPCRUD_OID" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+hit = [o for o in d if o["id"] == int(sys.argv[2])]
+assert len(hit) == 1 and hit[0]["name"] == "CRUD 门店" and hit[0]["mobile"] == "13800000000" and hit[0]["status"] == 1, d
+PY2
+then ok "shop CRUD: GET /shop/outlets contains new outlet"; else bad "shop CRUD: outlets list → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code -X DELETE "$BASE/api/v1/shop/admin/outlets/$SHOPCRUD_OID")
+[ "$c" = "200" ] && ok "shop CRUD: DELETE /shop/admin/outlets/{id} → 200" || bad "shop CRUD: delete outlet → $c ($(cat "$TMP/out.json"))"
+
+c=$(code -X POST "$BASE/api/v1/shop/admin/webhooks" -H 'Content-Type: application/json' -d '{"account_id":1,"url":"https://example.com/shopcrud-hook","events":"order.paid"}')
+SHOPCRUD_WID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
+if [ "$c" = "200" ] && [ -n "$SHOPCRUD_WID" ]; then ok "shop CRUD: POST /shop/admin/webhooks → 200 (id=$SHOPCRUD_WID)"; else bad "shop CRUD: create webhook → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code "$BASE/api/v1/shop/admin/webhooks?account_id=1")
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" "$SHOPCRUD_WID" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+hit = [w for w in d if w["id"] == int(sys.argv[2])]
+assert len(hit) == 1 and hit[0]["url"] == "https://example.com/shopcrud-hook" and hit[0]["events"] == "order.paid" and hit[0]["status"] == 1, d
+PY2
+then ok "shop CRUD: GET /shop/admin/webhooks contains new webhook"; else bad "shop CRUD: webhooks list → $c ($(cat "$TMP/out.json"))"; fi
+c=$(code -X DELETE "$BASE/api/v1/shop/admin/webhooks/$SHOPCRUD_WID")
+[ "$c" = "200" ] && ok "shop CRUD: DELETE /shop/admin/webhooks/{id} → 200" || bad "shop CRUD: delete webhook → $c ($(cat "$TMP/out.json"))"
+
+c=$(code -X POST "$BASE/api/v1/shop/admin/webhooks" -H 'Content-Type: application/json' -d '{"account_id":1,"url":"http://127.0.0.1/x"}')
+if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 400 and "Webhook 地址不允许" in (d.get("msg") or ""), d
+PY2
+then ok "shop CRUD: bad webhook url (http://127.0.0.1/x) → 400"; else bad "shop CRUD: bad webhook url → $c ($(cat "$TMP/out.json"))"; fi
+
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done
