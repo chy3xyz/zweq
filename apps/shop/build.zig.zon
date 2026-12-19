@@ -1,0 +1,21 @@
+.{
+    .name = .shop_sidecar,
+    .version = "0.1.0",
+    .fingerprint = 0x8412e2432e52f46c,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zent = .{
+            .url = "git+https://github.com/chy3xyz/zent?ref=v0.99.3#e59c89591c07408527313f5900c690276b8fec39",
+            .hash = "zent-0.99.3-oiur-zH2NABPSTx3jAdy9LdBnuPqBN6AnfFpO2LQJXqC",
+        },
+        .zmodu = .{
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=master#fa1a56476cb9b645a11d80e946576143ca1dd078",
+            .hash = "zmodu-0.43.17-gBUSK87JvgD50d5mPUDPGAQ3ZVFLWVTB2a3eGuvbZhCI",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
