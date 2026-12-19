@@ -1502,12 +1502,12 @@ import json, sys
 d = json.load(open(sys.argv[1]))["data"]
 caps = d["capabilities"]
 names = [c["name"] for c in caps]
-assert len(caps) == 10, names
+assert len(caps) == 11, names
 assert "audit.log" in names and "payment.wallet" in names and "distribution.get" in names
 assert all(c.get("version") == 1 and c.get("method") for c in caps), caps[0]
 assert d.get("api_version"), d
 PY2
-[ $? = 0 ] && ok "bridge 契约 discovery → 10 capability + api_version" || bad "bridge contract discovery 不对"
+[ $? = 0 ] && ok "bridge 契约 discovery → 11 capability + api_version" || bad "bridge contract discovery 不对"
 
 # ================= G2 App Bridge installation token（ZWEQ_APP_TOKEN） =================
 # 追加在 G2 App Bridge 块之后：复用已注册的 bridgegate（secret bridge-s3cret，tenant 1，
@@ -1810,12 +1810,15 @@ if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
 import json, sys
 d = json.load(open(sys.argv[1]))["data"]
 names = [c["name"] for c in d["capabilities"]]
-assert len(names) == 10, names
-assert names[-1] == "bridge.batch", names
-cap = d["capabilities"][-1]
+assert len(names) == 11, names
+assert names[9] == "bridge.batch", names
+assert names[10] == "member.fan.login", names
+cap = d["capabilities"][9]
 assert cap["method"] == "POST" and cap["idempotent"] is False, cap
+cap2 = d["capabilities"][10]
+assert cap2["method"] == "POST" and cap2["idempotent"] is False, cap2
 PY2
-then ok "bridge discovery → 10 capability（末位 bridge.batch / POST / 非幂等）"
+then ok "bridge discovery → 11 capability（[9] bridge.batch / [10] member.fan.login，POST 非幂等）"
 else bad "bridge discovery（batch）→ $c ($(cat "$TMP/out.json"))"
 fi
 
@@ -2030,6 +2033,87 @@ assert d.get("code") == 400 and "Webhook 地址不允许" in (d.get("msg") or ""
 PY2
 then ok "shop CRUD: bad webhook url (http://127.0.0.1/x) → 400"; else bad "shop CRUD: bad webhook url → $c ($(cat "$TMP/out.json"))"; fi
 
+
+# ===== apps/shop content 收尾：ai/assistant + auth/login（swarm/shopc2） =====
+# Insert this block right BEFORE the shutdown leak gate in scripts/check_app_platform.sh.
+# Depends on: $BASE $AUTH $TMP, code()/ok()/bad(), shop app installed + legacy_prefix active.
+# NOTE: bridge discovery is now 11 capabilities → change the earlier `assert len(caps) == 10`
+# (scripts/check_app_platform.sh:1505 and :1813) to 11, AND the :1814 `assert names[-1] == "bridge.batch"`
+# no longer holds (last is member.fan.login; bridge.batch is index 9) — lead must fix.
+echo "== apps/shop content 收尾：ai/assistant + auth/login =="
+
+c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_ai","question":"我的订单"}')
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0, d
+reply = d["data"]["reply"]
+assert isinstance(reply, str) and reply, d
+# fresh app db → 无订单的固定文案（旧 ShopService.assistant 逐字）
+assert reply == "您还没有订单，快去商城逛逛吧～", reply
+PY2
+then ok "shop ai/assistant: 我的订单 → 200 data.reply（无订单文案）"; else bad "shop ai/assistant → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_ai","question":"收藏"}')
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0 and d["data"]["reply"] == "您收藏了 0 件商品", d
+PY2
+then ok "shop ai/assistant: 收藏 → 200 您收藏了 0 件商品"; else bad "shop ai/assistant 收藏 → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_ai","question":"物流"}')
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0 and d["data"]["reply"] == "您没有已发货的订单", d
+PY2
+then ok "shop ai/assistant: 物流 → 200 您没有已发货的订单"; else bad "shop ai/assistant 物流 → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d 'not-json')
+if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 400 and d.get("msg") == "请求体格式错误", d
+PY2
+then ok "shop ai/assistant: bad body → 400 请求体格式错误"; else bad "shop ai/assistant bad body → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X POST "$BASE/api/v1/shop/auth/login" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_login_1"}')
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import base64, json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0, d
+t = d["data"]["token"]
+assert isinstance(t, str) and t.count(".") == 2 and all(t.split(".")), t
+part = t.split(".")[1]
+p = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+assert "fan" in p.get("roles", []) and p.get("sub") == "o_login_1" and p.get("aud") == "0", p
+PY2
+then ok "shop auth/login → 200 data.token（3 段 JWT：fan / sub=openid / aud=0）"; else bad "shop auth/login → $c ($(cat "$TMP/out.json"))"; fi
+
+c=$(code -X POST "$BASE/api/v1/shop/auth/login" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_login_1"}')
+if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0 and isinstance(d["data"]["token"], str) and d["data"]["token"], d
+PY2
+then ok "shop auth/login: 第二次调用仍 → 200 + 非空 token"; else bad "shop auth/login 第二次 → $c ($(cat "$TMP/out.json"))"; fi
+
+python3 - "$DB" <<'PY2'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1], timeout=10)
+row = con.execute("select nickname, subscribed from fan where tenant_id=1 and account_id=1 and openid=?", ("o_login_1",)).fetchone()
+assert row is not None and row[0] == "小程序用户" and int(row[1]) == 1, row
+PY2
+[ $? = 0 ] && ok "shop auth/login: 宿主 fan get-or-create（nickname=小程序用户 / subscribed=1）" || bad "shop auth/login 未建 fan"
+
+c=$(code -X POST "$BASE/api/v1/shop/auth/login" -H 'Content-Type: application/json' -d '{"account_id":1}')
+if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 400 and d.get("msg") == "请求体格式错误", d
+PY2
+then ok "shop auth/login: 缺 openid → 400 请求体格式错误"; else bad "shop auth/login bad body → $c ($(cat "$TMP/out.json"))"; fi
 
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
