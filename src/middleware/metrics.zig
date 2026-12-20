@@ -11,6 +11,21 @@ const db_mod = @import("../db.zig");
 const rate_limit = @import("rate_limit.zig");
 const db_error = @import("db_error.zig");
 const app_proxy = @import("app_proxy.zig");
+const builtin_apps = @import("../modules/apps/builtin.zig");
+
+/// builtin App 维度请求计数（Prometheus 标签 app）：订阅 gate 设 ctx.setAttr("app")，
+/// metrics 中间件在请求结束时按 slug 累加。下标 = builtin.all 的顺序。
+var builtin_app_requests: [builtin_apps.all.len]std.atomic.Value(u64) = @splat(std.atomic.Value(u64).init(0));
+
+fn bumpBuiltinAppRequest(ctx: *http.Context) void {
+    const app = ctx.getAttr("app") orelse return;
+    for (builtin_apps.all, 0..) |a, i| {
+        if (std.mem.eql(u8, a.slug, app)) {
+            _ = builtin_app_requests[i].fetchAdd(1, .monotonic);
+            return;
+        }
+    }
+}
 
 /// 请求耗时直方图桶边界（秒，Prometheus 惯例）。le 标签用 comptime 字符串
 /// 常量导出，保证格式稳定（`0.1` 而非 `0.100000`）。
@@ -88,12 +103,14 @@ fn metricsMiddleware(ctx: *http.Context, next: http.HandlerFn, user_data: ?*anyo
         const elapsed = elapsedSeconds(start_ns);
         self.collector.endRequest(500, elapsed);
         self.hist.observe(elapsed);
+        bumpBuiltinAppRequest(ctx);
         return err;
     };
     const status: u16 = if (ctx.responded) ctx.status_code else 200;
     const elapsed = elapsedSeconds(start_ns);
     self.collector.endRequest(status, elapsed);
     self.hist.observe(elapsed);
+    bumpBuiltinAppRequest(ctx);
 }
 
 fn elapsedSeconds(start_ns: i64) f64 {
@@ -195,6 +212,12 @@ pub const Metrics = struct {
         try buf.print(allocator, "# HELP zweq_app_proxy_upstream_errors_total App proxy requests whose sidecar was unreachable.\n", .{});
         try buf.print(allocator, "# TYPE zweq_app_proxy_upstream_errors_total counter\n", .{});
         try buf.print(allocator, "zweq_app_proxy_upstream_errors_total {d}\n", .{app_proxy.proxy_upstream_errors_total.load(.monotonic)});
+        // builtin App 维度请求计数（app label）：gate 设 ctx attr "app" → 中间件累加。
+        try buf.print(allocator, "# HELP zweq_builtin_app_requests_total Requests for a builtin App (app label).\n", .{});
+        try buf.print(allocator, "# TYPE zweq_builtin_app_requests_total counter\n", .{});
+        inline for (builtin_apps.all, 0..) |a, i| {
+            try buf.print(allocator, "zweq_builtin_app_requests_total{{app=\"{s}\"}} {d}\n", .{ a.slug, builtin_app_requests[i].load(.monotonic) });
+        }
         // 数据库连接池指标:sqlite / postgres 都经 zent ConnPool(见 db.zig,
         // sqlite 非 :memory: 时 max=8),故两种驱动都导出;未注入来源时整段跳过。
         if (self.pool_stats_fn) |poolStats| {

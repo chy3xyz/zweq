@@ -1167,3 +1167,15 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
   `/shop/articles` 200 → `GET /api/v1/apps/shop/modules` 显示 catalog=false → 重新启用 → 200。
   **270 PASS**（+6）。e2e 71+16。
 - 仍未做：per-app metrics label（日志 app 字段已有）、builtin App 的 menus/nav 接入。
+
+
+## 45. builtin App 维度指标：zweq_builtin_app_requests_total{app="..."}
+
+- `middleware/metrics.zig`：`builtin_app_requests: [builtin.all.len]atomic.Value(u64)`
+  （`@splat(init(0))`）；metrics 中间件在请求结束（含 error 路径）读 `ctx.getAttr("app")` →
+  按 slug 索引 +1（app_subscription gate 设的 attr）。
+- `/metrics` 导出 `zweq_builtin_app_requests_total{app="shop"} N` … 10 个 App 各一条
+  （Prometheus counter 语义，进程级）。
+- 闸门新增：`zweq_builtin_app_requests_total{app="shop"/"coupon"} ≥ 1` → **271 PASS**（+1）。
+- 到这一步：app 维度已有 —— 日志 `request_log` 的 `"app"` 字段 + metrics 的 app 标签。
+- 仍未做：builtin App 的 menus/nav 接入（manifest.menus 的合成：label/href/permission）。

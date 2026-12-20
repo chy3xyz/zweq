@@ -407,6 +407,16 @@ c=$(code "$BASE/api/v1/coupons")
 grep -q '"app":"shop"' "$SRV_LOG" && ok "request_log JSON 带 app=shop 字段（ctx attr → 访问日志）" || bad "request_log 缺 app=shop 字段"
 grep -q '"app":"coupon"' "$SRV_LOG" && ok "request_log JSON 带 app=coupon 字段" || bad "request_log 缺 app=coupon 字段"
 
+curl -s "$BASE/metrics" -o "$TMP/metrics.txt"
+python3 - "$TMP/metrics.txt" <<'PY2'
+import re, sys
+text = open(sys.argv[1]).read()
+for slug in ("shop", "coupon"):
+    m = re.search(r'^zweq_builtin_app_requests_total\{app="%s"\} (\d+)$' % slug, text, re.M)
+    assert m and int(m.group(1)) >= 1, slug
+PY2
+[ $? = 0 ] && ok "metrics: zweq_builtin_app_requests_total{app=shop/coupon} ≥ 1" || bad "builtin app metrics 缺失"
+
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')
 [ "$c" = "200" ] && ok "注册 module 行 → 200" || bad "注册 module 行 → $c"
