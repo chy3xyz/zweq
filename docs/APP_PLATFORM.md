@@ -1150,3 +1150,20 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 - `docs/NEW_APP.md`：新增 builtin App 的 checklist（代码 → 描述符 → 不变量 → 闸门 → 可选 plan）。
 - 未做（下一步）：module 启停两套状态（`app_module_state` / module 服务的 module 表）统一；
   per-app metrics label；menus/nav 接入。
+
+
+## 44. builtin App 的 module 启停统一（module 表 = 单一事实来源）
+
+- 之前两套：`app_module_state`（sidecar 的 app module 开关）vs module 服务的 `module` 表
+  （module gate 读）。builtin App 的 `apps/{slug}/modules` API 只写前者 → 切了不生效。
+- 统一（builtin）：`AppsService.isModuleEnabled / setModuleEnabled` 对 builtin slug →
+  **改读/写 module 服务的 module 表（key = host_module，如 shop.catalog）**；sidecar App 仍走 `app_module_state`。
+- 环依赖处理：zmodu 依赖图里 `module → apps` 已有边，apps 不能静态 import module service →
+  `apps.service.ModuleStateOps` 函数表 + `setModuleStateOps` 注入（main.zig 里用 `&module_svc` 两个闭包）；
+  `main.zig` 在 apps_svc 初始化后接线。
+- 新 `ModuleService.setEnabledByName(tenant_id, name, enabled)`：无 row → upsert；有 → update status
+  （core module 保护同 updateModule）。
+- 闸门：`POST /api/v1/apps/shop/modules/catalog {"enabled":false}` → 200 → `/shop/products` 403，
+  `/shop/articles` 200 → `GET /api/v1/apps/shop/modules` 显示 catalog=false → 重新启用 → 200。
+  **270 PASS**（+6）。e2e 71+16。
+- 仍未做：per-app metrics label（日志 app 字段已有）、builtin App 的 menus/nav 接入。

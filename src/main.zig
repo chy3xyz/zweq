@@ -346,6 +346,22 @@ fn mainBody(init: std.process.Init) !void {
     try module_svc.seedBuiltins(default_tenant_id);
     var apps_store = apps.persistence.AppsStore.init(allocator, store_env.client);
     var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
+    // builtin App 的 app-module 启停统一走 module 服务的 module 表（host_module key）。
+    apps.service.setModuleStateOps(.{
+        .ctx = &module_svc,
+        .isEnabledFn = struct {
+            fn f(c: *anyopaque, tid: i64, module: []const u8) anyerror!bool {
+                const ms: *appmod.service.ModuleService = @ptrCast(@alignCast(c));
+                return ms.isEnabled(tid, module);
+            }
+        }.f,
+        .setEnabledFn = struct {
+            fn f(c: *anyopaque, tid: i64, module: []const u8, enabled: bool) anyerror!void {
+                const ms: *appmod.service.ModuleService = @ptrCast(@alignCast(c));
+                return ms.setEnabledByName(tid, module, enabled);
+            }
+        }.f,
+    });
     apps_svc.task_svc = &task_svc; // manifest.events → apps.event.deliver 任务
     apps_svc.install_dir = cfg.apps_install_dir;
     var apps_data_dir_buf: [1024]u8 = undefined;

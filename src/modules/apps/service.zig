@@ -37,6 +37,29 @@ pub const AppsError = error{
     InvalidRequest,
 };
 
+/// builtin App 的 module 启停统一到 module 服务的 module 表（key = host_module）。
+/// zmodu 依赖图里 module → apps 已有边，apps 不能静态 import module service（会成环），
+/// 故用函数表注入（同 bridge 的 anytype setter 思路）。
+pub const ModuleStateOps = struct {
+    ctx: *anyopaque,
+    isEnabledFn: *const fn (ctx: *anyopaque, tenant_id: i64, module: []const u8) anyerror!bool,
+    setEnabledFn: *const fn (ctx: *anyopaque, tenant_id: i64, module: []const u8, enabled: bool) anyerror!void,
+};
+
+var g_module_state_ops: ?ModuleStateOps = null;
+
+pub fn setModuleStateOps(ops: ModuleStateOps) void {
+    g_module_state_ops = ops;
+}
+
+/// manifest module 名（content）→ 宿主 RouteMeta.module（shop.content）。
+fn hostModuleForBuiltin(app: builtin.BuiltinApp, manifest_module: []const u8) ?[]const u8 {
+    for (app.modules) |m| {
+        if (std.mem.eql(u8, m.name, manifest_module)) return m.host_module;
+    }
+    return null;
+}
+
 pub const RegisterInput = struct {
     slug: []const u8,
     name: []const u8,
@@ -757,6 +780,14 @@ pub const AppsService = struct {
     // ── App module 启停（manifest.modules[]）──────────────
 
     pub fn isModuleEnabled(self: *AppsService, tenant_id: i64, slug: []const u8, module_name: []const u8) !bool {
+        // builtin App：module 启停的唯一事实来源 = module 服务的 module 表（host_module key）。
+        if (builtin.bySlug(slug)) |bapp| {
+            if (g_module_state_ops) |ops| {
+                if (hostModuleForBuiltin(bapp, module_name)) |hm| {
+                    return ops.isEnabledFn(ops.ctx, tenant_id, hm) catch |e| db_mod.toServiceError(e);
+                }
+            }
+        }
         return self.store.isModuleEnabled(tenant_id, slug, module_name) catch |e| db_mod.toServiceError(e);
     }
 
@@ -776,6 +807,14 @@ pub const AppsService = struct {
             }
         }
         if (!found) return error.ModuleNotFound;
+        // builtin App：改 module 服务表（host_module key），module gate 读同一张表 → 统一。
+        if (builtin.bySlug(slug)) |bapp| {
+            if (g_module_state_ops) |ops| {
+                const hm = hostModuleForBuiltin(bapp, module_name) orelse return error.ModuleNotFound;
+                ops.setEnabledFn(ops.ctx, tenant_id, hm, enabled) catch |e| return toAppsError(e);
+                return;
+            }
+        }
         self.store.setModuleState(tenant_id, slug, module_name, if (enabled) "active" else "disabled", self.now()) catch |e| return toAppsError(e);
     }
 

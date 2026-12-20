@@ -1925,6 +1925,27 @@ c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: applicatio
 c=$(code "$BASE/api/v1/shop/products")
 [ "$c" = "200" ] && ok "legacy（modules 空=全部）→ /shop/products 200" || bad "legacy 恢复 → $c ($(cat "$TMP/out.json"))"
 
+echo "== builtin app-module 启停统一（apps/modules API ↔ module gate 同一张表） =="
+c=$(code -X POST "$BASE/api/v1/apps/shop/modules/catalog" -H 'Content-Type: application/json' -d '{"enabled":false}')
+[ "$c" = "200" ] && ok "apps/shop/modules/catalog enabled=false → 200" || bad "停 app module → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "403" ] && ok "app module 停用后 /shop/products → 403（module gate 同一张表）" || bad "app module 停用 → $c"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "200" ] && ok "content 不受影响 → 200" || bad "content 受影响 → $c"
+c=$(code "$BASE/api/v1/apps/shop/modules")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d.get("modular") is True, d
+items = {x["name"]: x for x in d["items"]}
+assert items["catalog"]["enabled"] is False and items["content"]["enabled"] is True, items
+PY2
+[ $? = 0 ] && ok "GET /apps/shop/modules 反映 catalog=false / content=true（list 也读 module 表）" || bad "app module list 状态不对"
+c=$(code -X POST "$BASE/api/v1/apps/shop/modules/catalog" -H 'Content-Type: application/json' -d '{"enabled":true}')
+[ "$c" = "200" ] && ok "重新启用 catalog → 200" || bad "启用 app module → $c"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "重新启用后 /shop/products → 200" || bad "重新启用 → $c"
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

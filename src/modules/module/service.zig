@@ -100,6 +100,20 @@ pub const ModuleService = struct {
         return std.mem.eql(u8, row.status, "active");
     }
 
+    /// 按 name 启停（builtin App 的 app-module 开关入口）：无 row → upsert；有 → 改 status。
+    /// 与 module gate 读的是同一张 module 表 → 单一事实来源（host_module key）。
+    pub fn setEnabledByName(self: *ModuleService, tenant_id: i64, module: []const u8, enabled: bool) ModuleError!void {
+        if (std.mem.trim(u8, module, " \t").len == 0) return error.InvalidName;
+        const row_opt = self.store.getModuleByName(tenant_id, module) catch |db_err| return db_mod.toServiceError(db_err);
+        if (row_opt) |row| {
+            defer row.free(self.allocator);
+            if (!enabled and isCoreModule(row.name)) return error.ModuleProtected;
+            _ = self.store.updateModuleById(row.id, row.title, row.version, if (enabled) "active" else "disabled", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+            return;
+        }
+        _ = self.store.upsertModule(tenant_id, module, module, "1.0.0", if (enabled) "active" else "disabled", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+    }
+
     pub fn bind(self: *ModuleService, tenant_id: i64, account_id: i64, module: []const u8, status: []const u8) ModuleError!i64 {
         if (std.mem.trim(u8, module, " \t").len == 0) return error.InvalidName;
         if (!validStatus(status)) return error.InvalidStatus;
