@@ -1179,3 +1179,15 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 - 闸门新增：`zweq_builtin_app_requests_total{app="shop"/"coupon"} ≥ 1` → **271 PASS**（+1）。
 - 到这一步：app 维度已有 —— 日志 `request_log` 的 `"app"` 字段 + metrics 的 app 标签。
 - 仍未做：builtin App 的 menus/nav 接入（manifest.menus 的合成：label/href/permission）。
+
+
+## 46. builtin App 的菜单 / 导航接入（admin nav 按订阅过滤）
+
+- `src/nav/admin.zig` `buildAdminNav`：catalog 里的静态菜单项如果 `item.module` 是 builtin App slug
+  （`apps_builtin.bySlug(item.module)`：shop / coupon / …）→ 先查 `apps_svc.isActive(tenant_id, slug)`，
+  未订阅 / 过期 → 跳过该菜单；非 builtin 的 module → 原样（不变）。
+  builtin manifest 不合成 menus（静态 nav catalog 已有菜单），只是把它们按订阅过滤。
+- 闸门：订阅 10 个 builtin App 后 `GET /api/v1/admin/nav` 含 优惠券 / 商品管理；
+  取消 shop 订阅 → 商品管理消失（优惠券仍在）；重新订阅 → 回来。**274 PASS**（+3）。
+- 至此 Caddy 式 builtin App 的闭环：订阅 gate(402) → plan.modules(403) → module gate(403)
+  → nav/menus → logs app 字段 → metrics app label。

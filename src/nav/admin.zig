@@ -10,6 +10,7 @@ const module_svc = @import("../modules/module/service.zig");
 const user_svc = @import("../modules/user/service.zig");
 const apps_service = @import("../modules/apps/service.zig");
 const apps_manifest = @import("../modules/apps/manifest.zig");
+const apps_builtin = @import("../modules/apps/builtin.zig");
 const db_error = @import("../middleware/db_error.zig");
 
 const NavItemDto = struct {
@@ -76,6 +77,14 @@ pub fn buildAdminNav(
 
     for (catalog.items) |item| {
         if (!is_admin and !hasCode(perms, item.permission)) continue;
+        // builtin App 的静态菜单按订阅过滤：未订阅 / 已过期 → 不显示（点进去也是 402）。
+        // item.module 就是 app slug（shop / coupon / …）；非 builtin → bySlug null → 原样。
+        if (apps_svc) |asvc| {
+            if (apps_builtin.bySlug(item.module) != null) {
+                const active = asvc.isActive(tenant_id, item.module) catch true;
+                if (!active) continue;
+            }
+        }
         if (item.account_scoped and account_id != null) {
             if (!moduleActive(item.module, bindings, has_bindings)) continue;
         }

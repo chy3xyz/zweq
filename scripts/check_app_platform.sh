@@ -417,6 +417,15 @@ for slug in ("shop", "coupon"):
 PY2
 [ $? = 0 ] && ok "metrics: zweq_builtin_app_requests_total{app=shop/coupon} ≥ 1" || bad "builtin app metrics 缺失"
 
+c=$(code "$BASE/api/v1/admin/nav")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+items = json.load(open(sys.argv[1]))["data"]["items"]
+labels = [i["label"] for i in items]
+assert "优惠券" in labels and "商品管理" in labels, labels
+PY2
+[ $? = 0 ] && ok "订阅后 admin/nav 含 builtin App 菜单（优惠券 / 商品管理）" || bad "admin/nav 缺 builtin App 菜单"
+
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')
 [ "$c" = "200" ] && ok "注册 module 行 → 200" || bad "注册 module 行 → $c"
@@ -1907,10 +1916,24 @@ c=$(code "$BASE/api/v1/shop/products")
 [ "$c" = "402" ] && ok "取消后 /shop/products → 402" || bad "取消后 /shop/products → $c ($(cat "$TMP/out.json"))"
 c=$(code "$BASE/api/v1/shop/articles")
 [ "$c" = "402" ] && ok "取消后 /shop/articles → 402" || bad "取消后 /shop/articles → $c"
+c=$(code "$BASE/api/v1/admin/nav")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+labels = [i["label"] for i in json.load(open(sys.argv[1]))["data"]["items"]]
+assert "商品管理" not in labels and "优惠券" in labels, labels
+PY2
+[ $? = 0 ] && ok "取消 shop 订阅后 admin/nav 不再含商城菜单（coupon 仍在）" || bad "取消后 nav 仍有商城菜单"
 c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"legacy"}')
 [ "$c" = "200" ] && ok "重新订阅 builtin shop legacy → 200" || bad "重新订阅 builtin shop → $c ($(cat "$TMP/out.json"))"
 c=$(code "$BASE/api/v1/shop/products")
 [ "$c" = "200" ] && ok "重新订阅后 /shop/products → 200" || bad "重新订阅后 /shop/products → $c"
+c=$(code "$BASE/api/v1/admin/nav")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+labels = [i["label"] for i in json.load(open(sys.argv[1]))["data"]["items"]]
+assert "商品管理" in labels, labels
+PY2
+[ $? = 0 ] && ok "重新订阅后 admin/nav 商城菜单回来" || bad "重新订阅后 nav 无商城菜单"
 c=$(code "$BASE/api/v1/apps/shop")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys
