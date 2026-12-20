@@ -1321,3 +1321,36 @@ lint-alloc / check_builtin_apps 全过。
   `self.svc.allocator` 与它是同一个 init.gpa）。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
   lint-alloc / check_builtin_apps 全过。
+## 51. src/modules/apps/api.zig 按资源组拆分
+
+`src/modules/apps/api.zig` 原来 1800 行（正好卡在 lint 上限）—— 把 `AppsApi` 的 47 个 handler / helper
+按资源组搬到同目录的 `api_*.zig`（comptime `Mixin(ApiT)` 模式，与 shop 的 `<domain>/api.zig` 一致），
+顶层 `api.zig` 只留宿主字段 / 构造注入 / `api_routes`（41 条，逐字未改）/ routes 拼接 / 同名转发别名。
+纯重构，路由 / meta / 响应 / 逻辑零变更。
+
+```
+src/modules/apps/
+  api.zig          172  AppsApi 宿主：字段 / api_routes(41) / routes / init / with* / 47 个转发别名
+  api_apps.zig     431  list / install / upgrade / register / detail / remove / setStatus
+  api_market.zig   406  marketList / marketDetail / marketPublish / marketRate / marketUploadPackage /
+                        marketInstall / marketStatus / marketRateDelete / marketRatingReply / marketRatingHidden
+  api_modules.zig  103  listAppModules / setAppModule (+ AppModuleDto / AppModuleSetReq)
+  api_plans.zig    192  listPlans / upsertPlan / subscribe / trial / cancel / subscription / receipts
+  api_runtime.zig  464  startSidecar / stopSidecar / runtime / getConfig / setConfig / isSecretSetting /
+                        preflight / health / webview / webviewList / logs
+                        (+ ConfigReq / ConfigDto / SettingDto / PreflightCheck / WebAppDto)
+  api_orders.zig   233  subscribeV3 / completeOrder / closeOrder / listOrders / orderDto / readPayConfig
+  api_shared.zig    52  auditDo / tenantScope / slugOf / sendErr
+```
+
+- 每个 `api_<group>.zig` 导出 `pub fn Mixin(comptime ApiT: type) type`：`const Self = ApiT;`，函数体从
+  `api.zig` 逐字搬运（仅 `fn` → `pub fn`）。组内 `const tenantScope = ApiT.tenantScope;`（auditDo /
+  slugOf / sendErr 同）4 个本地别名，原函数体里的裸名 helper 调用不变；`self.auditDo(...)` 仍走顶层
+  `pub const auditDo` 转发别名。
+- 小 DTO / 请求体 struct 随使用它的组走（`AppModuleDto` · `ConfigReq` · `PreflightCheck` · `SubscribeV3Req` ·
+  `AppOrderDto` · `WebAppDto` 等）；`SECRET_MASK` 移到 `api_runtime.zig`；顶层新增 `pub const ServiceType = Service`
+  供 `api_market.zig` 的 `Service.MarketQuery` 使用。
+- 顶层 47 个同名转发别名齐备；`api_routes` / `routes`（bridge + outbox 拼接）逐字未改；`api_dto.zig` /
+  `market_dto.zig` 未动。
+- 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
+  lint-alloc 全过。
