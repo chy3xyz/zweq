@@ -347,7 +347,7 @@ pub const State = struct {
                 .skip_prefixes = &.{
                     "health",
                     "api/v1/health",
-                    "self.metrics",
+                    "metrics",
                     "api/pay/v3/notify",
                     "wx",
                     "uploads",
@@ -501,10 +501,10 @@ pub const State = struct {
         MetricsRoute.allow_ips = cfg.metrics_allow_ips;
         try self.server.addRoute(.{
             .method = .GET,
-            .path = "self.metrics",
+            .path = "metrics",
             .handler = struct {
                 fn handle(ctx: *zigmodu.http.Context) !void {
-                    // /self.metrics IP 白名单(空 = 允许全部;生产建议限制到监控网段)。
+                    // /metrics IP 白名单(空 = 允许全部;生产建议限制到监控网段)。
                     if (MetricsRoute.allow_ips.len > 0) {
                         const ip = zigmodu.http.RequestUtil.getRealIp(ctx);
                         var allowed = false;
