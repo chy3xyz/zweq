@@ -1227,7 +1227,12 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 src/apps/shop/
   module.zig   root.zig   api.zig   service.zig   model.zig   persistence.zig
   catalog/     model.zig  service.zig  persistence.zig  api.zig
-  trade/       model.zig  service.zig  persistence.zig  api.zig
+  trade/       model.zig  service.zig  persistence.zig  api.zig   ← 聚合出口（§48.1）
+    cart/ address/ refund/ comment/ favorite/   {api,model,service,persistence}.zig
+    order/  api.zig（聚合）api_customer.zig api_admin.zig api_pay.zig
+            model.zig service.zig query_service.zig
+            persistence.zig state_persistence.zig stats_persistence.zig
+            stock_persistence.zig pickup_persistence.zig
   marketing/   model.zig  service.zig  persistence.zig  api.zig
   content/     model.zig  service.zig  persistence.zig  api.zig
   shared/      api_auth.zig
@@ -1252,6 +1257,56 @@ src/apps/shop/
   挂上 handler 的 `pub const`，把路由加进 `routes[]`（`meta.module` 写 `shop.<domain>`）。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
   lint-alloc / check_builtin_apps 全过。
+- **trade 子域再拆（§48.1）**：`trade/` 四件套内部按子域拆为
+  `trade/{cart,address,order,refund,comment,favorite}/`：每个子域
+  `model.zig`（schema + Row + DTO）/ `service.zig`（`*ShopService` 方法）/ `persistence.zig`
+  （`Ops(comptime Store: type)` 方法片段）/ `api.zig`（handler `Mixin(comptime ApiT)`）。
+  `trade/api.zig` / `trade/model.zig` / `trade/service.zig` 仍是聚合出口（31 个 handler 名 /
+  42 个 model 名 / 39 个 service 名不变）；`trade/persistence.zig` 的 `TradeStore`（allocator/client
+  字段不变）用 `@import("<sub>/persistence.zig").Ops(@This())` + `pub const xxx = xxx_ops.xxx;`
+  桥接 53 个方法原名。因原 4 文件 936 / 1051 / 691 / 538 行，子域内再按职责分片，最大文件 373 行。
+
+
+## 48.1 trade 子域再拆（trade/{cart,address,order,refund,comment,favorite}/）
+
+`src/apps/shop/trade/` 的四件套（api 936 · persistence 1051 · service 691 · model 538 行）按子域再拆，
+纯重构、零行为变更（路由 / meta / handler 名 / SQL / 逻辑逐字搬运）：
+
+```
+src/apps/shop/trade/
+  api.zig  model.zig  service.zig  persistence.zig   ← 聚合出口（名字/签名/路由全部不变）
+  cart/     api.zig  model.zig  service.zig  persistence.zig
+  address/  api.zig  model.zig  service.zig  persistence.zig
+  order/    api.zig（聚合） api_customer.zig  api_admin.zig  api_pay.zig
+            model.zig  service.zig  query_service.zig
+            persistence.zig  state_persistence.zig  stats_persistence.zig
+            stock_persistence.zig  pickup_persistence.zig
+  refund/   api.zig  model.zig  service.zig  persistence.zig
+  comment/  api.zig  model.zig  service.zig  persistence.zig
+  favorite/ api.zig  model.zig  service.zig  persistence.zig
+```
+
+- `api.zig`：`trade/api.zig` 的 `Mixin(ApiT)` 仍是唯一入口，内部
+  `const h_cart = @import("cart/api.zig").Mixin(ApiT)` … 再按原名 `pub const xxx = h_domain.xxx;`
+  桥接 31 个 handler（`shop/api.zig` 的 `h_trade.xxx` 调用面不变）。order 的 13 个 handler 分 3 个切片：
+  `api_customer.zig`（7 个 C 端 handler）、`api_admin.zig`（adminOrders / adminShip / adminStats /
+  orderPickup）、`api_pay.zig`（orderPayParams / orderPayComplete）；`order/api.zig` 聚合三者。
+- `model.zig`：42 个原名（8 schema + 9 Row/ListResult + 25 DTO/映射器）由 `trade/model.zig` 按子域
+  re-export；schema 对象未动（`src/schema.zig` 的 shop graph / 19 schema 顺序不变）。
+- `service.zig`：39 个 `*ShopService` 方法原名由 `trade/service.zig` re-export；子域 service 用
+  `host = @import("../../service.zig")` 取 `ShopService`（同原来的懒解析循环），方法正文逐字搬运
+  （仅内联 `@import` 相对路径 +1 层）。order 的 service 分 `service.zig`（下单 / 状态机 / 超时关单）与
+  `query_service.zig`（订单 / 明细 / 汇总 / 概览 / 统计）。
+- `persistence.zig`：`TradeStore` 定义不变（`allocator` / `client` 字段）；子域 persistence 提供
+  `pub fn Ops(comptime Store: type) type` 方法片段（签名 `*TradeStore` → `*Store`），`TradeStore` 里
+  `const cart_ops = @import("cart/persistence.zig").Ops(@This());` 并逐名
+  `pub const upsertCart = cart_ops.upsertCart;` 桥接 53 个方法原名。原私有 helper `clearDefaultAddress`
+  留在 address 的 Ops 内，调用点改同文件自由函数形式 `clearDefaultAddress(self, ...)`，未新增公开成员。
+  order 的 persistence 分 `persistence.zig`（订单/明细读写）/ `state_persistence.zig`
+  （状态翻转 / 过期扫单 / 库存回滚）/ `stats_persistence.zig` / `stock_persistence.zig` /
+  `pickup_persistence.zig`（核销防暴力）。
+- 依赖边不变：`scripts/check_module_deps.py` 115 条；`zig fmt --check src`、lint-size、lint-alloc 全过；
+  单测 214/214。
 
 
 ## 49. src/apps/ 目录 + app→core 引用门面
