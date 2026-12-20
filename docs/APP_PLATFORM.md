@@ -1475,3 +1475,14 @@ SIGINT/SIGTERM 主循环 + 优雅关闭）。
 验证：`zig build`；`zig build test --summary all` 214/214；`zig fmt --check src`；lint-size / lint-deps /
 lint-alloc / check_builtin_apps 全过；`scripts/check_app_platform.sh` 274 PASS。
 
+
+
+## 58. 项目 skill：`zweq-new-app`（`.agents/skills/zweq-new-app/SKILL.md`）
+
+给以后新 App 开发用的 DeepSeek Harness 项目 skill：放在 `.agents/skills/<name>/SKILL.md`，
+DSH 的 local skill provider 扫描 `<projectRoot>/.agents/skills`（rank 200；`.dsh/skills` rank 100 也可）。
+frontmatter 要 `name` + `description`（description 里不能有未加引号的 `: `，会被当 YAML 语法错而加载不到）。
+
+SKILL.md 内容：`scripts/new_app.py` 脚手架 → 填 model/service/persistence/api → 8 步接线
+（registry / schema / main.zig + wiring / permission / nav / gate / docs / 去 .scaffold）→ 验证命令 → 坑（host_module、deps、file-size、gate 端口等）。
+`docs/NEW_APP.md` 的“步骤”顶部有 Agent 提示指向它。已在 DSH skill 目录里确认可加载（`zweq-new-app`）。
