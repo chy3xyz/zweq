@@ -1348,3 +1348,50 @@ src/modules/apps/
   `persistence_idempotency.zig` 承接 `AppBridgeIdempotency` 行缓存。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、
   check_file_size / check_module_deps / check_alloc_owner 全过。
+
+## 55. scripts/new_app.py：builtin App 脚手架（草稿模式）
+
+`scripts/new_app.py`（Python3 标准库，argparse）把 NEW_APP.md 的 checklist 变成可复制的骨架：
+
+```bash
+python3 scripts/new_app.py <slug> "<显示名>" [--title ...] [--description ...] [--version ...] [--dry-run]
+python3 scripts/new_app.py <slug> "<显示名>" --force   # 只覆盖仍带 .scaffold 的草稿
+python3 scripts/new_app.py --selftest
+```
+
+生成 `src/apps/<slug>/` 7 个文件 + `.scaffold` 草稿标记：
+
+- `app.zig`：`BuiltinApp` 描述符 —— 1 个 module（`name` / `host_module` = `<slug>`，`title` = name）。
+- `module.zig`：zmodu `Module.info`（`name = <slug>`；`dependencies = &.{ "audit", "user" }`，
+  与 `api.zig` 经 `src/apps/core.zig` 门面的 `user` / `audit` import 对齐，`check_module_deps.py` 通过）。
+- `root.zig`：barrel。
+- `model.zig`：zent schema `<Pascal>Record`（tenant_id/account_id/title + TimeMixin）。
+- `persistence.zig`：`<Pascal>Store`（list / create，按 checkin 的 zent 写法）。
+- `service.zig`：`<Pascal>Service`（list / create，错误经 core.db.toServiceError）。
+- `api.zig`：`<Pascal>Api(comptime Service: type, comptime UserService: type)`（同 checkin/vote 的 Api 形状）：
+  `module_name = "<slug>"`、2 条 route `GET/POST <slug>/items`、`permission = "<slug>:read|write"`、
+  `setAuditActor` 走 shared/api_auth。
+
+校验：slug `^[a-z][a-z0-9_]{0,31}$`（另拒 `__` / 尾部 `_`）；保留名 `module` / `apps` / `core` / `registry` /
+`types` / `shared`；已存在目录、已被任何 `app.zig` 描述符或 registry.zig 引用的 slug、与 `src/modules/<slug>`
+撞名都拒绝。`--dry-run` 只校验+打印不落盘；`--force` 仅允许覆盖带 `.scaffold` 的草稿。失败退出码 2。
+
+**草稿模式（不自动接线）**：生成不改 registry.zig / main.zig / schema.zig / permission / nav，而是在目录里
+写 `.scaffold` 标记。`scripts/check_builtin_apps.py` 认这个标记：带标记的目录视为 draft，跳过
+builtin 不变量与 10 个计数（OK 行会列出 drafts skipped）。所以刚生成完 `zig build test`、fmt、lint 仍全绿。
+脚本最后打印 8 步 checklist：registry.zig imports + all（并同步 registry 测试与 check_builtin_apps.py 的
+10→11 计数）、schema.zig graph/types、main.zig StoreEnv + store/service + module 列表 + API mount、
+permission catalog read/write、可选 nav、scripts/gate 块（订阅 gate 由 byHostModule 自动生效）、docs/CHANGELOG。
+接线完后 `rm src/apps/<slug>/.scaffold`，该目录才重新进入不变量检查。
+
+`check_builtin_apps.py` 同时补：每个 `src/apps/*/`（`shared/` 除外）必须有 app.zig + module.zig。
+
+自测：`python3 scripts/new_app.py --selftest` 在 tempfile 里建假仓库，断言生成的 8 个文件 / 关键内容、
+不写 registry/schema/main、dry-run 不落盘、非法与保留 slug、重名、--force 仅限草稿、module 撞名、
+registry 占用，以及（PATH 有 zig 时）`zig fmt --check` 生成文件。不污染仓库。
+CI 在 check_builtin_apps 之后也跑 `python3 scripts/new_app.py --selftest`（.github/workflows/ci.yml）。
+
+验证：`python3 scripts/new_app.py --selftest`；`zig build`；`zig build test --summary all` 214/214；
+`zig fmt --check src`；lint-size / lint-deps / lint-alloc / check_builtin_apps 全过。
+另把生成的 `smoke_app` 在临时接线（registry/schema/main/permission + 计数 11）下跑过 `zig build`，
+确认骨架接线后可编译；验证后不计入本轮 diff。

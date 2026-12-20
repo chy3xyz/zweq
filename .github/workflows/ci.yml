@@ -65,6 +65,9 @@ jobs:
       - name: Builtin App invariants (registry ↔ route catalog)
         run: python3 scripts/check_builtin_apps.py
 
+      - name: new_app scaffold selftest (runs in a temp dir)
+        run: python3 scripts/new_app.py --selftest
+
       - name: Format check (zig fmt)
         run: zig build lint-fmt
 

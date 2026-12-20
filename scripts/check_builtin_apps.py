@@ -3,10 +3,13 @@
 
 check_builtin_apps.py —— Caddy 式 builtin App 的维护闸：
   - 一个 App 一个描述符文件 src/apps/<slug>/app.zig（描述符与 App 模块代码同目录）
+  - 每个 src/apps/<slug>/ 目录（shared/ 除外）都必须有 app.zig + module.zig
   - slug == 目录名；slug 唯一；host_module 唯一
   - 每个 host_module 都必须在宿主路由目录里存在：api.zig 的 `.module = "x"` 字面量
     或 module_name 常量（单模块 App 的默认）
   - 反向：api.zig 里写的 `.module = "x"` 字面量必须属于某个 builtin App（core 白名单为空）
+  - scripts/new_app.py 生成的草稿（目录里有 .scaffold）跳过早些的不变量与 10 个计数：
+    接线完成、删掉 .scaffold 后才重新纳入。
 """
 
 import pathlib
@@ -16,10 +19,28 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPS = ROOT / 'src' / 'apps'
 
+# scripts/new_app.py 的草稿标记（也是其 DRAFT_MARKER）。
+DRAFT_MARKER = '.scaffold'
+# src/apps/ 下不是 App 目录的目录：core 门面小件。
+NON_APP_DIRS = {'shared'}
 
-def parse_descriptors():
+
+def app_dirs():
+    """src/apps/*/ 里的 App 目录（shared/ 是 core 门面小件，不是 App）。"""
+    return sorted(p for p in APPS.iterdir() if p.is_dir() and p.name not in NON_APP_DIRS)
+
+
+def is_draft(app_dir):
+    """new_app.py 生成的草稿：有 .scaffold 标记，接线前不参与不变量。"""
+    return (app_dir / DRAFT_MARKER).exists()
+
+
+def parse_descriptors(dirs):
     apps = {}
-    for f in sorted(APPS.glob('*/app.zig')):
+    for d in dirs:
+        f = d / 'app.zig'
+        if not f.is_file():
+            continue
         text = f.read_text(encoding='utf-8')
         m_slug = re.search(r'\.slug\s*=\s*"([^"]+)"', text)
         if not m_slug:
@@ -35,7 +56,7 @@ def route_catalog():
     literal_modules = set()
     named_modules = set()
     api_files = sorted((ROOT / 'src' / 'modules').glob('*/api.zig')) + sorted(
-        APPS.glob('*/api.zig')
+        p for p in APPS.glob('*/api.zig') if not is_draft(p.parent)
     )
     for f in api_files:
         t = f.read_text(encoding='utf-8')
@@ -45,9 +66,18 @@ def route_catalog():
 
 
 def main() -> int:
-    apps = parse_descriptors()
-    literal_modules, named_modules = route_catalog()
+    dirs = app_dirs()
     errors = []
+    for d in dirs:
+        for name in ('app.zig', 'module.zig'):
+            if not (d / name).is_file():
+                errors.append('%s: missing %s (every src/apps/<slug>/ needs app.zig + module.zig)'
+                              % (d.relative_to(ROOT), name))
+
+    drafts = [d for d in dirs if is_draft(d)]
+    live = [d for d in dirs if not is_draft(d)]
+    apps = parse_descriptors(live)
+    literal_modules, named_modules = route_catalog()
 
     if len(apps) != 10:
         errors.append(f'expected 10 builtin apps, got {len(apps)}: {sorted(apps)}')
@@ -77,7 +107,10 @@ def main() -> int:
         for e in errors:
             print('  -', e)
         return 1
-    print('OK: %d builtin apps, %d host_modules all covered by route catalog (literal=%d, module_name=%d)' % (len(apps), len(seen_host), len(literal_modules), len(named_modules)))
+    suffix = ''
+    if drafts:
+        suffix = ' [drafts skipped (delete .scaffold after wiring): %s]' % ', '.join(d.name for d in drafts)
+    print('OK: %d builtin apps, %d host_modules all covered by route catalog (literal=%d, module_name=%d)%s' % (len(apps), len(seen_host), len(literal_modules), len(named_modules), suffix))
     return 0
 
 
