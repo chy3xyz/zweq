@@ -1265,3 +1265,17 @@ src/modules/apps/
   `market_dto.zig` 未动。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
   lint-alloc 全过。
+
+
+## 52. 维护性收尾：gate 脚本分片 + 大测试文件按 concern 拆
+
+- `scripts/check_app_platform.sh`：1994 行 → **124 行入口** + `scripts/gate/01…18_*.sh` 共 18 片（按原顺序 `source` 进同一个 shell，
+  共享 PORT/TMP/BASE/code()/ok()/bad() 等全局）；尾部 shutdown leak gate 仍在入口。`scripts/gate/README.md` 是地图。
+  跑完输出与拆分前一致（274 PASS / APP PLATFORM OK，只有 pid/order_no 这类动态值不同）。
+- 测试拆文件（纯搬，214/214 不变）：
+  - apps_test 1567 → apps_lifecycle_test(305) · apps_manifest_test(236) · apps_bridge_test(256) · apps_events_test(801)
+  - shop_ops_test 992 → shop_outlet_test · shop_payment_test · shop_order_ops_test · shop_engagement_test
+  - marketing_test 739 → marketing_points_test · marketing_campaign_test · marketing_growth_test
+  - `src/tests.zig` 的 import 列表同步更新。
+- docs 归档：`31–`32、`37–`39（apps/shop sidecar 时代）→ `docs/archive/APP_PLATFORM_shop_sidecar.md`（正文留指针）。
+- 仍未做（下一步可选）：`src/modules/apps` 的 platform/runtime 拆分、`main.zig` 的 wiring 拆分、`scripts/new_app.py` 脚手架。
