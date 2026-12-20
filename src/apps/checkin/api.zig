@@ -9,6 +9,7 @@ const audit_svc = @import("../core.zig").audit.service;
 
 const service = @import("service.zig");
 const db_error = @import("../core.zig").middleware.db_error;
+const shared_api_auth = @import("../shared/api_auth.zig");
 
 const RecordDto = struct {
     id: i64,
@@ -52,11 +53,7 @@ pub fn CheckinApi(comptime Service: type, comptime UserService: type) type {
 
         /// Sets the `audit_actor` context attribute from the authenticated user.
         fn setAuditActor(ctx: *http.Context, self: *Self) !void {
-            const uid = ctx.userIdInt(i64) orelse return;
-            const row_opt = self.user_svc.getUserById(uid) catch return;
-            const row = row_opt orelse return;
-            defer row.free(self.user_svc.store.allocator);
-            try ctx.setAttr("audit_actor", row.name);
+            return shared_api_auth.setAuditActor(Self, ctx, self);
         }
 
         fn list(ctx: *http.Context) !void {

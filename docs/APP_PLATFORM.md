@@ -1230,7 +1230,6 @@ src/apps/shop/
   trade/       model.zig  service.zig  persistence.zig  api.zig
   marketing/   model.zig  service.zig  persistence.zig  api.zig
   content/     model.zig  service.zig  persistence.zig  api.zig
-  shared/      api_auth.zig
 ```
 
 - 每域四件套：`model.zig` = 该域 zent schema + 持久层行类型（Row / ListResult）+ API DTO / toXxxDto；
@@ -1243,8 +1242,9 @@ src/apps/shop/
   re-export 19 个 `Shop*` schema（`src/schema.zig` 的 shop graph 不变）。
 - 跨域：域 `persistence.zig` 需要的跨域行类型仍走顶层 `../persistence.zig` 的兼容再导出；域 `service.zig`
   以 `@import("../service.zig")` 拿 `ShopService`（Zig 文件级循环 import 由 lazy analysis 处理）；
-  `shared/api_auth.zig` 只放真正跨 4 域复用的 4 个辅助（`cOpenid` / `tenantScope` / `requireAdmin` /
-  `setAuditActor`，由顶层 `ShopApi` 同名方法转发，调用面 `ApiT.xxx` 不变）。
+  shop 原先的 `shared/api_auth.zig` 已提升到 `src/apps/shared/api_auth.zig`（§50）；shop 仍由顶层
+  `ShopApi` 同名方法转发（`cOpenid` / `tenantScope` / `requireAdmin` / `setAuditActor`），调用面
+  `ApiT.xxx` 不变。
 - **新增一个域**：建 `<domain>/{model,service,persistence,api}.zig` 四件套；需要建表时在域 `model.zig`
   写 schema，并在顶层 `model.zig` 按 graph 顺序 re-export；`persistence.zig` 的 `graph` 列表加 schema、
   `ShopStore` 加 `<domain>` 字段并挂上域 Store；顶层 `service.zig` 加 `parts_<domain>` 并逐名
@@ -1261,7 +1261,7 @@ core 模块仍住 `src/modules/`（22 个）。纯移动 + import 路径重构�
 
 ### 目录
 - `src/apps/<slug>/`：原 `src/modules/<slug>/` 的全部文件（`module.zig` / `root.zig` / `api.zig` /
-  `service.zig` / `model.zig` / `persistence.zig`；shop 仍保留 `{catalog,trade,marketing,content,shared}/`）
+  `service.zig` / `model.zig` / `persistence.zig`；shop 仍保留 `{catalog,trade,marketing,content}/`）
   + `app.zig` = builtin App 描述符（原 `src/modules/apps/builtin/<slug>.zig`）。
 - `src/apps/types.zig`（原 `src/modules/apps/builtin/types.zig`）：`BuiltinApp` / `BuiltinModule`。
 - `src/apps/registry.zig`（原 `src/modules/apps/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
@@ -1302,3 +1302,22 @@ const db = @import("../core.zig").db;
 ### 闸门
 `zig build` · `zig build test --summary all` 214/214 · `zig fmt --check src` · lint-size / lint-deps /
 lint-alloc / check_builtin_apps 全过。
+
+
+## 50. App API 鉴权 / 审计辅助统一（src/apps/shared/api_auth.zig）
+
+10 个 builtin App 的 `api.zig` 原先各自复制 `setAuditActor` / `requireAdmin` / `tenantScope`（shop 另有
+`cOpenid`），现统一到 `src/apps/shared/api_auth.zig`（原 `src/apps/shop/shared/api_auth.zig` 提级）：
+
+- 共享辅助是 comptime 泛型：`setAuditActor(ApiT, ctx, self)` / `requireAdmin(ApiT, ctx, self)` /
+  `tenantScope(ApiT, ctx, self)` / `cOpenid(ApiT, ctx, self)`；只依赖 `self.user_svc` / `self.svc` /
+  `self.default_tenant_id`。
+- 各 App 的 `api.zig` 保留同名薄包裹 `fn`（shop 为 `pub fn`，仍由顶层 `ShopApi` 转发），
+  `@import("../shared/api_auth.zig")` 后一行转发；调用点（`setAuditActor(ctx, self)` /
+  `tenantScope(ctx, self)` / `requireAdmin(ctx, self)`）与原本地 fn 名全部不变。`shop/shared/` 目录删除。
+- 语义逐字保持：`requireAdmin` 的 401「未登录或登录已过期」、403「需要管理员权限」、`tenantScope` 的
+  `mw.authTenantIdOrDefault(ctx, self.default_tenant_id)` 都不变；用户行释放统一为
+  `self.user_svc.store.allocator`（UserStore 的拥有者分配器，与 vote 原修正一致；其余 App 原来的
+  `self.svc.allocator` 与它是同一个 init.gpa）。
+- 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
+  lint-alloc / check_builtin_apps 全过。

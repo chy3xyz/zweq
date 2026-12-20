@@ -3,12 +3,12 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../core.zig").middleware.auth;
 const user_svc = @import("../core.zig").user.service;
 const audit_svc = @import("../core.zig").audit.service;
 
 const service = @import("service.zig");
 const db_error = @import("../core.zig").middleware.db_error;
+const shared_api_auth = @import("../shared/api_auth.zig");
 
 const DistributorDto = struct {
     id: i64,
@@ -98,37 +98,15 @@ pub fn DistributionApi(comptime Service: type, comptime UserService: type) type 
         }
 
         fn setAuditActor(ctx: *http.Context, self: *Self) !void {
-            const uid = ctx.userIdInt(i64) orelse return;
-            const row_opt = self.user_svc.getUserById(uid) catch return;
-            const row = row_opt orelse return;
-            defer row.free(self.user_svc.store.allocator);
-            try ctx.setAttr("audit_actor", row.name);
+            return shared_api_auth.setAuditActor(Self, ctx, self);
         }
 
         fn requireAdmin(ctx: *http.Context, self: *Self) !?i64 {
-            const uid = ctx.userIdInt(i64) orelse {
-                try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                return null;
-            };
-            const row_opt = self.user_svc.getUserById(uid) catch {
-                try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                return null;
-            };
-            const row = row_opt orelse {
-                try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                return null;
-            };
-            defer row.free(self.svc.allocator);
-            if (!row.admin) {
-                try ctx.sendErrorResponse(403, 403, "需要管理员权限");
-                return null;
-            }
-            try ctx.setAttr("audit_actor", row.name);
-            return uid;
+            return shared_api_auth.requireAdmin(Self, ctx, self);
         }
 
         fn tenantScope(ctx: *http.Context, self: *Self) i64 {
-            return mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
+            return shared_api_auth.tenantScope(Self, ctx, self);
         }
 
         fn list(ctx: *http.Context) !void {

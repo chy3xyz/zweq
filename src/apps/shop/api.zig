@@ -14,7 +14,7 @@ const setting_store_mod = @import("../core.zig").setting.persistence;
 const payment_service = @import("../core.zig").payment.service;
 
 const service = @import("service.zig");
-const shared_api_auth = @import("shared/api_auth.zig");
+const shared_api_auth = @import("../shared/api_auth.zig");
 
 pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
     return struct {

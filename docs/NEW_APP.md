@@ -18,6 +18,9 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
    `.module`/`module_name` = 上面约定的 host_module）。多 app-module 的按子域分目录（见 shop）。
    App → core 引用走门面 `src/apps/core.zig`：`@import("../core.zig").user.service`（域内深一级文件
    用 `../../core.zig`）；App → 兄弟 App 仍相对路径（`../coupon/service.zig`）。详见 `src/apps/README.md`。
+   鉴权/审计辅助统一用 `src/apps/shared/api_auth.zig`（`setAuditActor` / `requireAdmin` / `tenantScope` /
+   `cOpenid` 的 comptime 泛型版）：`@import("../shared/api_auth.zig")` 并在 `api.zig` 保留同名薄包裹
+   转发即可，不要另抄一份（见 docs/APP_PLATFORM.md §50）。
 2. **注册 module**：`src/main.zig` 的 module 列表（`@import("apps/<slug>/root.zig")`）+ `Module.info.dependencies`（跨 App 只能走依赖 service / 事件）。
 3. **描述符**：新建 `src/apps/<slug>/app.zig`：
 

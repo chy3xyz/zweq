@@ -1,12 +1,12 @@
-//! 商城 API 跨域共享的鉴权 / 审计辅助。
+//! App API 共享的鉴权 / 审计辅助（10 个 builtin App 共用）。
 //!
-//! 与具体 domain 无关；由顶层 ShopApi 的同名方法转发暴露，供
-//! <domain>/api.zig 的 Mixin 以 `ApiT.xxx` 调用（保持原调用面）。
+//! 与具体 domain 无关；shop 由顶层 ShopApi 的同名方法转发暴露，其余 App 的
+//! api.zig 以薄包裹 fn 转发，调用面 `ApiT.xxx` / 原本地 fn 名保持不变。
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../core.zig").middleware.auth;
+const mw = @import("../core.zig").middleware.auth;
 
 pub fn setAuditActor(comptime ApiT: type, ctx: *http.Context, self: *ApiT) !void {
     const uid = ctx.userIdInt(i64) orelse return;
@@ -29,7 +29,8 @@ pub fn requireAdmin(comptime ApiT: type, ctx: *http.Context, self: *ApiT) !?i64 
         try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
         return null;
     };
-    defer row.free(self.svc.allocator);
+    // 用户行由 UserStore 的分配器 dupe，用拥有者分配器释放。
+    defer row.free(self.user_svc.store.allocator);
     if (!row.admin) {
         try ctx.sendErrorResponse(403, 403, "需要管理员权限");
         return null;
