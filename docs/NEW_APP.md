@@ -1,0 +1,57 @@
+# 新增一个 builtin App（Caddy 式）—— Checklist
+
+zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符 + 订阅/套餐**」，
+不是 sidecar。三个概念：
+
+| 概念 | 例子 | 在哪 |
+|---|---|---|
+| App（商品 / 订阅单元） | `shop`、`coupon` | `src/modules/apps/builtin/<slug>.zig` 描述符 + `app_plan/app_subscription/app_receipt` |
+| app module（可开关 / 可授权） | `shop.content`、`shop.catalog` | `RouteMeta.module`（host_module）+ `plan.modules` + module gate |
+| zmodu module（编译期代码） | `src/modules/shop` | `Module.info` / `dependencies` |
+
+命名约定：单模块 App `host_module = <slug>`；多模块 `<slug>.<sub>`；一个 host_module 只属于一个 App；
+权限码 `{slug}:{module}:{action}`。
+
+## 步骤
+
+1. **代码**：`src/modules/<slug>/`（zmodu module；`module.zig` info.name + `api.zig` routes 的
+   `.module`/`module_name` = 上面约定的 host_module）。多 app-module 的按子域分目录（见 shop）。
+2. **注册 module**：`src/main.zig` 的 module 列表 + `Module.info.dependencies`（跨 App 只能走依赖 service / 事件）。
+3. **描述符**：新建 `src/modules/apps/builtin/<slug>.zig`：
+
+   ```zig
+   const types = @import("types.zig");
+
+   pub const app: types.BuiltinApp = .{
+       .slug = "coupon",
+       .name = "优惠券",
+       .version = "1.0.0",
+       .description = "…",
+       .modules = &.{.{ .name = "coupon", .host_module = "coupon", .title = "优惠券" }},
+   };
+   ```
+
+   然后在 `src/modules/apps/builtin.zig` 的 `all` 里加上 `coupon.app`。
+4. **不变量**：`zig build test`（builtin 里 uniqueness 检查）+ `python3 scripts/check_builtin_apps.py`
+   （route catalog ↔ registry；CI 也跑）。它会检查 slug==文件名、host_module 唯一、
+   host_module 能在 `api.zig` 路由里找到、api.zig 的 `.module` 字面量都有主人。
+5. **闸门**：未订阅 → 402 → `POST /api/v1/apps/<slug>/subscribe {"plan_code":"legacy"}` → 200 →
+   `POST /api/v1/modules` 注册 + 停用 → 403 → 恢复 200。
+   （`app_subscription.builtinSubscriptionGate` 靠 `byHostModule` 自动生效，不用改 core）
+6. **可选**：`app_plan` 定价（`/api/v1/apps/{slug}/plans`）、`plan.modules` 按模块授权、menus。
+7. **文档**：docs/APP_PLATFORM.md 加一节 + CHANGELOG。
+
+## 不要
+
+- 不要在代码里写 `if (slug == "shop")` 之类的特判 —— 一切从描述符/路由元数据读。
+- 不要跨 App import 私有文件（走依赖 + service API；同进程同 DB 允许同事务）。
+- 不要漏描述符：漏了 → 该 module 的路由没有订阅 gate（闸门也不拦），`check_builtin_apps.py` 会抓。
+
+## 现状（10 个 builtin App）
+
+shop(content,catalog,trade,marketing) · coupon · member_card · seckill · lucky_draw · checkin ·
+vote · points · distribution · material
+
+订阅 gate: `src/middleware/app_subscription.zig`（402 = 未订阅；403 = 当前套餐未包含该模块，plan.modules 授权）；
+module 启停: module gate（`module` 服务的 module 表，key = host_module）。
+访问日志：`request_log.zig` 的 JSON 行带 `app` 字段（gate 里 setAttr）。

@@ -1132,3 +1132,21 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
   Unexpected / Conflict / ServiceUnavailable 最多重试 3 次（tx 已 rollback，重试安全）。
 - 单测：`app_subscription` 新增 plan.modules 用例（content-only → catalog 403 → legacy 放行）→ 214/214。
 - 仍未做：builtin App 的 menus/nav 接入、按次计费、builtin App 的 AppPlan 定价 UI。
+
+
+## 43. builtin App 的维护结构：一 App 一描述符 + 不变量检查 + app 日志字段
+
+- `src/modules/apps/builtin.zig` 拆成聚合器（`all` / `bySlug` / `byHostModule`）+
+  `src/modules/apps/builtin/<slug>.zig` 每个 App 一个描述符文件（`types.zig` 放类型）：
+  shop / coupon / member_card / seckill / lucky_draw / checkin / vote / points / distribution / material。
+  加新 App = 新建描述符 + 加入 `all`，不再改一坨大表。
+- `scripts/check_builtin_apps.py`（CI step「Builtin App invariants」）：
+  slug == 文件名 · slug/host_module 唯一 · host_module 必在 `api.zig` 路由目录里能找到
+  （`.module` 字面量 或 `module_name`）· 反向：api.zig 的 `.module` 字面量必须属于某个 builtin App。
+  当前：10 apps / 13 host_modules covered（literal=4, module_name=33）。
+  builtin.zig 的单测也加了唯一性/非空不变量。
+- app 身份进请求上下文：`app_subscription` gate 里 `ctx.setAttr("app", slug)` + `app_module`；
+  `request_log.zig` 的结构化 JSON 行新增 `"app":"..."` 字段（按 App 过滤访问日志）。
+- `docs/NEW_APP.md`：新增 builtin App 的 checklist（代码 → 描述符 → 不变量 → 闸门 → 可选 plan）。
+- 未做（下一步）：module 启停两套状态（`app_module_state` / module 服务的 module 表）统一；
+  per-app metrics label；menus/nav 接入。

@@ -36,9 +36,10 @@ pub fn requestLog() http.Middleware {
                 const ip = zigmodu.http.RequestUtil.getRealIp(ctx);
                 const tenant_id = ctx.getAttr("tenant_id") orelse "";
                 const user_id = ctx.getAttr("user_id") orelse "";
+                const app = ctx.getAttr("app") orelse "";
                 const ts = if (ctx.io) |io| zigmodu.time.wallClockSeconds(io) else zigmodu.time.monotonicNowSeconds();
                 // Structured one-liner: log collectors parse `level: {...}`.
-                std.log.info("{{\"ts\":{d},\"request_id\":\"{s}\",\"method\":\"{s}\",\"path\":\"{s}\",\"status\":{d},\"elapsed_us\":{d},\"ip\":\"{s}\",\"tenant_id\":\"{s}\",\"user_id\":\"{s}\"}}", .{
+                std.log.info("{{\"ts\":{d},\"request_id\":\"{s}\",\"method\":\"{s}\",\"path\":\"{s}\",\"status\":{d},\"elapsed_us\":{d},\"ip\":\"{s}\",\"tenant_id\":\"{s}\",\"user_id\":\"{s}\",\"app\":\"{s}\"}}", .{
                     ts,
                     rid,
                     method,
@@ -48,6 +49,7 @@ pub fn requestLog() http.Middleware {
                     ip,
                     tenant_id,
                     user_id,
+                    app,
                 });
             }
         }.handle,

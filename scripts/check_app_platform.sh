@@ -404,6 +404,9 @@ c=$(code "$BASE/api/v1/shop/products")
 c=$(code "$BASE/api/v1/coupons")
 [ "$c" = "200" ] && ok "订阅后 /coupons → 200" || bad "订阅后 /coupons → $c ($(cat "$TMP/out.json"))"
 
+grep -q '"app":"shop"' "$SRV_LOG" && ok "request_log JSON 带 app=shop 字段（ctx attr → 访问日志）" || bad "request_log 缺 app=shop 字段"
+grep -q '"app":"coupon"' "$SRV_LOG" && ok "request_log JSON 带 app=coupon 字段" || bad "request_log 缺 app=coupon 字段"
+
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')
 [ "$c" = "200" ] && ok "注册 module 行 → 200" || bad "注册 module 行 → $c"

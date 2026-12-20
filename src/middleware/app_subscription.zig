@@ -36,6 +36,9 @@ fn gateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!voi
     const cat = slot.get() orelse return next(ctx);
     const mod = cat.moduleFor(ctx.path) orelse return next(ctx);
     const app = apps.builtin.byHostModule(mod) orelse return next(ctx);
+    // app 身份进 request context：request_log 的 JSON 行会带上 app 字段（按 App 过滤日志）。
+    try ctx.setAttr("app", app.slug);
+    try ctx.setAttr("app_module", mod);
 
     const tid = auth_mw.authTenantId(ctx) orelse State.default_tenant_id;
     // 懒 ensure：App 行 + legacy 默认 plan（不自动订阅）。
