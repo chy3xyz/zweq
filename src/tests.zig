@@ -11,11 +11,16 @@ test {
     _ = @import("tests/platform_test.zig");
     _ = @import("tests/ai_test.zig");
     _ = @import("tests/wechat_test.zig");
-    _ = @import("tests/marketing_test.zig");
+    _ = @import("tests/marketing_points_test.zig");
+    _ = @import("tests/marketing_campaign_test.zig");
+    _ = @import("tests/marketing_growth_test.zig");
     _ = @import("tests/payment_test.zig");
     _ = @import("tests/cloud_test.zig");
     _ = @import("tests/shop_core_test.zig");
-    _ = @import("tests/shop_ops_test.zig");
+    _ = @import("tests/shop_outlet_test.zig");
+    _ = @import("tests/shop_payment_test.zig");
+    _ = @import("tests/shop_order_ops_test.zig");
+    _ = @import("tests/shop_engagement_test.zig");
     _ = @import("tests/fan_auth_test.zig");
     _ = @import("tests/request_budget_test.zig");
     _ = @import("tests/pool_metrics_test.zig");
@@ -25,7 +30,10 @@ test {
     _ = @import("tests/tracing_test.zig");
     _ = @import("tests/app_subscription_test.zig");
     _ = @import("tests/module_gate_test.zig");
-    _ = @import("tests/apps_test.zig");
+    _ = @import("tests/apps_lifecycle_test.zig");
+    _ = @import("tests/apps_manifest_test.zig");
+    _ = @import("tests/apps_bridge_test.zig");
+    _ = @import("tests/apps_events_test.zig");
     _ = @import("middleware/metrics.zig");
     _ = @import("modules/user/api.zig");
 }
