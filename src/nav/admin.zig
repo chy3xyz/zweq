@@ -8,9 +8,9 @@ const catalog_permissions = @import("../middleware/catalog_permissions.zig");
 const mw = @import("../middleware/auth.zig");
 const module_svc = @import("../modules/module/service.zig");
 const user_svc = @import("../modules/user/service.zig");
-const apps_service = @import("../modules/apps/service.zig");
-const apps_manifest = @import("../modules/apps/manifest.zig");
-const apps_builtin = @import("../modules/apps/builtin.zig");
+const apps_service = @import("../modules/app_platform/service.zig");
+const apps_manifest = @import("../modules/app_platform/manifest.zig");
+const apps_builtin = @import("../modules/app_platform/builtin.zig");
 const db_error = @import("../middleware/db_error.zig");
 
 const NavItemDto = struct {

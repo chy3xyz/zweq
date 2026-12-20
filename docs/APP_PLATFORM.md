@@ -104,7 +104,7 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 - sidecar 的**进程托管**已接：`server.cmd` 起停 / 崩了重拉 / 停机清理（见 §8）。
   还缺：子进程 stdout 日志采集（当前 inherit 宿主 stdout）、重启退避上限。
 - 配置 / 健康探针 / 审计已接：见 §9。
-- manifest 已类型化并校验（`src/modules/apps/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
+- manifest 已类型化并校验（`src/modules/app_platform/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
 - App 菜单已并入 `GET /api/v1/admin/nav`：只列「租户有有效订阅」的 App，按菜单 permission 过滤
   （admin 超级用户放行）；未订阅时菜单不出现。
 - 小程序：unimp 的 web-view 容器页还没加（页面是构建期生成，无法运行期加页面）。
@@ -112,7 +112,7 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 ## 7. manifest 字段（类型化 + 校验）
 
-`src/modules/apps/manifest.zig` 把 manifest JSON 解析成 `Manifest` 并在 register 时校验：
+`src/modules/app_platform/manifest.zig` 把 manifest JSON 解析成 `Manifest` 并在 register 时校验：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 ## 8. sidecar 进程托管（Supervisor）
 
-`src/modules/apps/supervisor.zig`：App 的 manifest 声明了 `server.cmd` 时，宿主可以
+`src/modules/app_runtime/supervisor.zig`：App 的 manifest 声明了 `server.cmd` 时，宿主可以
 自己起这个 sidecar（不用外部 systemd/docker）。
 
 | 接口 | 说明 |
@@ -574,7 +574,7 @@ apps/<slug>/
 shop 有 9 个跨模块依赖（payment 8 / member 14 / user 16 / coupon 7 / setting 8 /
 task 6 / audit 8 / distribution / member_card），现在全是进程内函数调用。
 
-- 新文件 `src/modules/apps/bridge.zig`（不开新 zmodu module）。路由
+- 新文件 `src/modules/app_runtime/bridge.zig`（不开新 zmodu module）。路由
   `/api/v1/apps/{slug}/bridge/<capability>` —— app_proxy 只拦 `/x/` 前缀，不冲突。
 - 认证（sidecar → host）：`X-Zweq-App-Slug` + `X-Zweq-Tenant` + `X-Zweq-Ts` +
   `X-Zweq-Signature`（HMAC(secret, method+path+ts)，与 host→hook 同一套 secret，反向）。
@@ -652,7 +652,7 @@ zmodu 有的：
   多实例需要 lease 去重；event 带 `id` + `schema_version`，app 端幂等。
 - **不能**拿 event 替代 G2 的 bridge：事件是单向异步，拿不到 result（payment 要返回支付参数）。
 
-**已落地（minimal refactor）**：`src/modules/apps/event_hub.zig` 定义 typed
+**已落地（minimal refactor）**：`src/modules/app_platform/event_hub.zig` 定义 typed
 `HostEvent`（subscription_changed / subscription_cancelled / order_paid）；
 `main.zig` 在 `app.start()` 后 `app.eventBus(HostEvent)` 并 attach delivery
 listener，向 AppsService 注入 bus；旧 `emitEvent` 手写调用改成
@@ -738,7 +738,7 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
 
 ### G2 — App Bridge
 
-- 新文件 `src/modules/apps/bridge.zig`；路由 `/api/v1/apps/{slug}/bridge/<capability>`
+- 新文件 `src/modules/app_runtime/bridge.zig`；路由 `/api/v1/apps/{slug}/bridge/<capability>`
   （`routes = api_routes ++ bridge.Bridge(Self).routes`，api.zig 仍 1800 行）。
 - manifest 顶层 `bridge: ["audit.log","setting.get"]` 白名单（未声明 → 403）。
 - sidecar → host 认证：`X-Zweq-App-Slug` + `X-Zweq-Tenant` + `X-Zweq-Ts` + `X-Zweq-Signature`
@@ -773,7 +773,7 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
 
 ### event bus
 
-- `src/modules/apps/event_hub.zig`：typed `HostEvent`（subscription_changed /
+- `src/modules/app_platform/event_hub.zig`：typed `HostEvent`（subscription_changed /
   subscription_cancelled / order_paid）。
 - `main.zig` `app.start()` 后 `app.eventBus(HostEvent)` → attach listener → 注入 AppsService；
   旧 `emitEvent` 手写改成 `emitHostEvent` → `bus.publish(...)`（EventRegistry / ThreadSafeEventBus）。
@@ -800,7 +800,7 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
 
 ## 33. Bridge 契约单一来源 + discovery
 
-- `src/modules/apps/bridge_contract.zig`：10 个 capability 的（§36 追加 bridge.batch）
+- `src/modules/app_runtime/bridge_contract.zig`：10 个 capability 的（§36 追加 bridge.batch）
   name / version / method / idempotent / description 只定义一份。
 - `bridge.zig` 的 dispatch 改成 `contract.indexOf(cap)→ switch(cap_idx)`（不再是一长串 if-else 字符串比较）；
   加能力 = 改 contract 表 + switch 加一个 case。
@@ -831,7 +831,7 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
   `/tmp/gate_token_block.sh` 闸门块（bridgegate，tenant 1，secret bridge-s3cret）。
 ## 35. outbox 管理 API + App 生命周期事件
 
-### outbox admin / replay API（`src/modules/apps/outbox_api.zig`）
+### outbox admin / replay API（`src/modules/app_runtime/outbox_api.zig`）
 
 - `GET /api/v1/apps/{slug}/outbox?status=failed&limit=50&offset=0`（`apps:read`）
   → `{items:[{id,event,status,attempts,max_attempts,last_error,available_at,created_at,updated_at,task_id}],
@@ -1175,8 +1175,8 @@ core 模块仍住 `src/modules/`（22 个）。纯移动 + import 路径重构�
   `service.zig` / `model.zig` / `persistence.zig`；shop 仍保留 `{catalog,trade,marketing,content}/`）
   + `app.zig` = builtin App 描述符（原 `src/modules/apps/builtin/<slug>.zig`）。
 - `src/apps/types.zig`（原 `src/modules/apps/builtin/types.zig`）：`BuiltinApp` / `BuiltinModule`。
-- `src/apps/registry.zig`（原 `src/modules/apps/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
-- 兼容：`src/modules/apps/builtin.zig` 保留为 thin forwarder（再导出 `BuiltinApp` / `BuiltinModule` /
+- `src/apps/registry.zig`（原 `src/modules/app_platform/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
+- 兼容：`src/modules/app_platform/builtin.zig` 保留为 thin forwarder（再导出 `BuiltinApp` / `BuiltinModule` /
   `all` / `bySlug` / `byHostModule`），`apps.builtin.*` 的旧引用面（service.zig / app_subscription.zig /
   nav/admin.zig / middleware/metrics.zig / tests）不用改。
 
@@ -1232,26 +1232,27 @@ lint-alloc / check_builtin_apps 全过。
   `self.svc.allocator` 与它是同一个 init.gpa）。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
   lint-alloc / check_builtin_apps 全过。
-## 51. src/modules/apps/api.zig 按资源组拆分
+## 51. src/modules/app_runtime/api.zig 按资源组拆分
 
-`src/modules/apps/api.zig` 原来 1800 行（正好卡在 lint 上限）—— 把 `AppsApi` 的 47 个 handler / helper
-按资源组搬到同目录的 `api_*.zig`（comptime `Mixin(ApiT)` 模式，与 shop 的 `<domain>/api.zig` 一致），
+`src/modules/app_runtime/api.zig` 原来 1800 行（正好卡在 lint 上限）—— 把 `AppsApi` 的 47 个 handler / helper
+按资源组搬到 `api_*.zig`（商业 handler 在 app_platform，api.zig / api_runtime.zig 在 app_runtime）（comptime `Mixin(ApiT)` 模式，与 shop 的 `<domain>/api.zig` 一致），
 顶层 `api.zig` 只留宿主字段 / 构造注入 / `api_routes`（41 条，逐字未改）/ routes 拼接 / 同名转发别名。
 纯重构，路由 / meta / 响应 / 逻辑零变更。
 
 ```
-src/modules/apps/
-  api.zig          172  AppsApi 宿主：字段 / api_routes(41) / routes / init / with* / 47 个转发别名
+src/modules/app_platform/
   api_apps.zig     431  list / install / upgrade / register / detail / remove / setStatus
   api_market.zig   406  marketList / marketDetail / marketPublish / marketRate / marketUploadPackage /
                         marketInstall / marketStatus / marketRateDelete / marketRatingReply / marketRatingHidden
   api_modules.zig  103  listAppModules / setAppModule (+ AppModuleDto / AppModuleSetReq)
   api_plans.zig    192  listPlans / upsertPlan / subscribe / trial / cancel / subscription / receipts
+  api_orders.zig   233  subscribeV3 / completeOrder / closeOrder / listOrders / orderDto / readPayConfig
+  api_shared.zig    52  auditDo / tenantScope / slugOf / sendErr
+src/modules/app_runtime/
+  api.zig          172  AppsApi 宿主：字段 / api_routes(41) / routes / init / with* / 47 个转发别名
   api_runtime.zig  464  startSidecar / stopSidecar / runtime / getConfig / setConfig / isSecretSetting /
                         preflight / health / webview / webviewList / logs
                         (+ ConfigReq / ConfigDto / SettingDto / PreflightCheck / WebAppDto)
-  api_orders.zig   233  subscribeV3 / completeOrder / closeOrder / listOrders / orderDto / readPayConfig
-  api_shared.zig    52  auditDo / tenantScope / slugOf / sendErr
 ```
 
 - 每个 `api_<group>.zig` 导出 `pub fn Mixin(comptime ApiT: type) type`：`const Self = ApiT;`，函数体从
@@ -1278,17 +1279,17 @@ src/modules/apps/
   - marketing_test 739 → marketing_points_test · marketing_campaign_test · marketing_growth_test
   - `src/tests.zig` 的 import 列表同步更新。
 - docs 归档：`31–`32、`37–`39（apps/shop sidecar 时代）→ `docs/archive/APP_PLATFORM_shop_sidecar.md`（正文留指针）。
-- 仍未做（下一步可选）：`src/modules/apps` 的 platform/runtime 拆分、`main.zig` 的 wiring 拆分、`scripts/new_app.py` 脚手架。
+- 仍未做（下一步可选）：`main.zig` 的 wiring 拆分、`scripts/new_app.py` 脚手架。（原 `src/modules/apps` 的 platform/runtime 拆分已完成，见 §55）
 
 
-## 53. src/modules/apps/bridge.zig 按关注点拆分
+## 53. src/modules/app_runtime/bridge.zig 按关注点拆分
 
-`src/modules/apps/bridge.zig` 原来 1220 行（G2 App Bridge）—— 按关注点拆到同目录 6 个 `bridge_*.zig`，
+`src/modules/app_runtime/bridge.zig` 原来 1220 行（G2 App Bridge）—— 按关注点拆到同目录 6 个 `bridge_*.zig`，
 `bridge.zig` 只留 `Bridge(Self)` 宿主结构 / routes / discovery / dispatch + 全部原公开名的同名 re-export。
 纯重构：路由 / meta / 鉴权（HMAC 四头 + 安装 token）/ manifest 白名单 / 响应 / 语义零变更。
 
 ```
-src/modules/apps/
+src/modules/app_runtime/
   bridge.zig            294  Bridge(Self) 宿主：routes(3) / discovery / dispatch + re-export 全部公开名
   bridge_auth.zig       133  mac / signHex / verifySignature / install token（build/parse/verify/bearer）/
                              timestampFresh / hasCapability / MAX_SKEW_SECONDS
@@ -1316,13 +1317,13 @@ src/modules/apps/
   lint-alloc 全过。
 ## 54. apps persistence.zig 按 concern 拆分（Ops(Store) 方法组）
 
-`src/modules/apps/persistence.zig` 1310 行 → 112 行 `AppsStore` 宿主 + 7 个同目录文件。每个
+`src/modules/app_platform/persistence.zig` 1310 行 → 112 行 `AppsStore` 宿主 + 7 个同目录文件。每个
 `persistence_<group>.zig` 导出 `pub fn Ops(comptime Store: type) type` 方法组（与 shop/trade 的 Ops
 模式一致）：方法里 `self: *Store`，方法体逐字搬运；宿主用 `const <group>_ops = @import(...).Ops(@This());`
 + 56 条同名 `pub const getApp = apps_ops.getApp;` 桥接，public 方法名与签名不变。
 
 ```
-src/modules/apps/
+src/modules/app_platform/
   persistence.zig              112  AppsStore 宿主：allocator/client + init + 桥接别名 + 行类型 re-export
   persistence_rows.zig         209  行类型 / MarketItemInput（AppRow…MarketRatingRow）+ AppPage + IdempotencyRow
   persistence_apps.zig         258  getApp/getAppOn/upsertApp/setAppStatus/setInstallState/isMigrationApplied/
@@ -1348,3 +1349,46 @@ src/modules/apps/
   `persistence_idempotency.zig` 承接 `AppBridgeIdempotency` 行缓存。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、
   check_file_size / check_module_deps / check_alloc_owner 全过。
+
+## 55. src/modules/apps → app_platform + app_runtime 模块级拆分
+
+`src/modules/apps` 原来是单个 zmodu module（`module.zig` 的 `info.name = "apps"`），把商业平台层与
+sidecar 运行时层混在一起。现拆成两个 zmodu module（各一个 `module.zig` + `root.zig`），`main.zig` 的
+module 列表两者都注册。纯重构：HTTP 路由 / meta / handler / 响应 / SQL 零变更。
+
+| 边界 | 模块 | 文件 |
+|---|---|---|
+| 商业平台层：App 注册表 / 套餐 / 订阅 / 凭证 / 市场 / App module 状态 / builtin App 注册表 / 安装升级包 / manifest / HostEvent 总线 | `app_platform` | `model.zig` `manifest.zig` `package.zig` `installer.zig` `builtin.zig` `persistence*.zig` `service.zig` `event_hub.zig` `api_dto.zig` `market_dto.zig` `api_{apps,market,modules,orders,plans,shared}.zig` |
+| sidecar 运行时：进程托管 / G2 bridge 网关 / bridge 契约 / outbox 管理 API / runtime API / 复合路由宿主 | `app_runtime` | `supervisor.zig` `bridge*.zig` `bridge_contract.zig` `outbox_api.zig` `api_runtime.zig` `api.zig` |
+
+**依赖方向（DAG，单向）：`app_runtime → app_platform`**。runtime 用 `@import("../app_platform/…")`
+读 manifest / service / event_hub / api_dto；app_platform 不 import app_runtime（`api_apps` / `api_market`
+只经 `self.supervisor` 字段访问注入的 supervisor 指针，宿主类型由 comptime `Mixin(Self)` 传入）。
+`event_hub.zig` 留在 app_platform：它定义 `HostEvent`，被 service（商业层）与 outbox_api（runtime，
+`@import("../app_platform/event_hub.zig")`）共用，outbox 行 SQL 也仍在 platform 的 persistence。
+`module.zig` 的 `.dependencies`：
+
+- `app_platform` → `audit` `payment` `permission` `setting` `task`
+- `app_runtime` → `app_platform` `audit` `member` `payment` `permission` `setting` `task` `user`
+- `module` 的 `apps` → `app_platform`（它只 import `../app_platform/service.zig`）。
+- `scripts/check_module_deps.py`：**33 个模块（23 core + 10 apps）/ 121 条真实依赖边**（拆分前 32 / 115：+1 模块 +6 边）。
+
+**路由挂载变更**：`AppsApi` 宿主（字段 / 41 条 `api_routes` / routes 拼接 / 47 个 handler 同名单别名）
+随 `api.zig` 落在 `app_runtime`，以 comptime 混入 app_platform 的 `api_*.zig` 商业 handler mixin：
+`api_shared` / `api_apps` / `api_market` / `api_modules` / `api_plans` / `api_orders` 走
+`@import("../app_platform/…")`，`api_runtime` 仍在同目录。
+`routes = api_routes ++ bridge.Bridge(Self).routes ++ outbox_api.OutboxApi(Self).routes` 不变；`main.zig` 的
+挂载点仍是 `v1_scope.mount(app_runtime.api.AppsApi(@TypeOf(apps_svc)), &apps_api)`（只改 import 别名）。
+`module_name = "apps"`、HTTP 路径 `/api/v1/apps…`、权限码 `apps:read` / `apps:write`、scheduled job 名
+（`apps.supervisor` / `apps.event_outbox` / `apps.event_outbox_prune`）**全部不变**。
+
+- barrel：`app_platform/root.zig` 导出商业命名空间（model / builtin / manifest / package / installer /
+  persistence / service / event_hub / api_dto / market_dto / module）；`app_runtime/root.zig` 导出 api /
+  api_runtime / bridge / bridge_contract / supervisor / outbox_api / module。
+- 外部 import 更新：`main.zig`（`app_platform.*` + `app_runtime.*` 两个 `@import`，~32 处引用）、
+  `middleware/{app_proxy,app_subscription,metrics}.zig`、`nav/admin.zig`、`schema.zig`、
+  `src/tests/common.zig`（原 `apps` 导出指向 app_platform，新增 `app_runtime` 导出）与 `src/tests/*`
+  （`apps_bridge_test.zig` 用 `app_runtime.bridge*`）。`src/apps/**` 未改。
+- §1–§54 中残留的 `src/modules/apps/...` 旧路径是拆分前记录，按上表映射；§51 / §53 / §54 的目录块已改名。
+- 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、check_file_size /
+  check_module_deps / check_alloc_owner / check_builtin_apps 全过；`check_app_platform.sh` 仍 274 PASS。

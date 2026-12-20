@@ -11,7 +11,7 @@ const db_mod = @import("../db.zig");
 const rate_limit = @import("rate_limit.zig");
 const db_error = @import("db_error.zig");
 const app_proxy = @import("app_proxy.zig");
-const builtin_apps = @import("../modules/apps/builtin.zig");
+const builtin_apps = @import("../modules/app_platform/builtin.zig");
 
 /// builtin App 维度请求计数（Prometheus 标签 app）：订阅 gate 设 ctx.setAttr("app")，
 /// metrics 中间件在请求结束时按 slug 累加。下标 = builtin.all 的顺序。

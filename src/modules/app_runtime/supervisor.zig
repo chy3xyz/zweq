@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const manifest_mod = @import("manifest.zig");
+const manifest_mod = @import("../app_platform/manifest.zig");
 const bridge = @import("bridge.zig");
 
 pub const Supervisor = struct {

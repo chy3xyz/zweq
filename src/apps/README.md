@@ -30,11 +30,11 @@ src/apps/
 - **App → 兄弟 App**：相对路径照旧（如 `../coupon/service.zig`）—— App 互相依赖**不进门面**。
 - **App 内部**：本地相对路径不变（`./x.zig`、`../model.zig`、`../service.zig` 等）。
 - **core → App**：`../apps/<slug>/…`（例如 `src/modules/app_bff/fan_api.zig`、`src/main.zig`）。
-- `src/modules/apps/builtin.zig` 只是 thin forwarder，`apps.builtin.*` 引用面保持不变。
+- `src/modules/app_platform/builtin.zig` 只是 thin forwarder，`apps.builtin.*` 引用面保持不变。
 
 `scripts/check_module_deps.py` 认得这个门面：`@import("...core.zig").<namespace>` 记作对
 `<namespace>` 模块的依赖（namespace → 模块名 从 `core.zig` 的模块根导出解析）；脚本同时扫描
-`src/modules` 与 `src/apps` 两个根（都以 `module.zig` 认模块目录），当前 32 个模块 / 115 条边。
+`src/modules` 与 `src/apps` 两个根（都以 `module.zig` 认模块目录），当前 33 个模块 / 121 条边。
 
 描述符不变量由 `scripts/check_builtin_apps.py` 守：slug == 目录名、host_module 唯一、
 host_module 必须能在 `api.zig` 路由目录（`src/modules/*/api.zig` + `src/apps/*/api.zig`）找到。

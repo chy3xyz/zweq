@@ -10,7 +10,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const apps = @import("../modules/apps/root.zig");
+const apps = @import("../modules/app_platform/root.zig");
 const auth_mw = @import("auth.zig");
 
 const State = struct {

@@ -71,7 +71,7 @@ because zmodu's startup validation (missing-dependency / cycle detection)
 only sees the declared graph: while 28 of 31 modules declared `&.{}` the
 validator was toothless and a real dependency cycle would have booted fine.
 
-**Real graph** (2026-09 baseline; current: 32 modules — 22 core + 10 apps — / 115
+**Real graph** (2026-09 baseline; current: 33 modules — 23 core + 10 apps — / 121
 edges, source of truth = the lint script):
 
 ```
@@ -91,7 +91,15 @@ system       → task file notify tenant user
 shop         → coupon distribution member member_card payment setting task user audit
 app_bff      → account checkin coupon distribution lucky_draw member member_card
                module payment points seckill user vote            # BFF fan-out, no own tables
+app_platform → audit payment permission setting task                 # commercial app layer
+app_runtime  → app_platform audit member payment permission setting task user  # sidecar runtime
 ```
+
+`app_platform` / `app_runtime` are the module-level split of the former single `apps`
+module (one-way edge `app_runtime → app_platform`): commercial layer (registry, plans,
+subscriptions, market, manifest, installer, event hub) vs sidecar runtime (supervisor,
+bridge gateway, outbox API, runtime API, composite route host). See
+`docs/APP_PLATFORM.md` §55 for the boundary table and route-mount change.
 
 `user` + `audit` are the cross-cutting pair injected into nearly every API
 layer (permission checks + audit trail); the interesting edges are at the

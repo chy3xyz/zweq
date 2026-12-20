@@ -71,7 +71,8 @@ const distribution = @import("apps/distribution/root.zig");
 const shop = @import("apps/shop/root.zig");
 const menu = @import("modules/menu/root.zig");
 const points = @import("apps/points/root.zig");
-const apps = @import("modules/apps/root.zig");
+const app_platform = @import("modules/app_platform/root.zig");
+const app_runtime = @import("modules/app_runtime/root.zig");
 const panic_hook = @import("middleware/panic_hook.zig");
 
 /// 请求上下文感知的 panic 钩子：panic 前先把当事请求(METHOD /path)打到
@@ -122,15 +123,15 @@ const CleanupCtx = struct {
 /// App sidecar 托管的领导选举：cron_locks 租约 `apps.supervisor` 只让一个实例跑
 /// supervisor 自动拉起（多实例部署时避免同一 sidecar 被起两次）。
 const AppsSupervisorCtx = struct {
-    svc: *apps.service.AppsService,
-    sup: *apps.supervisor.Supervisor,
+    svc: *app_platform.service.AppsService,
+    sup: *app_runtime.supervisor.Supervisor,
     tenant_id: i64,
 };
 
 /// App 宿主事件 durable outbox 的 poller（dispatcher 的 scheduled job）。
 /// 多实例安全：outbox 行的 claim 是 CAS 租约（claim_owner + claimed_until），
 /// 定时 job 本身还有 cron_locks 领导锁（短 TTL 30s，crash 后快速易主）。
-const EventOutboxCtx = struct { svc: *apps.service.AppsService };
+const EventOutboxCtx = struct { svc: *app_platform.service.AppsService };
 
 fn jobAppsEventOutbox(ctx: ?*anyopaque) void {
     const c: *EventOutboxCtx = @ptrCast(@alignCast(ctx orelse return));
@@ -270,7 +271,7 @@ fn mainBody(init: std.process.Init) !void {
         shop.persistence.infos,
         menu.persistence.infos,
         points.persistence.infos,
-        apps.persistence.infos,
+        app_platform.persistence.infos,
     }).openWith(allocator, kind, dsn, db_mod.PoolEnv.fromEnv(init.environ_map));
     defer store_env.deinit();
     std.log.info("[zent] migrated schema via {s} ({s})", .{ @tagName(kind), dsn });
@@ -344,10 +345,10 @@ fn mainBody(init: std.process.Init) !void {
     var app_module_store = appmod.persistence.ModuleStore.init(allocator, store_env.client);
     var module_svc = appmod.service.ModuleService.init(allocator, io, &app_module_store);
     try module_svc.seedBuiltins(default_tenant_id);
-    var apps_store = apps.persistence.AppsStore.init(allocator, store_env.client);
-    var apps_svc = apps.service.AppsService.init(allocator, io, &apps_store);
+    var apps_store = app_platform.persistence.AppsStore.init(allocator, store_env.client);
+    var apps_svc = app_platform.service.AppsService.init(allocator, io, &apps_store);
     // builtin App 的 app-module 启停统一走 module 服务的 module 表（host_module key）。
-    apps.service.setModuleStateOps(.{
+    app_platform.service.setModuleStateOps(.{
         .ctx = &module_svc,
         .isEnabledFn = struct {
             fn f(c: *anyopaque, tid: i64, module: []const u8) anyerror!bool {
@@ -370,7 +371,7 @@ fn mainBody(init: std.process.Init) !void {
     else
         try std.fmt.bufPrint(&apps_data_dir_buf, "{s}/.data", .{cfg.apps_install_dir});
     apps_svc.data_dir = apps_data_dir;
-    var apps_supervisor = apps.supervisor.Supervisor.init(allocator, io);
+    var apps_supervisor = app_runtime.supervisor.Supervisor.init(allocator, io);
     apps_supervisor.health_interval_ms = cfg.apps_health_interval_ms;
     apps_supervisor.data_dir = apps_data_dir;
     apps_supervisor.environ = init.environ_map;
@@ -387,7 +388,7 @@ fn mainBody(init: std.process.Init) !void {
     // 交给 apps_svc.completeOrderFromNotify（按 out_trade_no 定位 AppOrder）。
     payment_svc.extra_order_hook = .{ .ctx = &apps_svc, .on_plaintext = struct {
         fn on(ctx: *anyopaque, alloc: std.mem.Allocator, plain: []const u8) bool {
-            const asvc: *apps.service.AppsService = @ptrCast(@alignCast(ctx));
+            const asvc: *app_platform.service.AppsService = @ptrCast(@alignCast(ctx));
             return asvc.completeOrderFromNotify(alloc, plain);
         }
     }.on };
@@ -516,7 +517,8 @@ fn mainBody(init: std.process.Init) !void {
         shop.module,
         menu.module,
         points.module,
-        apps.module,
+        app_platform.module,
+        app_runtime.module,
     }, .{});
     defer app.deinit();
     try app.start();
@@ -527,8 +529,8 @@ fn mainBody(init: std.process.Init) !void {
     // 订阅者写 AppEventOutbox（durable）并立即 poll → 入队 apps.event.deliver
     // （HTTP 在 task worker）。crash 后由 dispatcher 的 apps.event_outbox
     // scheduled job 续投（docs/APP_PLATFORM.md §27）。
-    const host_event_bus = try app.eventBus(apps.event_hub.HostEvent);
-    try apps.event_hub.attach(apps.service.AppsService, host_event_bus, &apps_svc);
+    const host_event_bus = try app.eventBus(app_platform.event_hub.HostEvent);
+    try app_platform.event_hub.attach(app_platform.service.AppsService, host_event_bus, &apps_svc);
     apps_svc.withEventBus(host_event_bus);
 
     // ── Background: task dispatcher + scheduled housekeeping ──
@@ -769,24 +771,24 @@ fn mainBody(init: std.process.Init) !void {
     var shop_api = shop.api.ShopApi(@TypeOf(shop_svc), @TypeOf(user_svc)).init(&shop_svc, &user_svc, &audit_svc, default_tenant_id, &shop_limiter, &fan_store, &setting_store, cfg.shop_order_timeout);
     var menu_api = menu.api.MenuApi(@TypeOf(menu_svc), @TypeOf(user_svc)).init(&menu_svc, &user_svc, &audit_svc, default_tenant_id);
     var points_api = points.api.PointsApi(@TypeOf(points_svc), @TypeOf(user_svc)).init(&points_svc, &user_svc, &audit_svc, default_tenant_id);
-    var apps_api = apps.api.AppsApi(@TypeOf(apps_svc)).init(&apps_svc, default_tenant_id);
+    var apps_api = app_runtime.api.AppsApi(@TypeOf(apps_svc)).init(&apps_svc, default_tenant_id);
     apps_api.withSupervisor(&apps_supervisor);
     apps_api.withAudit(&audit_svc);
     apps_api.withPayment(&payment_svc, &setting_store);
     apps_api.withBaseUrlPolicy(cfg.apps_allow_private_base_url);
     apps_api.withPermissionStore(&role_store);
     // G2 App Bridge v2 能力依赖：user.get / member.fan / task.enqueue。
-    apps.bridge.setUserService(&user_svc);
-    apps.bridge.setFanStore(&fan_store);
-    apps.bridge.setFanLoginIssuer(&sec);
-    apps.bridge.setTaskService(&task_svc);
+    app_runtime.bridge.setUserService(&user_svc);
+    app_runtime.bridge.setFanStore(&fan_store);
+    app_runtime.bridge.setFanLoginIssuer(&sec);
+    app_runtime.bridge.setTaskService(&task_svc);
     // G2 App Bridge v3 只读能力依赖：payment.wallet / coupon.userlist /
     // member_card.view / distribution.get（generic setter，bridge 不 import
     // 这些模块，避免 module 依赖环）。
-    apps.bridge.setPaymentService(&payment_svc);
-    apps.bridge.setCouponService(&coupon_svc);
-    apps.bridge.setMemberCardService(&member_card_svc);
-    apps.bridge.setDistributionService(&distribution_svc);
+    app_runtime.bridge.setPaymentService(&payment_svc);
+    app_runtime.bridge.setCouponService(&coupon_svc);
+    app_runtime.bridge.setMemberCardService(&member_card_svc);
+    app_runtime.bridge.setDistributionService(&distribution_svc);
     // App sidecar 自动拉起已改由 scheduled job「apps.supervisor」负责（带 cron_locks 领导锁）。
     var audit_api = audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)).init(&audit_svc, &user_svc);
     var mail_template_api = mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)).init(&template_svc, &user_svc);
@@ -951,7 +953,7 @@ fn mainBody(init: std.process.Init) !void {
     try shop_limited.mount(shop.api.ShopApi(@TypeOf(shop_svc), @TypeOf(user_svc)), &shop_api);
     try v1_scope.mount(menu.api.MenuApi(@TypeOf(menu_svc), @TypeOf(user_svc)), &menu_api);
     try v1_scope.mount(points.api.PointsApi(@TypeOf(points_svc), @TypeOf(user_svc)), &points_api);
-    try v1_scope.mount(apps.api.AppsApi(@TypeOf(apps_svc)), &apps_api);
+    try v1_scope.mount(app_runtime.api.AppsApi(@TypeOf(apps_svc)), &apps_api);
     try v1_scope.mount(audit.api.AuditApi(@TypeOf(audit_svc), @TypeOf(user_svc)), &audit_api);
     try v1_scope.mount(mail_template.api.MailTemplateApi(@TypeOf(template_svc), @TypeOf(user_svc)), &mail_template_api);
     try v1_scope.mount(ai.api.AiApi(@TypeOf(ai_svc), @TypeOf(user_svc)), &ai_api);
@@ -1254,7 +1256,7 @@ fn mainBody(init: std.process.Init) !void {
     }
     // 宿主事件 bus 的静态 listener 槽与 service 引用：在 registry 销毁前清掉。
     apps_svc.event_bus = null;
-    apps.event_hub.detach(apps.service.AppsService);
+    app_platform.event_hub.detach(app_platform.service.AppsService);
 }
 
 /// Parse `ZWEQ_CORS_ORIGINS` ("*" or a comma-separated allow-list) into

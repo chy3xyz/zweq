@@ -6,15 +6,15 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../middleware/auth.zig");
 const audit_svc = @import("../audit/service.zig");
-const manifest_mod = @import("manifest.zig");
+const manifest_mod = @import("../app_platform/manifest.zig");
 const url_guard = @import("../../http/url_guard.zig");
 const payment_service = @import("../payment/service.zig");
 const setting_store_mod = @import("../setting/persistence.zig");
 const permission_seed = @import("../permission/seed.zig");
 const permission_persist = @import("../permission/persistence.zig");
-const service = @import("service.zig");
-const market_dto = @import("market_dto.zig");
-const api_dto = @import("api_dto.zig");
+const service = @import("../app_platform/service.zig");
+const market_dto = @import("../app_platform/market_dto.zig");
+const api_dto = @import("../app_platform/api_dto.zig");
 
 pub fn AppsApi(comptime Service: type) type {
     return struct {
@@ -107,13 +107,13 @@ pub fn AppsApi(comptime Service: type) type {
         }
 
         // ── 处理函数按资源组混入（正文见 api_<group>.zig）──────────
-        const h_shared = @import("api_shared.zig").Mixin(Self);
-        const h_apps = @import("api_apps.zig").Mixin(Self);
-        const h_market = @import("api_market.zig").Mixin(Self);
-        const h_modules = @import("api_modules.zig").Mixin(Self);
-        const h_plans = @import("api_plans.zig").Mixin(Self);
+        const h_shared = @import("../app_platform/api_shared.zig").Mixin(Self);
+        const h_apps = @import("../app_platform/api_apps.zig").Mixin(Self);
+        const h_market = @import("../app_platform/api_market.zig").Mixin(Self);
+        const h_modules = @import("../app_platform/api_modules.zig").Mixin(Self);
+        const h_plans = @import("../app_platform/api_plans.zig").Mixin(Self);
         const h_runtime = @import("api_runtime.zig").Mixin(Self);
-        const h_orders = @import("api_orders.zig").Mixin(Self);
+        const h_orders = @import("../app_platform/api_orders.zig").Mixin(Self);
 
         pub const auditDo = h_shared.auditDo;
         pub const tenantScope = h_shared.tenantScope;
