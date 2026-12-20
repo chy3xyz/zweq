@@ -1,6 +1,6 @@
 //! builtin App 订阅闸门（middleware/app_subscription.zig）行为测试：
 //! 未订阅 → 402（并懒建 App 行 + legacy plan、不自动订阅）、subscribe → 放行、
-//! cancel → 402；非 builtin module（shop.trade）不拦；租户隔离。
+//! cancel → 402；非 builtin module（audit）不拦；租户隔离。
 
 const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
@@ -56,7 +56,7 @@ test "app_subscription: builtin shop 未订阅 402 → subscribe 放行 → canc
     try std.testing.expectEqualStrings("", row.secret);
     var parsed = try apps.manifest.parse(allocator, row.manifest, "shop");
     defer parsed.deinit();
-    try std.testing.expectEqual(@as(usize, 2), parsed.value.modules.len);
+    try std.testing.expectEqual(@as(usize, 4), parsed.value.modules.len);
     try std.testing.expectEqualStrings("legacy", parsed.value.default_plan);
 
     const pl = (try svc.getPlan(1, "shop", "legacy")) orelse return error.TestExpectedLegacyPlan;
@@ -100,14 +100,14 @@ test "app_subscription: builtin shop 未订阅 402 → subscribe 放行 → canc
     try std.testing.expect(reached);
 }
 
-test "app_subscription: 非 builtin module（shop.trade）不拦、不建 App 行" {
+test "app_subscription: 非 builtin module（audit）不拦、不建 App 行" {
     const allocator = std.testing.allocator;
     var env = try openMemory(allocator);
     defer env.deinit();
     var store = apps.persistence.AppsStore.init(allocator, env.client);
     var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
 
-    var slot = try catalogFor(allocator, "shop.trade");
+    var slot = try catalogFor(allocator, "audit");
     defer slot.deinit();
     const mw = app_subscription.builtinSubscriptionGate(&slot, &svc, 1);
 

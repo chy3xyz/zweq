@@ -1087,3 +1087,32 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 - 第三方 App 仍是 zip 安装 + sidecar + app_proxy（含 legacy_prefix alias 与自己的 402）。
 - 其余 9 个 App 同法登记进 `builtin.all`；`shop.trade` / `shop.marketing` 后续加入 host_module
   映射（并补对应闸门断言）。
+
+
+## 41. Caddy 式 builtin App 全量 10 个（订阅 gate 全覆盖）
+
+`src/modules/apps/builtin.zig` 的 builtin registry 从 1 个试点扩到 **10 个平台内置 App**：
+
+| slug | modules → host_module |
+|---|---|
+| shop | content→shop.content · catalog→shop.catalog · trade→shop.trade · marketing→shop.marketing |
+| coupon | coupon → coupon |
+| member_card | member_card → member_card |
+| seckill | seckill → seckill |
+| lucky_draw | lucky_draw → lucky_draw |
+| checkin | checkin → checkin |
+| vote | vote → vote |
+| points | points → points |
+| distribution | distribution → distribution |
+| material | material → material |
+
+- 单模块 App 的 host_module 就是该 module 的 `module_name`（路由目录的 RouteMeta.module 默认取它）；
+  shop 是 `shop.<domain>` 四个子模块。`app_subscription.builtinSubscriptionGate` 按
+  RouteMeta.module 反查 → AppSubscription → 未订阅 402（对所有 10 个 App 生效）。
+- **subscribe 也能懒建**：`AppsService.subscribe` 开头——`builtin.bySlug(slug) != null` →
+  `ensureBuiltinApp`（App 行 + legacy plan）。所以不用先打一次 402 才能订阅。
+- 闸门：早期块对 10 个 slug 依次 `POST /api/v1/apps/{slug}/subscribe {"plan_code":"legacy"}` →
+  全部 200（256 PASS）；随后 `/coupons` 等原 module gate 403/200 断言照常（订阅在 module gate 之前）。
+- e2e：bootstrap 循环订阅全部 10 个 builtin App（否则 coupon/points/seckill/member_card 等用例 402）。
+- 退役/保留：apps/shop sidecar 已删（`40）；sidecar 平台设施仍留给第三方/试验 App。
+- 下一步：plan.modules / 按次计费 / 菜单(menus) 与 builtin App 的衔接、其余商业细节。

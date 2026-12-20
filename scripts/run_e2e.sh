@@ -108,23 +108,27 @@ done
 python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["token"])' "$LOGIN_JSON" \
   > "$TOKEN_FILE" || { echo "login failed; server log:"; cat "$SRV_LOG"; exit 1; }
 
-# ── builtin shop app（Caddy 式）：content+catalog 走订阅 gate ─────────────
-# e2e 的 shop 业务（文章/商品/订单…）在 RouteMeta.module = shop.content|shop.catalog
-# 的宿主路由上；新订阅 gate 要求租户有 AppSubscription。先用一次 shop 请求触发
-# lazy ensure（402 → 建 app 行 + legacy plan），再订阅永久 legacy。
-echo "== bootstrap builtin shop subscription =="
-curl -s -o /dev/null "$BASE/shop/products" || true
-curl -s -X POST "$BASE/apps/shop/subscribe" \
-  -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
-  -H 'Content-Type: application/json' \
-  -d '{"plan_code":"legacy"}' > "$E2E_TMP/shop_subscribe.json" \
-  || { echo "builtin shop subscribe failed"; exit 1; }
-python3 - "$E2E_TMP/shop_subscribe.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0, d
+# ── builtin App（Caddy 式）：10 个内置 App 的订阅 gate ─────────────────────
+# 这些 module 的宿主路由（RouteMeta.module = 模块名 / shop.<domain>）在
+# app_subscription gate 后要求租户有 AppSubscription。subscribe 会懒建 App 行 +
+# legacy plan（0 元 / 0 天）；这里直接给默认租户订阅全部 10 个。
+echo "== bootstrap builtin app subscriptions =="
+BUILTIN_SLUGS="shop coupon member_card seckill lucky_draw checkin vote points distribution material"
+for bs in $BUILTIN_SLUGS; do
+  curl -s -X POST "$BASE/apps/$bs/subscribe" \
+    -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+    -H 'Content-Type: application/json' \
+    -d '{"plan_code":"legacy"}' > "$E2E_TMP/builtin_sub_$bs.json" \
+    || { echo "builtin subscribe failed: $bs"; exit 1; }
+done
+python3 - "$E2E_TMP" "$BUILTIN_SLUGS" <<'PY'
+import json, pathlib, sys
+tmp = pathlib.Path(sys.argv[1])
+for slug in sys.argv[2].split():
+    d = json.loads((tmp / f"builtin_sub_{slug}.json").read_text())
+    assert d.get("code") == 0, (slug, d)
 PY
-[ $? = 0 ] || { echo "builtin shop subscribe response not ok: $(cat "$E2E_TMP/shop_subscribe.json")"; exit 1; }
+[ $? = 0 ] || { echo "builtin subscribe response not ok"; exit 1; }
 
 rc=0
 echo

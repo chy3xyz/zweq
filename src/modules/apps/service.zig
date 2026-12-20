@@ -298,6 +298,8 @@ pub const AppsService = struct {
     /// 否则从 now 开始。写一张 AppReceipt 作为记账凭证。
     /// 业务写（订阅 + 凭证）与 subscription_changed outbox 行进同一个 tx。
     pub fn subscribe(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, note: []const u8) AppsError!SubscribeResult {
+        // builtin App：没有先经过门禁（未 ensure）也可以直接订阅 → 先懒建 App 行 + 默认 plan。
+        if (builtin.bySlug(slug) != null) ensureBuiltinApp(self.allocator, self, tenant_id, slug);
         const now_ts = self.now();
         var tx = zent.codegen.beginTxCtx(schema.infos, self.store.client, null) catch |e| return toAppsError(e);
         var tx_closed = false;

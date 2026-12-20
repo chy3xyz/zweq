@@ -378,6 +378,32 @@ c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/orders/$ORDER2/close")
 c=$(code -X POST "$BASE/api/v1/apps/sanyuan-healing/orders/$ORDER2/complete")
 [ "$c" = "409" ] && ok "closed 订单 complete → 409" || bad "closed 订单 complete → $c"
 
+echo "== Caddy 式 builtin App（10 个）：未订阅 402 → 订阅 legacy → 200 =="
+# 未订阅：module gate 之前的订阅闸门直接 402（不依赖 module gate）。
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "402" ] && ok "未订阅 → /shop/products 402（builtin 订阅 gate）" || bad "未订阅 /shop/products → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/coupons")
+[ "$c" = "402" ] && ok "未订阅 → /coupons 402（coupon builtin 订阅 gate）" || bad "未订阅 /coupons → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/shop")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["name"] == "商城" and d["status"] == "active" and d["install_state"] == "installed", d
+assert d["base_url"] == "", d
+assert any(p["code"] == "legacy" for p in d["plans"]), d["plans"]
+assert d.get("subscription") is None, d.get("subscription")
+PY2
+[ $? = 0 ] && ok "402 请求懒建 App 行（商城/installed）+ legacy plan；未自动订阅" || bad "builtin shop ensure 行/plan 不对"
+BUILTIN_SLUGS="shop coupon member_card seckill lucky_draw checkin vote points distribution material"
+for bs in $BUILTIN_SLUGS; do
+  c=$(code -X POST "$BASE/api/v1/apps/$bs/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"legacy"}')
+  [ "$c" = "200" ] && ok "builtin subscribe $bs → 200" || bad "builtin subscribe $bs → $c ($(cat "$TMP/out.json"))"
+done
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "订阅后 /shop/products → 200" || bad "订阅后 /shop/products → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/coupons")
+[ "$c" = "200" ] && ok "订阅后 /coupons → 200" || bad "订阅后 /coupons → $c ($(cat "$TMP/out.json"))"
+
 echo "== module gate: 停用 coupon → 403，重新启用 → 200 =="
 c=$(code -X POST "$BASE/api/v1/modules" -H 'Content-Type: application/json' -d '{"name":"coupon","title":"优惠券","version":"1.0.0"}')
 [ "$c" = "200" ] && ok "注册 module 行 → 200" || bad "注册 module 行 → $c"
@@ -390,27 +416,6 @@ c=$(code -X PUT "$BASE/api/v1/modules/$MOD_ID" -H 'Content-Type: application/jso
 c=$(code "$BASE/api/v1/coupons")
 [ "$c" = "200" ] && ok "重新启用后 /coupons → 200" || bad "重新启用后 /coupons → $c"
 
-echo "== Caddy 式 builtin App（shop content+catalog）：订阅 gate =="
-c=$(code "$BASE/api/v1/shop/products")
-[ "$c" = "402" ] && ok "未订阅 builtin shop → /shop/products 402（content+catalog 订阅 gate）" || bad "未订阅 builtin shop /shop/products → $c ($(cat "$TMP/out.json"))"
-c=$(code "$BASE/api/v1/shop/articles")
-[ "$c" = "402" ] && ok "未订阅 builtin shop → /shop/articles 402" || bad "未订阅 builtin shop /shop/articles → $c ($(cat "$TMP/out.json"))"
-c=$(code "$BASE/api/v1/apps/shop")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert d["name"] == "商城" and d["status"] == "active" and d["install_state"] == "installed", d
-assert d["base_url"] == "", d
-assert any(p["code"] == "legacy" for p in d["plans"]), d["plans"]
-assert d.get("subscription") is None, d.get("subscription")
-PY2
-[ $? = 0 ] && ok "402 请求懒建 App 行（商城/installed）+ legacy plan；未自动订阅" || bad "builtin shop ensure 行/plan 不对"
-c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"legacy"}')
-[ "$c" = "200" ] && ok "POST /apps/shop/subscribe legacy → 200" || bad "builtin shop subscribe → $c ($(cat "$TMP/out.json"))"
-c=$(code "$BASE/api/v1/shop/products")
-[ "$c" = "200" ] && ok "订阅后 /shop/products → 200" || bad "订阅后 /shop/products → $c ($(cat "$TMP/out.json"))"
-c=$(code "$BASE/api/v1/shop/articles")
-[ "$c" = "200" ] && ok "订阅后 /shop/articles → 200" || bad "订阅后 /shop/articles → $c ($(cat "$TMP/out.json"))"
 echo "== shop 子模块 gate（RouteMeta.module = shop.<domain>，父 module 级联） =="
 c=$(code "$BASE/api/v1/shop/products")
 [ "$c" = "200" ] && ok "shop.products 默认 → 200" || bad "shop.products 默认 → $c"
