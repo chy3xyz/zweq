@@ -1279,3 +1279,39 @@ src/modules/apps/
   - `src/tests.zig` 的 import 列表同步更新。
 - docs 归档：`31–`32、`37–`39（apps/shop sidecar 时代）→ `docs/archive/APP_PLATFORM_shop_sidecar.md`（正文留指针）。
 - 仍未做（下一步可选）：`src/modules/apps` 的 platform/runtime 拆分、`main.zig` 的 wiring 拆分、`scripts/new_app.py` 脚手架。
+
+
+## 53. apps persistence.zig 按 concern 拆分（Ops(Store) 方法组）
+
+`src/modules/apps/persistence.zig` 1310 行 → 112 行 `AppsStore` 宿主 + 7 个同目录文件。每个
+`persistence_<group>.zig` 导出 `pub fn Ops(comptime Store: type) type` 方法组（与 shop/trade 的 Ops
+模式一致）：方法里 `self: *Store`，方法体逐字搬运；宿主用 `const <group>_ops = @import(...).Ops(@This());`
++ 56 条同名 `pub const getApp = apps_ops.getApp;` 桥接，public 方法名与签名不变。
+
+```
+src/modules/apps/
+  persistence.zig              112  AppsStore 宿主：allocator/client + init + 桥接别名 + 行类型 re-export
+  persistence_rows.zig         209  行类型 / MarketItemInput（AppRow…MarketRatingRow）+ AppPage + IdempotencyRow
+  persistence_apps.zig         258  getApp/getAppOn/upsertApp/setAppStatus/setInstallState/isMigrationApplied/
+                                    recordMigration/execRaw/deleteApp/purgeAppData/listApps/listAppsPaged
+  persistence_plans.zig        270  套餐 / 订阅 / 凭证（getPlan*、upsertPlan、setPlanModules、listPlans、
+                                    getSubscription*、upsertSubscription*、insertReceipt*、listReceipts）
+  persistence_config.zig       169  租户级 config（listConfigs/setConfig）+ module 启停状态
+                                    （getModuleState/isModuleEnabled/setModuleState/deleteModuleState*）
+  persistence_orders.zig       138  App 订阅订单（createAppOrder、getAppOrderByNo*、markAppOrderPaid*、
+                                    closeAppOrder、listAppOrders）
+  persistence_market.zig       271  市场条目 / 评分（listMarketItems、getMarketItem、upsertMarketItem、
+                                    bumpMarketInstalls、addMarketRatingSum、市场评分 CRUD / 回复 / 隐藏）
+  persistence_idempotency.zig   45  Bridge Idempotency-Key 行缓存（getIdempotency / putIdempotency）
+```
+
+- 行类型 / `MarketItemInput` 移到 `persistence_rows.zig`；`persistence.zig` 顶层 re-export 同名类型，
+  `AppsStore.AppPage` / `AppsStore.IdempotencyRow` 仍以原名挂在 `AppsStore` 上。
+- 私有 helper（`dupApp` / `dupPlan` / `dupSubscription` / `dupReceipt` / `dupConfig` / `dupOrder` /
+  `dupMarketItem`）留在各方法组内，组内改裸名调用 `dupX(self, e)`；跨方法调用（`upsertPlan` → `getPlan`、
+  `upsertSubscription` → `upsertSubscriptionOn`…）仍走 `self.xxx` → `AppsStore` 桥接。
+- 零行为变更：方法体逐字搬运（仅 `*AppsStore` → `*Store`、helper 调用形式），SQL / 错误传播不变（token
+  级比对搬前搬后一致）。event outbox 的 SQL 本来就在 `event_hub.zig`，不在 persistence.zig；本目录只有
+  `persistence_idempotency.zig` 承接 `AppBridgeIdempotency` 行缓存。
+- 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、
+  check_file_size / check_module_deps / check_alloc_owner 全过。
