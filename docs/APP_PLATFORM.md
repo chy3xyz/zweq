@@ -1279,3 +1279,38 @@ src/modules/apps/
   - `src/tests.zig` 的 import 列表同步更新。
 - docs 归档：`31–`32、`37–`39（apps/shop sidecar 时代）→ `docs/archive/APP_PLATFORM_shop_sidecar.md`（正文留指针）。
 - 仍未做（下一步可选）：`src/modules/apps` 的 platform/runtime 拆分、`main.zig` 的 wiring 拆分、`scripts/new_app.py` 脚手架。
+
+
+## 53. src/modules/apps/bridge.zig 按关注点拆分
+
+`src/modules/apps/bridge.zig` 原来 1220 行（G2 App Bridge）—— 按关注点拆到同目录 6 个 `bridge_*.zig`，
+`bridge.zig` 只留 `Bridge(Self)` 宿主结构 / routes / discovery / dispatch + 全部原公开名的同名 re-export。
+纯重构：路由 / meta / 鉴权（HMAC 四头 + 安装 token）/ manifest 白名单 / 响应 / 语义零变更。
+
+```
+src/modules/apps/
+  bridge.zig            294  Bridge(Self) 宿主：routes(3) / discovery / dispatch + re-export 全部公开名
+  bridge_auth.zig       133  mac / signHex / verifySignature / install token（build/parse/verify/bearer）/
+                             timestampFresh / hasCapability / MAX_SKEW_SECONDS
+  bridge_types.zig      353  Wallet/Coupon/MemberCard/Distributor 视图 + reader + setter/全局注入（访问器）/
+                             PageQuery / cursor / parseNonNegativeId / isValidOpenid /
+                             isAllowedTaskName / isSecretSettingKey / parseIdempotencyKey / MAX_* 常量
+  bridge_caps_read.zig  324  Mixin(Self)：setting.get / user.get / member.fan / payment.wallet /
+                             coupon.userlist / member_card.view / distribution.get
+  bridge_caps_write.zig 181  Mixin(Self)：audit.log / task.enqueue / member.fan.login
+                             (+ finishWrite / AuditLogReq / TaskEnqueueReq / FanLoginReq)
+  bridge_batch.zig      140  Mixin(Self)：bridge.batch / runBatchCall (+ BatchCall / BatchReq / BatchResult)
+  bridge_shared.zig       8  reject（统一错误信封）
+```
+
+- handler 组用 comptime `Mixin(comptime SelfT: type)`（`const Self = SelfT;`）与 `api_*.zig` 同款；
+  `bridge.zig` 以 `const auditLog = h_write.auditLog;` 等把 11 个 handler 同名额混入 dispatch，switch 序号
+  / 路由 / meta 未改。handler 正文逐字搬运（仅 `fn` → `pub fn`）。
+- 原进程级全局（`g_task_svc` / `g_user_svc` / `g_fan_store` / `g_fan_login_security` / 4 个 reader）留
+  `bridge_types.zig` 私有，新增 `taskService()` / `userService()` / `fanStore()` / `fanLoginIssuer()` /
+  `walletReader()` 等访问器给 mixin 取用；setter 名与语义不变。`reject` 移到 `bridge_shared.zig`。
+- `bridge.zig` 对拆分前 44 个顶层公开符号同名 `pub const` re-export（不含 `Bridge` 本身；`MAX_*` / helper /
+  view / reader / setter / `InstallToken` / `PageQuery`）；`api.zig` / `main.zig` / `bridge_contract` / 测试的
+  import 不变。
+- 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
+  lint-alloc 全过。
