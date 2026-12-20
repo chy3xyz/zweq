@@ -390,6 +390,27 @@ c=$(code -X PUT "$BASE/api/v1/modules/$MOD_ID" -H 'Content-Type: application/jso
 c=$(code "$BASE/api/v1/coupons")
 [ "$c" = "200" ] && ok "重新启用后 /coupons → 200" || bad "重新启用后 /coupons → $c"
 
+echo "== Caddy 式 builtin App（shop content+catalog）：订阅 gate =="
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "402" ] && ok "未订阅 builtin shop → /shop/products 402（content+catalog 订阅 gate）" || bad "未订阅 builtin shop /shop/products → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "402" ] && ok "未订阅 builtin shop → /shop/articles 402" || bad "未订阅 builtin shop /shop/articles → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/apps/shop")
+python3 - "$TMP/out.json" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+assert d["name"] == "商城" and d["status"] == "active" and d["install_state"] == "installed", d
+assert d["base_url"] == "", d
+assert any(p["code"] == "legacy" for p in d["plans"]), d["plans"]
+assert d.get("subscription") is None, d.get("subscription")
+PY2
+[ $? = 0 ] && ok "402 请求懒建 App 行（商城/installed）+ legacy plan；未自动订阅" || bad "builtin shop ensure 行/plan 不对"
+c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"legacy"}')
+[ "$c" = "200" ] && ok "POST /apps/shop/subscribe legacy → 200" || bad "builtin shop subscribe → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "订阅后 /shop/products → 200" || bad "订阅后 /shop/products → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "200" ] && ok "订阅后 /shop/articles → 200" || bad "订阅后 /shop/articles → $c ($(cat "$TMP/out.json"))"
 echo "== shop 子模块 gate（RouteMeta.module = shop.<domain>，父 module 级联） =="
 c=$(code "$BASE/api/v1/shop/products")
 [ "$c" = "200" ] && ok "shop.products 默认 → 200" || bad "shop.products 默认 → $c"
@@ -1418,84 +1439,6 @@ c=$(code "$BASE$BRIDGE3_WALLET_PATH?account_id=1&fan_id=424242" \
   -H "X-Zweq-Ts: $BRIDGE3_BTS" -H "X-Zweq-Signature: $BRIDGE3_BSIG")
 [ "$c" = "401" ] && ok "bridge3 错误签名 → 401" || bad "bridge3 错误签名 → $c"
 
-echo "== apps/shop 本体（Zig zmodu modulith sidecar；content+catalog 切片，legacy_prefix 接管 /api/v1/shop） =="
-( cd apps/shop && zig build ) > "$TMP/shop_zigbuild.out" 2>&1
-[ -x apps/shop/zig-out/bin/shop-sidecar ] && ok "apps/shop zig build → zig-out/bin/shop-sidecar" || bad "shop zig build → $(tail -5 "$TMP/shop_zigbuild.out")"
-python3 scripts/pack_app.py apps/shop --app-dir "$TMP/apps-install/shop" --out "$TMP/pack" > "$TMP/pack_shop.out" 2>&1
-[ -f "$TMP/pack/shop-0.2.0.zip" ] && ok "pack_app.py 打出 shop-0.2.0.zip" || bad "pack shop → $(cat "$TMP/pack_shop.out")"
-c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pack/shop-0.2.0.zip")
-[ "$c" = "200" ] && ok "shop app 安装 → 200" || bad "shop app 安装 → $c ($(cat "$TMP/out.json"))"
-c=$(code "$BASE/api/v1/apps/shop")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-sub = d.get("subscription") or {}
-assert sub.get("active") is True and sub.get("plan_code") == "legacy" and sub.get("expires_at") == 0, sub
-PY2
-[ $? = 0 ] && ok "shop default_plan=legacy → 安装即自动订阅（永久）" || bad "shop default_plan 未自动订阅"
-sleep 6
-c=$(code -X POST "$BASE/api/v1/apps/shop/x/content/admin/articles" -H 'Content-Type: application/json' -d '{"account_id":1,"title":"Shop App 文章","content":"from app sidecar"}')
-SHOP_AID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
-[ "$c" = "200" ] && [ -n "$SHOP_AID" ] && ok "app 路径 post /x/content/admin/articles → 200 (id=$SHOP_AID)" || bad "app 文章创建 → $c ($(cat "$TMP/out.json"))"
-c=$(code "$BASE/api/v1/shop/articles?account_id=1")
-python3 - "$TMP/out.json" "$SHOP_AID" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert any(a["title"] == "Shop App 文章" for a in d["list"]), d
-assert d.get("pageSize") == 20 and d.get("page") == 1, d
-PY2
-[ $? = 0 ] && ok "旧路径 /api/v1/shop/articles → legacy_prefix alias → app 文章可见" || bad "旧路径未走 app"
-c=$(code "$BASE/api/v1/shop/articles/$SHOP_AID")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert d["title"] == "Shop App 文章" and d["content"] == "from app sidecar", d
-PY2
-[ $? = 0 ] && ok "旧路径 /api/v1/shop/articles/{id} → app 详情" || bad "旧路径详情不对"
-python3 - "$TMP/apps-install/.data/shop.db" <<'PY2'
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-con.execute("insert into shop_category (tenant_id, account_id, name, parent_id, sort) values (1,1,'数码',0,0)")
-pid = con.execute("insert into shop_product (tenant_id,account_id,category_id,name,image,images,content,price,original_price,stock,sales,status) values (1,1,1,'App 商品','','[]','','1234','2000',5,0,1)").lastrowid
-con.execute("insert into shop_product_sku (tenant_id,account_id,product_id,spec_json,image,price,stock) values (1,1,?,'[]','','1234',5)", (pid,))
-con.commit()
-PY2
-SHOP_PID=$(python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("select id from shop_product where name=?",("App 商品",)).fetchone()[0])' "$TMP/apps-install/.data/shop.db")
-c=$(code "$BASE/api/v1/shop/products?account_id=1")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert d["list"] and d["list"][0]["name"] == "App 商品" and d["list"][0]["price"] == 1234, d
-PY2
-[ $? = 0 ] && ok "旧路径 /api/v1/shop/products → app 商品列表（price int）" || bad "app 商品列表不对"
-c=$(code "$BASE/api/v1/shop/products/$SHOP_PID")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert d["product"]["name"] == "App 商品" and len(d["skus"]) == 1 and d["skus"][0]["price"] == 1234, d
-PY2
-[ $? = 0 ] && ok "旧路径 /api/v1/shop/products/{id} → app 详情 + skus" || bad "app 商品详情不对"
-c=$(code "$BASE/api/v1/shop/categories?account_id=1")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert isinstance(d, list) and any(c["name"] == "数码" for c in d), d
-PY2
-[ $? = 0 ] && ok "旧路径 /api/v1/shop/categories → app 分类（data 数组）" || bad "app 分类不对"
-c=$(code -X POST "$BASE/api/v1/apps/shop/modules/catalog" -H 'Content-Type: application/json' -d '{"enabled":false}')
-c=$(code "$BASE/api/v1/shop/products?account_id=1")
-[ "$c" = "403" ] && ok "停 catalog → /shop/products 403（module gate）" || bad "停 catalog → $c"
-c=$(code "$BASE/api/v1/shop/articles?account_id=1")
-[ "$c" = "200" ] && ok "content 不受影响 → 200" || bad "content 受影响 → $c"
-c=$(code -X POST "$BASE/api/v1/apps/shop/modules/catalog" -H 'Content-Type: application/json' -d '{"enabled":true}')
-c=$(code "$BASE/api/v1/shop/orders?account_id=1")
-python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 400 and "openid" in (d.get("msg") or ""), d
-PY2
-[ $? = 0 ] && ok "未声明的 trade module 旧路径仍落宿主 shop（400 缺 openid）" || bad "trade 旧路径 → $c ($(cat "$TMP/out.json"))"
-
 c=$(code "$BASE/api/v1/apps/bridgegate/bridge")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys
@@ -1939,181 +1882,26 @@ fi
 c=$(b3_get "$BRIDGE3_COUPON_PATH" "?account_id=1&openid=$BRIDGE3_OPENID&cursor=bogus")
 [ "$c" = "400" ] && ok "coupon.userlist cursor 非法 → 400" || bad "coupon.userlist cursor 非法 → $c"
 
-# ===== apps/shop second batch: catalog admin CRUD + content outlets/webhooks =====
-# Insert this block right BEFORE the shutdown leak gate in scripts/check_app_platform.sh.
-# Depends on: $BASE $AUTH $TMP, code()/ok()/bad(), shop app installed + legacy_prefix active.
-echo "== apps/shop 第二批：catalog 管理端 CRUD + content outlets/webhooks =="
-
-c=$(code -X POST "$BASE/api/v1/shop/categories" -H 'Content-Type: application/json' -d '{"account_id":1,"name":"CRUD 分类"}')
-SHOPCRUD_CAT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
-if [ "$c" = "200" ] && [ -n "$SHOPCRUD_CAT" ]; then ok "shop CRUD: POST /shop/categories → 200 (id=$SHOPCRUD_CAT)"; else bad "shop CRUD: create category → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X POST "$BASE/api/v1/shop/products" -H 'Content-Type: application/json' -d "{\"account_id\":1,\"category_id\":$SHOPCRUD_CAT,\"name\":\"CRUD 商品\",\"price\":123,\"stock\":5,\"skus\":[{\"spec_json\":\"[]\",\"image\":\"s.png\",\"price\":100,\"stock\":2}]}")
-SHOPCRUD_PID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
-if [ "$c" = "200" ] && [ -n "$SHOPCRUD_PID" ]; then ok "shop CRUD: POST /shop/products (with sku) → 200 (id=$SHOPCRUD_PID)"; else bad "shop CRUD: create product → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
+echo "== Caddy 式 builtin App（shop）：cancel → 402 → 重新订阅 → 200 =="
+c=$(code -X POST "$BASE/api/v1/apps/shop/cancel")
+[ "$c" = "200" ] && ok "取消 builtin shop 订阅 → 200" || bad "取消 builtin shop 订阅 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "402" ] && ok "取消后 /shop/products → 402" || bad "取消后 /shop/products → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "402" ] && ok "取消后 /shop/articles → 402" || bad "取消后 /shop/articles → $c"
+c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"legacy"}')
+[ "$c" = "200" ] && ok "重新订阅 builtin shop legacy → 200" || bad "重新订阅 builtin shop → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "重新订阅后 /shop/products → 200" || bad "重新订阅后 /shop/products → $c"
+c=$(code "$BASE/api/v1/apps/shop")
+python3 - "$TMP/out.json" <<'PY2'
 import json, sys
 d = json.load(open(sys.argv[1]))["data"]
-assert d["product"]["name"] == "CRUD 商品" and d["product"]["price"] == 123, d
-assert len(d["skus"]) == 1 and d["skus"][0]["price"] == 100 and d["skus"][0]["stock"] == 2, d
+sub = d.get("subscription") or {}
+assert sub.get("active") is True and sub.get("plan_code") == "legacy" and sub.get("expires_at") == 0, sub
+assert d["name"] == "商城", d
 PY2
-then ok "shop CRUD: GET /shop/products/{id} → product + skus"; else bad "shop CRUD: product detail → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X PUT "$BASE/api/v1/shop/products/$SHOPCRUD_PID" -H 'Content-Type: application/json' -d '{"account_id":1,"name":"CRUD 商品改名","price":123,"stock":5}')
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0 and d.get("data") is None, d
-PY2
-then ok "shop CRUD: PUT /shop/products/{id} 改名 → 200 data:null"; else bad "shop CRUD: update product → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert d["product"]["name"] == "CRUD 商品改名", d
-assert len(d["skus"]) == 1 and d["skus"][0]["spec_json"] == "[]" and d["skus"][0]["price"] == 123, d
-PY2
-then ok "shop CRUD: detail name changed + default SKU rebuilt"; else bad "shop CRUD: detail after PUT → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X DELETE "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0 and d.get("data") is None, d
-PY2
-then ok "shop CRUD: DELETE /shop/products/{id} → 200 data:null"; else bad "shop CRUD: delete product → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code "$BASE/api/v1/shop/products/$SHOPCRUD_PID")
-[ "$c" = "404" ] && ok "shop CRUD: deleted product detail → 404" || bad "shop CRUD: deleted product detail → $c"
-
-c=$(code -X DELETE "$BASE/api/v1/shop/categories/abc")
-if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 400 and d.get("msg") == "无效的分类 ID", d
-PY2
-then ok "shop CRUD: 非法分类 id → 400 无效的分类 ID"; else bad "shop CRUD: bad category id → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code -X DELETE "$BASE/api/v1/shop/categories/$SHOPCRUD_CAT")
-[ "$c" = "200" ] && ok "shop CRUD: DELETE /shop/categories/{id} → 200" || bad "shop CRUD: delete category → $c ($(cat "$TMP/out.json"))"
-
-c=$(code -X POST "$BASE/api/v1/shop/admin/outlets" -H 'Content-Type: application/json' -d '{"account_id":1,"name":"CRUD 门店","address":"某路 1 号","mobile":"13800000000"}')
-SHOPCRUD_OID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
-if [ "$c" = "200" ] && [ -n "$SHOPCRUD_OID" ]; then ok "shop CRUD: POST /shop/admin/outlets → 200 (id=$SHOPCRUD_OID)"; else bad "shop CRUD: create outlet → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code "$BASE/api/v1/shop/outlets?account_id=1")
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" "$SHOPCRUD_OID" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-hit = [o for o in d if o["id"] == int(sys.argv[2])]
-assert len(hit) == 1 and hit[0]["name"] == "CRUD 门店" and hit[0]["mobile"] == "13800000000" and hit[0]["status"] == 1, d
-PY2
-then ok "shop CRUD: GET /shop/outlets contains new outlet"; else bad "shop CRUD: outlets list → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code -X DELETE "$BASE/api/v1/shop/admin/outlets/$SHOPCRUD_OID")
-[ "$c" = "200" ] && ok "shop CRUD: DELETE /shop/admin/outlets/{id} → 200" || bad "shop CRUD: delete outlet → $c ($(cat "$TMP/out.json"))"
-
-c=$(code -X POST "$BASE/api/v1/shop/admin/webhooks" -H 'Content-Type: application/json' -d '{"account_id":1,"url":"https://example.com/shopcrud-hook","events":"order.paid"}')
-SHOPCRUD_WID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])' "$TMP/out.json" 2>/dev/null)
-if [ "$c" = "200" ] && [ -n "$SHOPCRUD_WID" ]; then ok "shop CRUD: POST /shop/admin/webhooks → 200 (id=$SHOPCRUD_WID)"; else bad "shop CRUD: create webhook → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code "$BASE/api/v1/shop/admin/webhooks?account_id=1")
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" "$SHOPCRUD_WID" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-hit = [w for w in d if w["id"] == int(sys.argv[2])]
-assert len(hit) == 1 and hit[0]["url"] == "https://example.com/shopcrud-hook" and hit[0]["events"] == "order.paid" and hit[0]["status"] == 1, d
-PY2
-then ok "shop CRUD: GET /shop/admin/webhooks contains new webhook"; else bad "shop CRUD: webhooks list → $c ($(cat "$TMP/out.json"))"; fi
-c=$(code -X DELETE "$BASE/api/v1/shop/admin/webhooks/$SHOPCRUD_WID")
-[ "$c" = "200" ] && ok "shop CRUD: DELETE /shop/admin/webhooks/{id} → 200" || bad "shop CRUD: delete webhook → $c ($(cat "$TMP/out.json"))"
-
-c=$(code -X POST "$BASE/api/v1/shop/admin/webhooks" -H 'Content-Type: application/json' -d '{"account_id":1,"url":"http://127.0.0.1/x"}')
-if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 400 and "Webhook 地址不允许" in (d.get("msg") or ""), d
-PY2
-then ok "shop CRUD: bad webhook url (http://127.0.0.1/x) → 400"; else bad "shop CRUD: bad webhook url → $c ($(cat "$TMP/out.json"))"; fi
-
-
-# ===== apps/shop content 收尾：ai/assistant + auth/login（swarm/shopc2） =====
-# Insert this block right BEFORE the shutdown leak gate in scripts/check_app_platform.sh.
-# Depends on: $BASE $AUTH $TMP, code()/ok()/bad(), shop app installed + legacy_prefix active.
-# NOTE: bridge discovery is now 11 capabilities → change the earlier `assert len(caps) == 10`
-# (scripts/check_app_platform.sh:1505 and :1813) to 11, AND the :1814 `assert names[-1] == "bridge.batch"`
-# no longer holds (last is member.fan.login; bridge.batch is index 9) — lead must fix.
-echo "== apps/shop content 收尾：ai/assistant + auth/login =="
-
-c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_ai","question":"我的订单"}')
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0, d
-reply = d["data"]["reply"]
-assert isinstance(reply, str) and reply, d
-# fresh app db → 无订单的固定文案（旧 ShopService.assistant 逐字）
-assert reply == "您还没有订单，快去商城逛逛吧～", reply
-PY2
-then ok "shop ai/assistant: 我的订单 → 200 data.reply（无订单文案）"; else bad "shop ai/assistant → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_ai","question":"收藏"}')
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0 and d["data"]["reply"] == "您收藏了 0 件商品", d
-PY2
-then ok "shop ai/assistant: 收藏 → 200 您收藏了 0 件商品"; else bad "shop ai/assistant 收藏 → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_ai","question":"物流"}')
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0 and d["data"]["reply"] == "您没有已发货的订单", d
-PY2
-then ok "shop ai/assistant: 物流 → 200 您没有已发货的订单"; else bad "shop ai/assistant 物流 → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X POST "$BASE/api/v1/shop/ai/assistant" -H 'Content-Type: application/json' -d 'not-json')
-if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 400 and d.get("msg") == "请求体格式错误", d
-PY2
-then ok "shop ai/assistant: bad body → 400 请求体格式错误"; else bad "shop ai/assistant bad body → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X POST "$BASE/api/v1/shop/auth/login" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_login_1"}')
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import base64, json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0, d
-t = d["data"]["token"]
-assert isinstance(t, str) and t.count(".") == 2 and all(t.split(".")), t
-part = t.split(".")[1]
-p = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-assert "fan" in p.get("roles", []) and p.get("sub") == "o_login_1" and p.get("aud") == "0", p
-PY2
-then ok "shop auth/login → 200 data.token（3 段 JWT：fan / sub=openid / aud=0）"; else bad "shop auth/login → $c ($(cat "$TMP/out.json"))"; fi
-
-c=$(code -X POST "$BASE/api/v1/shop/auth/login" -H 'Content-Type: application/json' -d '{"account_id":1,"openid":"o_login_1"}')
-if [ "$c" = "200" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 0 and isinstance(d["data"]["token"], str) and d["data"]["token"], d
-PY2
-then ok "shop auth/login: 第二次调用仍 → 200 + 非空 token"; else bad "shop auth/login 第二次 → $c ($(cat "$TMP/out.json"))"; fi
-
-python3 - "$DB" <<'PY2'
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1], timeout=10)
-row = con.execute("select nickname, subscribed from fan where tenant_id=1 and account_id=1 and openid=?", ("o_login_1",)).fetchone()
-assert row is not None and row[0] == "小程序用户" and int(row[1]) == 1, row
-PY2
-[ $? = 0 ] && ok "shop auth/login: 宿主 fan get-or-create（nickname=小程序用户 / subscribed=1）" || bad "shop auth/login 未建 fan"
-
-c=$(code -X POST "$BASE/api/v1/shop/auth/login" -H 'Content-Type: application/json' -d '{"account_id":1}')
-if [ "$c" = "400" ] && python3 - "$TMP/out.json" <<'PY2'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("code") == 400 and d.get("msg") == "请求体格式错误", d
-PY2
-then ok "shop auth/login: 缺 openid → 400 请求体格式错误"; else bad "shop auth/login bad body → $c ($(cat "$TMP/out.json"))"; fi
+[ $? = 0 ] && ok "GET /apps/shop → 商城 + legacy 订阅 active（永久）" || bad "builtin shop detail 订阅不对"
 
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null

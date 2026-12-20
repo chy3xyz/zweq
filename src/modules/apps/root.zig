@@ -1,5 +1,6 @@
 //! Barrel re-exports for module `apps`.
 pub const model = @import("model.zig");
+pub const builtin = @import("builtin.zig");
 pub const manifest = @import("manifest.zig");
 pub const supervisor = @import("supervisor.zig");
 pub const persistence = @import("persistence.zig");

@@ -1041,3 +1041,49 @@ content 最后 2 条路由落地，content = 13/13；全 sidecar 现共 22/66（
 - 测试：`zig build test`（apps/shop）= 21 tests（+2 host_bridge、+2 content assistant：关键词/过滤/金额格式/空结果/坏金额）。
   闸门块 `/tmp/gate_shopc2_block.sh`（插 shutdown gate 前；主闸门文件未改）：ai/assistant 200 + reply；auth/login 200 +
   非空三段 token，两次调用；auth/login 坏 body → 400。**lead 还需改**：discovery 10→11 断言。
+
+## 40. Caddy 式 builtin App 试点：shop content + catalog（订阅 gate）
+
+平台提供的 App 回到「编译进宿主」的 Caddy 式 builtin：代码仍在 `src/modules/shop`（host handlers 原样），
+App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门。
+
+### builtin 注册表
+- 新文件 `src/modules/apps/builtin.zig`：`BuiltinModule{ name, host_module, title }`、
+  `BuiltinApp{ slug, name, version, description, modules, default_plan = "legacy" }`。
+- `builtin.all` 试点只有 `shop`（name 商城 / 1.0.0）：content → `shop.content`（title 内容）、
+  catalog → `shop.catalog`（title 商品）。`shop.trade` / `shop.marketing` 不在注册表 → 不走订阅 gate。
+- `bySlug(slug)`、`byHostModule(RouteMeta.module)`（如 `shop.catalog` → shop）；root.zig 导出 `builtin`。
+
+### 懒 ensure（`apps service.ensureBuiltinApp`）
+- 订阅闸门在 `isActive` 之前调用：`store.getApp` 为空 → 合成 manifest JSON
+  `{description, default_plan:"legacy", modules:[{name,title}…]}`（能通过 `manifest.parse`）→
+  `upsertApp(..., base_url="", secret="", trial_days=0, manifest)`，新建行 status=active /
+  install_state=installed；再 ensure 默认 plan `legacy`（title 默认（内置），price=0，days=0 永久）。
+- **不自动订阅**（没有 AppSubscription）：未订阅请求照样 402；租户显式
+  `POST /api/v1/apps/shop/subscribe {"plan_code":"legacy"}` 后才放行。
+- 已有 App 行不覆写；ensure 是 best-effort（失败只 warn）。
+
+### 订阅闸门中间件 `src/middleware/app_subscription.zig`
+- `builtinSubscriptionGate(slot, svc, default_tenant_id)`：`cat.moduleFor(ctx.path)` →
+  `builtin.byHostModule` 命中才生效；tid = JWT tenant（`authTenantId`）否则 default_tenant_id。
+- `ensureBuiltinApp` → `svc.isActive(tid, slug)`；读库失败 fail-open（warn）；未订阅 →
+  `402` + 文案「未订阅该 App 或订阅已过期，请先开通」（与 app_proxy 相同）。
+- main.zig 注册在 module gate **之前**（注册顺序=执行顺序）：JWT / permissionGate /
+  tokenVersionGuard 之后，sub gate（402）→ module gate（403）→ app_proxy（第三方自己的 402）。
+- 覆盖 `shop.content` + `shop.catalog` 的 RouteMeta 路由（含 admin 路由）；cancel 后立刻 402，
+  重新 subscribe 后 200。module gate 停用仍 403（既有闸门块顺序：先订阅、再停用/启用模块）。
+
+### 退役 apps/shop sidecar
+- `git rm -r apps/shop`（保留在 git 历史）：不再需要 zip 安装、sidecar、legacy_prefix 接管；
+  旧 `/api/v1/shop/*` 直接落宿主 shop 路由（先过 builtin 订阅 gate）。
+- 闸门脚本：删除 3 个 apps/shop sidecar 块（本体、第二批 CRUD、content 收尾）；
+  保留夹在其间的 G2 bridge contract discovery（11 capability）断言。
+- 新增闸门块（在「shop 子模块 gate」之前）：未订阅 → products/articles 402；`GET /api/v1/apps/shop`
+  → 商城 / installed / 有 legacy plan / subscription=null；subscribe legacy → 200 → products/articles 200。
+  末尾（shutdown gate 之前）cancel → 200 → 402 → 重新 subscribe → 200 → detail subscription active 永久。
+- 既有 G4 legacy_prefix 块仍在订阅有效期内运行（legacyapp 的 alias 照常生效）。
+
+### 仍然 sidecar-only / 下一步
+- 第三方 App 仍是 zip 安装 + sidecar + app_proxy（含 legacy_prefix alias 与自己的 402）。
+- 其余 9 个 App 同法登记进 `builtin.all`；`shop.trade` / `shop.marketing` 后续加入 host_module
+  映射（并补对应闸门断言）。

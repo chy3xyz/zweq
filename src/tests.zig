@@ -23,6 +23,7 @@ test {
     _ = @import("tests/db_error_test.zig");
     _ = @import("tests/wechat_outbound_test.zig");
     _ = @import("tests/tracing_test.zig");
+    _ = @import("tests/app_subscription_test.zig");
     _ = @import("tests/module_gate_test.zig");
     _ = @import("tests/apps_test.zig");
     _ = @import("middleware/metrics.zig");

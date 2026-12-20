@@ -5,6 +5,7 @@ const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
 const manifest_mod = @import("manifest.zig");
+const builtin = @import("builtin.zig");
 const db_mod = @import("../../db.zig");
 const schema = @import("../../schema.zig");
 const task_service = @import("../task/service.zig");
@@ -768,6 +769,75 @@ pub const AppsService = struct {
         };
     }
 };
+
+/// builtin 注册表 → 合成 manifest JSON（结构必须通过 manifest_mod.parse：
+/// description / default_plan / modules[].name + 非空 title）。
+fn builtinManifest(allocator: std.mem.Allocator, app: builtin.BuiltinApp) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    var s: std.json.Stringify = .{ .writer = &out.writer };
+    try s.beginObject();
+    try s.objectField("description");
+    try s.write(app.description);
+    try s.objectField("default_plan");
+    try s.write(app.default_plan);
+    try s.objectField("modules");
+    try s.beginArray();
+    for (app.modules) |m| {
+        try s.beginObject();
+        try s.objectField("name");
+        try s.write(m.name);
+        try s.objectField("title");
+        try s.write(m.title);
+        try s.endObject();
+    }
+    try s.endArray();
+    try s.endObject();
+    return out.toOwnedSlice();
+}
+
+/// Caddy 式 builtin App 的懒初始化：没有 App 行 → 建一行（status=active、
+/// install_state=installed、base_url/secret 空），没有默认 plan → 建
+/// 0 元 / days=0 的永久 plan。**不自动订阅**（租户要显式 subscribe，
+/// 未订阅的请求由订阅闸门 402）。best-effort：失败只 warn，不阻塞请求。
+pub fn ensureBuiltinApp(allocator: std.mem.Allocator, svc: *AppsService, tenant_id: i64, slug: []const u8) void {
+    const app = builtin.bySlug(slug) orelse return;
+    const now_ts = zigmodu.time.wallClockSeconds(svc.io);
+
+    const existing = svc.store.getApp(tenant_id, slug) catch |err| {
+        std.log.warn("[builtin-app] 读 App 失败 tenant={d} slug={s} err={s}", .{ tenant_id, slug, @errorName(err) });
+        return;
+    };
+    if (existing) |row| {
+        row.free(svc.allocator);
+    } else {
+        const manifest = builtinManifest(allocator, app) catch |err| {
+            std.log.warn("[builtin-app] 合成 manifest 失败 slug={s} err={s}", .{ slug, @errorName(err) });
+            return;
+        };
+        defer allocator.free(manifest);
+        // upsertApp 新建行：status="active"；install_state 取 schema 默认 "installed"。
+        _ = svc.store.upsertApp(tenant_id, slug, app.name, app.version, app.description, "", "", 0, manifest, now_ts) catch |err| {
+            std.log.warn("[builtin-app] 建 App 行失败 tenant={d} slug={s} err={s}", .{ tenant_id, slug, @errorName(err) });
+            return;
+        };
+        _ = svc.store.setInstallState(tenant_id, slug, "installed", "", now_ts) catch |err| {
+            std.log.warn("[builtin-app] 设 install_state 失败 slug={s} err={s}", .{ slug, @errorName(err) });
+        };
+    }
+
+    const plan_opt = svc.store.getPlan(tenant_id, slug, app.default_plan) catch |err| {
+        std.log.warn("[builtin-app] 读默认 plan 失败 tenant={d} slug={s} err={s}", .{ tenant_id, slug, @errorName(err) });
+        return;
+    };
+    if (plan_opt) |pl| {
+        pl.free(svc.allocator);
+        return;
+    }
+    _ = svc.store.upsertPlan(tenant_id, slug, app.default_plan, "默认（内置）", 0, 0, now_ts) catch |err| {
+        std.log.warn("[builtin-app] 建默认 plan 失败 tenant={d} slug={s} err={s}", .{ tenant_id, slug, @errorName(err) });
+    };
+}
 
 fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
     if (needle.len == 0) return true;

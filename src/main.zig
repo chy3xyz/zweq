@@ -33,6 +33,7 @@ const db_error = @import("middleware/db_error.zig");
 const tracing_mw = @import("middleware/tracing.zig");
 const module_gate_mw = @import("middleware/module_gate.zig");
 const app_proxy_mw = @import("middleware/app_proxy.zig");
+const app_subscription_mw = @import("middleware/app_subscription.zig");
 const permission_seed = @import("modules/permission/seed.zig");
 const mail = @import("services/mail.zig");
 const cache_svc = @import("services/cache.zig");
@@ -885,6 +886,9 @@ fn mainBody(init: std.process.Init) !void {
     try server.addMiddleware(app_proxy_mw.appPublicJwtBypass(jwt_auth_mw, &apps_svc, default_tenant_id));
     try server.addMiddleware(try zigmodu.http.http_middleware.permissionGateWith(&slot, .{ .mode = .rbac }));
     try server.addMiddleware(mw.tokenVersionGuard(&sec, &store));
+    // Caddy 式 builtin App 订阅闸门（shop.content/shop.catalog）：未订阅 → 402。
+    // 必须在 module gate 之前：订阅通过后才轮到模块停用 403。
+    try server.addMiddleware(app_subscription_mw.builtinSubscriptionGate(&slot, &apps_svc, default_tenant_id));
     // 租户级模块闸门（P0）：路由目录里的 module 归属 → 查 AppModule.status。
     // 必须在 JWT 之后（tenant 来自 JWT 的 aud attr）。
     try server.addMiddleware(module_gate_mw.moduleGate(&slot, &module_svc, default_tenant_id));
