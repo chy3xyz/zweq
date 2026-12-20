@@ -108,6 +108,24 @@ done
 python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["token"])' "$LOGIN_JSON" \
   > "$TOKEN_FILE" || { echo "login failed; server log:"; cat "$SRV_LOG"; exit 1; }
 
+# ── builtin shop app（Caddy 式）：content+catalog 走订阅 gate ─────────────
+# e2e 的 shop 业务（文章/商品/订单…）在 RouteMeta.module = shop.content|shop.catalog
+# 的宿主路由上；新订阅 gate 要求租户有 AppSubscription。先用一次 shop 请求触发
+# lazy ensure（402 → 建 app 行 + legacy plan），再订阅永久 legacy。
+echo "== bootstrap builtin shop subscription =="
+curl -s -o /dev/null "$BASE/shop/products" || true
+curl -s -X POST "$BASE/apps/shop/subscribe" \
+  -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+  -H 'Content-Type: application/json' \
+  -d '{"plan_code":"legacy"}' > "$E2E_TMP/shop_subscribe.json" \
+  || { echo "builtin shop subscribe failed"; exit 1; }
+python3 - "$E2E_TMP/shop_subscribe.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("code") == 0, d
+PY
+[ $? = 0 ] || { echo "builtin shop subscribe response not ok: $(cat "$E2E_TMP/shop_subscribe.json")"; exit 1; }
+
 rc=0
 echo
 echo "########## admin suite ##########"
