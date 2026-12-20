@@ -1438,3 +1438,40 @@ CI 在 check_builtin_apps 之后也跑 `python3 scripts/new_app.py --selftest`�
 `zig fmt --check src`；lint-size / lint-deps / lint-alloc / check_builtin_apps 全过。
 另把生成的 `smoke_app` 在临时接线（registry/schema/main/permission + 计数 11）下跑过 `zig build`，
 确认骨架接线后可编译；验证后不计入本轮 diff。
+
+## 57. main.zig wiring 拆分（src/wiring/）
+
+`src/main.zig` 1430 → 378 行：`mainBody` 里成片的装配块按关注点搬到 `src/wiring/` 四个文件，
+`main.zig` 现在是 composition root（预检 → `StoreEnv` → `wiring_services.State` → ZigModu 模块
+生命周期 → host event bus → `wiring_scheduled.State` → dispatcher → Redis → `wiring_http.State` →
+SIGINT/SIGTERM 主循环 + 优雅关闭）。
+
+| 新文件 | 行数 | 内容 |
+|---|---:|---|
+| `src/wiring/services.zig` | 408 | `State`（~80 个 store/service）+ `init`（Domain services 块原顺序：`setModuleStateOps`、payment `extra_order_hook`、`order_paid_bus` heap bus、WeChat `ReceiverCtx`、`services.WireServices`）+ `deinit`（原 defer 逆序） |
+| `src/wiring/scheduled.zig` | 185 | `CleanupCtx` / `AppsSupervisorCtx` / `EventOutboxCtx`、6 个 job 回调、`State.jobs: [6]scheduled.ScheduledJob`（名称 / 间隔 / `lock_ttl_seconds` / 数组顺序不变） |
+| `src/wiring/http.zig` | 665 | 限流 registry/limiter、全部 `*Api` state、`Server`、全局中间件链（同序）、`Router` scope 与全部 mount（同序）、OpenAPI/docs/health/metrics/pay-notify、`fan_econ_rules`、`parseCorsOrigins` |
+| `src/wiring/static.zig` | 172 | `StaticCtx` / `uploads_dir`、`staticContentType` / `serveStaticFile` / `staticMiddleware` / `uploadsStaticMiddleware`、`install`（仅 `cfg.static_dir` 非空时注册） |
+
+- **生命周期**：`wiring_services.State` / `wiring_http.State` / `wiring_scheduled.State` 都是 `main()` 的栈上值，
+  `init` 用 `*State` 原地填字段（不可按值拷贝：mounted `*Api` state、middleware 持有的 `&slot`、
+  `Router.app_state`、`ReceiverCtx` 与 scheduled `ctx` 都是这些字段的地址）。
+  `defer svc_state.deinit(allocator)` / `defer http_state.deinit(allocator)` 在各自 init 之后注册，
+  LIFO 顺序与拆分前的全部 defer 逐项一致：server_handle join → `http_state.deinit`（slot → router →
+  app_proxy cache → tracing → access_log → origins → server → fan/apps/shop registry → wx → auth）
+  → redis → dispatcher → app.stop → app.deinit → `svc_state.deinit`（ai_svc → token_cache deinit/destroy
+  → apps_supervisor → apps_host_base → cache → mailer → jwt_ring）→ store_env.deinit。
+  `services.init` / `http.init` 内原来的 `defer` 改为 `errdefer`（只有错误路径触发，LIFO 与原先相同）。
+- **顺序不变量**：ZigModu 模块列表顺序不变；HTTP 中间件链顺序（panic → tracing → real_ip → request_log →
+  metrics → security_headers → envelope → db_error → request_budget → access_log → cors → license →
+  appPublicJwtBypass → permissionGate → tokenVersionGuard → builtinSubscriptionGate → moduleGate → appProxy），
+  `v1_scope` / `auth_limited` / `fan_limited` / `shop_limited` / `wx_scope` 的 mount 顺序，scheduled job 名称 /
+  间隔，日志文本，静态托管注册顺序，均与拆分前逐条一致。
+- **shop**：原 HTTP block 中段的 `shop_store` / `shop_svc` 构造并入 `wiring_services.State`（提前到
+  `WireServices` 之后初始化）；字段布线、`OrderPaidBus` 订阅与 heap bus 逐句搬运，停机时 main 仍按原样
+  释放 `order_paid_bus`。
+- **fan 阈值表** `fan_econ_rules` 与 `parseCorsOrigins` 移入 `wiring/http.zig`。
+
+验证：`zig build`；`zig build test --summary all` 214/214；`zig fmt --check src`；lint-size / lint-deps /
+lint-alloc / check_builtin_apps 全过；`scripts/check_app_platform.sh` 274 PASS。
+
