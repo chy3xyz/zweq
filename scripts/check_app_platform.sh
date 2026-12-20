@@ -1908,6 +1908,20 @@ assert d["name"] == "商城", d
 PY2
 [ $? = 0 ] && ok "GET /apps/shop → 商城 + legacy 订阅 active（永久）" || bad "builtin shop detail 订阅不对"
 
+echo "== builtin shop：套餐按 module 授权（plan.modules=content） =="
+c=$(code -X POST "$BASE/api/v1/apps/shop/plans" -H 'Content-Type: application/json' -d '{"code":"content-only","title":"仅内容","price_cents":0,"days":30,"modules":"content"}')
+[ "$c" = "200" ] && ok "建 shop plan content-only（modules=content）→ 200" || bad "建 content-only plan → $c ($(cat "$TMP/out.json"))"
+c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"content-only"}')
+[ "$c" = "200" ] && ok "订阅 content-only → 200" || bad "订阅 content-only → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/articles")
+[ "$c" = "200" ] && ok "content 在套餐 → /shop/articles 200" || bad "content 套餐内 → $c ($(cat "$TMP/out.json"))"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "403" ] && ok "catalog 不在套餐 → /shop/products 403（当前套餐未包含该模块）" || bad "catalog 不在套餐 → $c ($(cat "$TMP/out.json"))"
+c=$(code -X POST "$BASE/api/v1/apps/shop/subscribe" -H 'Content-Type: application/json' -d '{"plan_code":"legacy"}')
+[ "$c" = "200" ] && ok "换回 modules 空 legacy → 200" || bad "换回 legacy → $c"
+c=$(code "$BASE/api/v1/shop/products")
+[ "$c" = "200" ] && ok "legacy（modules 空=全部）→ /shop/products 200" || bad "legacy 恢复 → $c ($(cat "$TMP/out.json"))"
+
 echo "== shutdown leak gate =="
 kill -TERM "$SRV_PID" 2>/dev/null
 for _ in $(seq 1 20); do kill -0 "$SRV_PID" 2>/dev/null || break; sleep 1; done

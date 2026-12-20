@@ -155,3 +155,44 @@ test "app_subscription: 按租户隔离（tenant 1 已订阅不替 tenant 2 放�
     defer row2.free(allocator);
     try std.testing.expect(!try svc.isActive(2, "shop"));
 }
+
+test "app_subscription: builtin 套餐按 module 授权（plan.modules=content）" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var store = apps.persistence.AppsStore.init(allocator, env.client);
+    var svc = apps.service.AppsService.init(allocator, std.testing.io, &store);
+
+    var slot = try catalogFor(allocator, "shop.catalog");
+    defer slot.deinit();
+    const mw = app_subscription.builtinSubscriptionGate(&slot, &svc, 1);
+
+    apps.service.ensureBuiltinApp(allocator, &svc, 1, "shop");
+    _ = try svc.upsertPlan(1, "shop", "content-only", "仅内容", 0, 30);
+    try svc.setPlanModules(1, "shop", "content-only", "content");
+    const res = try svc.subscribe(1, "shop", "content-only", "");
+    defer {
+        res.subscription.free(svc.allocator);
+        res.receipt.free(svc.allocator);
+    }
+
+    // 请求的是 shop.catalog（manifest module 名 catalog）→ 套餐只含 content → 403。
+    reached = false;
+    var c1 = try zigmodu.http.Context.init(allocator, .GET, "/api/v1/shop/products");
+    defer c1.deinit();
+    try mw.func(&c1, nextFn, mw.user_data);
+    try std.testing.expect(!reached);
+    try std.testing.expectEqual(@as(u16, 403), c1.status_code);
+
+    // plan.modules 空（legacy）→ 全部 module 放行。
+    const res2 = try svc.subscribe(1, "shop", "legacy", "");
+    defer {
+        res2.subscription.free(svc.allocator);
+        res2.receipt.free(svc.allocator);
+    }
+    reached = false;
+    var c2 = try zigmodu.http.Context.init(allocator, .GET, "/api/v1/shop/products");
+    defer c2.deinit();
+    try mw.func(&c2, nextFn, mw.user_data);
+    try std.testing.expect(reached);
+}

@@ -49,5 +49,34 @@ fn gateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!voi
         try ctx.sendErrorResponse(402, 402, "未订阅该 App 或订阅已过期，请先开通");
         return;
     }
+
+    // 套餐按 module 授权（与 app_proxy 同语义）：plan.modules 逗号分隔，空 = 全部。
+    if (svc.getSubscription(tid, app.slug) catch null) |sub| {
+        defer sub.free(svc.allocator);
+        if (svc.getPlan(tid, app.slug, sub.plan_code) catch null) |plan| {
+            defer plan.free(svc.allocator);
+            if (plan.modules.len > 0 and !csvHas(plan.modules, moduleNameFor(app, mod))) {
+                try ctx.sendErrorResponse(403, 403, "当前套餐未包含该模块");
+                return;
+            }
+        }
+    }
     try next(ctx);
+}
+
+/// RouteMeta.module（如 shop.catalog）→ builtin module 名（如 catalog；plan.modules 用它）。
+fn moduleNameFor(app: apps.builtin.BuiltinApp, host_module: []const u8) []const u8 {
+    for (app.modules) |m| {
+        if (std.mem.eql(u8, m.host_module, host_module)) return m.name;
+    }
+    return "";
+}
+
+fn csvHas(list: []const u8, name: []const u8) bool {
+    var it = std.mem.splitScalar(u8, list, ',');
+    while (it.next()) |part| {
+        const t = std.mem.trim(u8, part, " \t");
+        if (std.mem.eql(u8, t, name)) return true;
+    }
+    return false;
 }

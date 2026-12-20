@@ -1116,3 +1116,19 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 - e2e：bootstrap 循环订阅全部 10 个 builtin App（否则 coupon/points/seckill/member_card 等用例 402）。
 - 退役/保留：apps/shop sidecar 已删（`40）；sidecar 平台设施仍留给第三方/试验 App。
 - 下一步：plan.modules / 按次计费 / 菜单(menus) 与 builtin App 的衔接、其余商业细节。
+
+
+## 42. builtin 订阅：套餐按 module 授权（plan.modules）+ subscribe 重试
+
+- `middleware/app_subscription.zig` 在 isActive 通过后补上 `plan.modules` 检查（与 app_proxy 同语义）：
+  `plan.modules` 逗号分隔、空 = 全部；不在列表 → **403「当前套餐未包含该模块」**。
+  比较用的是 builtin 的 manifest module 名（`BuiltinModule.name`：content / catalog / trade / marketing），
+  host_module（RouteMeta.module，如 shop.catalog）只用于反查 App。
+- 闸门新增：建 `content-only` plan（modules=content）→ 订阅 → `/shop/articles` 200、`/shop/products` 403 →
+  换回 legacy（modules 空）→ 200。**262 PASS**（+6）。
+- 修了 10-App 扩量后闸门里偶发的 `POST /apps/{slug}/subscribe → 500`：
+  SQLite WAL 下 deferred tx「先读后写」遇并发写者（task tick）→ transaction error →
+  `toAppsError` 落 `Unexpected`。`AppsService.subscribe` 拆成 `subscribe`（重试壳）+ `subscribeOnce`（原体）：
+  Unexpected / Conflict / ServiceUnavailable 最多重试 3 次（tx 已 rollback，重试安全）。
+- 单测：`app_subscription` 新增 plan.modules 用例（content-only → catalog 403 → legacy 放行）→ 214/214。
+- 仍未做：builtin App 的 menus/nav 接入、按次计费、builtin App 的 AppPlan 定价 UI。

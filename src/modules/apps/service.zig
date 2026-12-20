@@ -300,6 +300,21 @@ pub const AppsService = struct {
     pub fn subscribe(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, note: []const u8) AppsError!SubscribeResult {
         // builtin App：没有先经过门禁（未 ensure）也可以直接订阅 → 先懒建 App 行 + 默认 plan。
         if (builtin.bySlug(slug) != null) ensureBuiltinApp(self.allocator, self, tenant_id, slug);
+        // SQLite（WAL）下：deferred tx 先读后写时若别的连接提交过 → SQLITE_BUSY_SNAPSHOT，
+        // 映射成 Unexpected 冒出（闸门里曾随机 500）。tx 已 rollback，可安全整套重试。
+        var attempt: usize = 0;
+        while (attempt < 3) : (attempt += 1) {
+            if (self.subscribeOnce(tenant_id, slug, plan_code, note)) |res| {
+                return res;
+            } else |err| {
+                if (attempt == 2) return err;
+                if (err != error.Unexpected and err != error.Conflict and err != error.ServiceUnavailable) return err;
+            }
+        }
+        return error.Unexpected;
+    }
+
+    fn subscribeOnce(self: *AppsService, tenant_id: i64, slug: []const u8, plan_code: []const u8, note: []const u8) AppsError!SubscribeResult {
         const now_ts = self.now();
         var tx = zent.codegen.beginTxCtx(schema.infos, self.store.client, null) catch |e| return toAppsError(e);
         var tx_closed = false;
