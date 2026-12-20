@@ -1,4 +1,6 @@
-//! Shop API — 商品域（C 端公开浏览 + 管理端 CRUD）。
+//! Shop API 聚合出口 —— `ShopApi` 宿主、共享鉴权方法、routes[] 与按域 handler 混入。
+//!
+//! 各域 handler 在 <domain>/api.zig（catalog / trade / marketing / content）。
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
@@ -12,98 +14,7 @@ const setting_store_mod = @import("../setting/persistence.zig");
 const payment_service = @import("../payment/service.zig");
 
 const service = @import("service.zig");
-
-const CategoryDto = struct {
-    id: i64,
-    account_id: i64,
-    name: []const u8,
-    parent_id: i64,
-    sort: i64,
-};
-
-fn toCategoryDto(row: service.ShopCategoryRow) CategoryDto {
-    return .{
-        .id = row.id,
-        .account_id = row.account_id,
-        .name = row.name,
-        .parent_id = row.parent_id,
-        .sort = row.sort,
-    };
-}
-
-const ProductDto = struct {
-    id: i64,
-    account_id: i64,
-    category_id: i64,
-    name: []const u8,
-    image: []const u8,
-    content: []const u8,
-    price: i64,
-    original_price: i64,
-    stock: i64,
-    sales: i64,
-    status: i64,
-    created_at: i64,
-};
-
-fn toProductDto(row: service.ShopProductRow) ProductDto {
-    return .{
-        .id = row.id,
-        .account_id = row.account_id,
-        .category_id = row.category_id,
-        .name = row.name,
-        .image = row.image,
-        .content = row.content,
-        .price = std.fmt.parseInt(i64, row.price, 10) catch 0,
-        .original_price = std.fmt.parseInt(i64, row.original_price, 10) catch 0,
-        .stock = row.stock,
-        .sales = row.sales,
-        .status = row.status,
-        .created_at = row.created_at,
-    };
-}
-
-const SkuDto = struct {
-    id: i64,
-    product_id: i64,
-    spec_json: []const u8,
-    image: []const u8,
-    price: i64,
-    stock: i64,
-};
-
-fn toSkuDto(row: service.ShopSkuRow) SkuDto {
-    return .{
-        .id = row.id,
-        .product_id = row.product_id,
-        .spec_json = row.spec_json,
-        .image = row.image,
-        .price = std.fmt.parseInt(i64, row.price, 10) catch 0,
-        .stock = row.stock,
-    };
-}
-
-const CreateCategoryReq = struct {
-    account_id: i64,
-    name: []const u8,
-    parent_id: i64 = 0,
-    sort: i64 = 0,
-};
-
-const SkuReq = service.SkuInput;
-
-const ProductReq = struct {
-    account_id: i64,
-    category_id: i64 = 0,
-    name: []const u8,
-    image: []const u8 = "",
-    content: []const u8 = "",
-    price: i64,
-    original_price: i64 = 0,
-    stock: i64,
-    status: i64 = 1,
-    skus: []const SkuReq = &.{},
-};
+const shared_api_auth = @import("shared/api_auth.zig");
 
 pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
     return struct {
@@ -197,46 +108,24 @@ pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
         }
 
         pub fn setAuditActor(ctx: *http.Context, self: *Self) !void {
-            const uid = ctx.userIdInt(i64) orelse return;
-            const row_opt = self.user_svc.getUserById(uid) catch return;
-            const row = row_opt orelse return;
-            defer row.free(self.user_svc.store.allocator);
-            try ctx.setAttr("audit_actor", row.name);
+            return shared_api_auth.setAuditActor(Self, ctx, self);
         }
 
         pub fn requireAdmin(ctx: *http.Context, self: *Self) !?i64 {
-            const uid = ctx.userIdInt(i64) orelse {
-                try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                return null;
-            };
-            const row_opt = self.user_svc.getUserById(uid) catch {
-                try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                return null;
-            };
-            const row = row_opt orelse {
-                try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
-                return null;
-            };
-            defer row.free(self.svc.allocator);
-            if (!row.admin) {
-                try ctx.sendErrorResponse(403, 403, "需要管理员权限");
-                return null;
-            }
-            try ctx.setAttr("audit_actor", row.name);
-            return uid;
+            return shared_api_auth.requireAdmin(Self, ctx, self);
         }
 
         pub fn tenantScope(ctx: *http.Context, self: *Self) i64 {
-            return mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
+            return shared_api_auth.tenantScope(Self, ctx, self);
         }
 
         // ── 公开 ────────────────────────────────────────────
 
-        // ── 处理函数按子域混入（正文见 handlers/*.zig）──────────
-        const h_catalog = @import("handlers/catalog.zig").Mixin(Self);
-        const h_trade = @import("handlers/trade.zig").Mixin(Self);
-        const h_marketing = @import("handlers/marketing.zig").Mixin(Self);
-        const h_content = @import("handlers/content.zig").Mixin(Self);
+        // ── 处理函数按子域混入（正文见 <domain>/api.zig）──────────
+        const h_catalog = @import("catalog/api.zig").Mixin(Self);
+        const h_trade = @import("trade/api.zig").Mixin(Self);
+        const h_marketing = @import("marketing/api.zig").Mixin(Self);
+        const h_content = @import("content/api.zig").Mixin(Self);
 
         pub const publicCategories = h_catalog.publicCategories;
         pub const publicProducts = h_catalog.publicProducts;
@@ -304,7 +193,9 @@ pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
         pub const webhookList = h_content.webhookList;
         pub const webhookDelete = h_content.webhookDelete;
         pub const cLogin = h_content.cLogin;
-        pub const cOpenid = h_content.cOpenid;
+        pub fn cOpenid(ctx: *http.Context, self: *Self) ?[]const u8 {
+            return shared_api_auth.cOpenid(Self, ctx, self);
+        }
     };
 }
 

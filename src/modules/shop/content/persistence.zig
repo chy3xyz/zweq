@@ -2,11 +2,11 @@
 const std = @import("std");
 const zent = @import("zent");
 const crud = zent.crud_helpers;
-const persist = @import("persistence.zig");
+const persist = @import("../persistence.zig");
 const Client = persist.Client;
 
-// 行类型经 rows.zig 引用（沿用原名，正文逐字搬运）。
-const rows_mod = @import("rows.zig");
+// 行类型经 ../persistence.zig 聚合出口引用（沿用原名，正文逐字搬运）。
+const rows_mod = @import("../persistence.zig");
 const infos = persist.infos;
 const ShopCategoryInfo = persist.ShopCategoryInfo;
 const ShopProductInfo = persist.ShopProductInfo;

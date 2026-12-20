@@ -1,6 +1,7 @@
-//! Shop service — 商城商品域业务（分类/商品/SKU）。
+//! Shop service 聚合出口 —— `ShopService` 宿主与跨域共享的输入 / 事件类型。
 //!
-//! Phase 1：商品域。管理端（admin JWT）维护分类/商品；C 端（粉丝）只读浏览。
+//! 方法按域分在 <domain>/service.zig（catalog / trade / marketing / content），此处按原名
+//! `pub const xxx = parts_<domain>.xxx` 桥接；外部 `shop.service.*` 引用面不变。
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
@@ -53,7 +54,7 @@ pub const ShopError = error{
     InvalidRequest,
 };
 
-/// 自提核销防暴力阈值（跨实例、落库实现，见 trade_store 的 pickup* 方法）。
+/// 自提核销防暴力阈值（跨实例、落库实现，见 trade/persistence.zig 的 pickup* 方法）。
 pub const pickup_max_fails: i64 = 5;
 pub const pickup_lockout_secs: i64 = 900;
 
@@ -133,10 +134,10 @@ pub const FanOrderOverview = struct {
     order_timeout_secs: i64,
 };
 
-const parts_catalog = @import("service/catalog.zig");
-const parts_trade = @import("service/trade.zig");
-const parts_marketing = @import("service/marketing.zig");
-const parts_content = @import("service/content.zig");
+const parts_catalog = @import("catalog/service.zig");
+const parts_trade = @import("trade/service.zig");
+const parts_marketing = @import("marketing/service.zig");
+const parts_content = @import("content/service.zig");
 
 pub const ShopService = struct {
     allocator: std.mem.Allocator,
@@ -171,7 +172,7 @@ pub const ShopService = struct {
 
     // ── 分类 ───────────────────────────────────────────────
 
-    // ── 方法按子域分文件（正文见 service/*.zig），此处按原名桥接 ──
+    // ── 方法按子域分文件（正文见 <domain>/service.zig），此处按原名桥接 ──
     pub const createCategory = parts_catalog.createCategory;
     pub const listCategories = parts_catalog.listCategories;
     pub const deleteCategory = parts_catalog.deleteCategory;

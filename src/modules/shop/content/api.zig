@@ -12,36 +12,12 @@ const setting_store_mod = @import("../../setting/persistence.zig");
 const payment_service = @import("../../payment/service.zig");
 const service = @import("../service.zig");
 
-// DTO / toXxxDto 映射器整体迁至 api_dto.zig，经 usingnamespace 并回同名作用域。
-const dto = @import("../api_dto.zig");
+// DTO / toXxxDto 映射器在本域 model.zig（经 dto 并回同名作用域）。
+const dto = @import("model.zig");
 const db_error = @import("../../../middleware/db_error.zig");
-const RefundApplyReq = dto.RefundApplyReq;
-const CommentReq = dto.CommentReq;
-const RefundAuditReq = dto.RefundAuditReq;
-const RefundDto = dto.RefundDto;
-const toRefundDto = dto.toRefundDto;
-const CommentDto = dto.CommentDto;
-const toCommentDto = dto.toCommentDto;
-const FavoriteReq = dto.FavoriteReq;
-const FavoriteDto = dto.FavoriteDto;
-const toFavoriteDto = dto.toFavoriteDto;
 const OutletReq = dto.OutletReq;
-const PickupReq = dto.PickupReq;
 const OutletDto = dto.OutletDto;
 const toOutletDto = dto.toOutletDto;
-const PlanReq = dto.PlanReq;
-const RechargeReq = dto.RechargeReq;
-const PlanDto = dto.PlanDto;
-const toPlanDto = dto.toPlanDto;
-const GrouponReq = dto.GrouponReq;
-const GrouponOpenReq = dto.GrouponOpenReq;
-const GrouponJoinReq = dto.GrouponJoinReq;
-const GrouponDto = dto.GrouponDto;
-const toGrouponDto = dto.toGrouponDto;
-const InviteGiftReq = dto.InviteGiftReq;
-const InviteBindReq = dto.InviteBindReq;
-const InviteGiftDto = dto.InviteGiftDto;
-const toInviteGiftDto = dto.toInviteGiftDto;
 const ArticleReq = dto.ArticleReq;
 const ArticleDto = dto.ArticleDto;
 const toArticleDto = dto.toArticleDto;
@@ -50,28 +26,6 @@ const WebhookReq = dto.WebhookReq;
 const WebhookDto = dto.WebhookDto;
 const toWebhookDto = dto.toWebhookDto;
 const CLoginReq = dto.CLoginReq;
-const CartAddReq = dto.CartAddReq;
-const AddressReq = dto.AddressReq;
-const OrderItemReq = dto.OrderItemReq;
-const OrderCreateReq = dto.OrderCreateReq;
-const ShipReq = dto.ShipReq;
-const CartDto = dto.CartDto;
-const toCartDto = dto.toCartDto;
-const AddressDto = dto.AddressDto;
-const toAddressDto = dto.toAddressDto;
-const OrderDto = dto.OrderDto;
-const toOrderDto = dto.toOrderDto;
-const OrderProductDto = dto.OrderProductDto;
-const toOrderProductDto = dto.toOrderProductDto;
-const CategoryDto = dto.CategoryDto;
-const toCategoryDto = dto.toCategoryDto;
-const ProductDto = dto.ProductDto;
-const toProductDto = dto.toProductDto;
-const SkuDto = dto.SkuDto;
-const toSkuDto = dto.toSkuDto;
-const CreateCategoryReq = dto.CreateCategoryReq;
-const SkuReq = dto.SkuReq;
-const ProductReq = dto.ProductReq;
 
 /// 混入宿主：对宿主成员（setAuditActor / requireAdmin / tenantScope /
 /// cOpenid）的跨文件调用已改写为 ApiT.xxx 形式。
@@ -324,34 +278,6 @@ pub fn Mixin(comptime ApiT: type) type {
             };
             defer self.user_svc.sec.module.allocator.free(token);
             try ctx.okValue(.{ .token = token });
-        }
-
-        /// 从 Authorization 头解析 C-token 的 openid（无/非法 → null）。
-        /// 返回 owned sub（调用方负责 free）；payload 内部在此释放。
-        pub fn cOpenid(ctx: *http.Context, self: *Self) ?[]const u8 {
-            const header = ctx.headers.get("authorization") orelse return null;
-            if (header.len < 7 or !std.mem.startsWith(u8, header, "Bearer ")) return null;
-            const token = header[7..];
-            const payload = self.user_svc.sec.module.verifyToken(token) catch return null;
-            defer {
-                // payload 的各字段由安全模块（验签方）分配，用它自己的分配器释放。
-                const sec_alloc = self.user_svc.sec.module.allocator;
-                sec_alloc.free(payload.sub);
-                sec_alloc.free(payload.iss);
-                sec_alloc.free(payload.aud);
-                for (payload.roles) |r| sec_alloc.free(r);
-                sec_alloc.free(payload.roles);
-            }
-            // roles 含 fan 才是 C 端 token。
-            var is_fan = false;
-            for (payload.roles) |r| {
-                if (std.mem.eql(u8, r, "fan")) {
-                    is_fan = true;
-                    break;
-                }
-            }
-            if (!is_fan) return null;
-            return self.svc.allocator.dupe(u8, payload.sub) catch null;
         }
     };
 }

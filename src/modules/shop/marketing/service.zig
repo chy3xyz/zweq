@@ -213,7 +213,7 @@ pub fn joinGroupon(self: *ShopService, tenant_id: i64, account_id: i64, openid: 
     // 于 grouponOrder 拦截，否则先建单/扣库存再报错会留下悬空待支付订单。
     // 遗留竞态：重读与 joinTeam 的 increment 之间仍有窗口，严格有序的并发请求
     // 仍可能把 current 顶超 group_size；彻底修法是给 joinTeam 的 increment 加
-    // "current + 1 <= group_size" 条件（marketing_store 不在本次改动范围）。
+    // "current + 1 <= group_size" 条件（marketing/persistence.zig 不在本次改动范围）。
     const fresh_opt = self.store.marketing.getTeam(tenant_id, team_id) catch |db_err| return db_mod.toServiceError(db_err);
     const fresh = fresh_opt orelse return error.NotFound;
     defer fresh.free(self.allocator);

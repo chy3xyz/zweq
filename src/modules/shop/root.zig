@@ -4,3 +4,9 @@ pub const persistence = @import("persistence.zig");
 pub const service = @import("service.zig");
 pub const api = @import("api.zig");
 pub const module = @import("module.zig");
+
+// 按域 model 入口（schema + 行类型 + DTO）。
+pub const catalog = @import("catalog/model.zig");
+pub const trade = @import("trade/model.zig");
+pub const marketing = @import("marketing/model.zig");
+pub const content = @import("content/model.zig");

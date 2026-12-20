@@ -979,7 +979,7 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
 - content：`GET /content/outlets`、`POST /content/admin/outlets`、`DELETE /content/admin/outlets/{id}`、
   `POST /content/admin/webhooks`、`GET /content/admin/webhooks`、`DELETE /content/admin/webhooks/{id}`
 
-语义照旧 host（src/modules/shop/handlers/{catalog,content}.zig + service/{catalog,content}.zig）：
+语义照旧 host（src/modules/shop/{catalog,content}/{api,service}.zig，§48 按域拆分后路径）：
 name trim 后为空 → 400 `InvalidInput`；商品 price<0 / stock<0 → 400 `InvalidInput`；
 create → `{id}`，update / delete → `data:null`；create 未给 skus → 建一条默认 SKU
 （spec_json "[]"、image/price/stock 取商品主数据）；update 删旧 SKU 再按 skus 重建（空则默认 SKU）；
@@ -1214,4 +1214,41 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 - shop_groupon_team: activity_id ；shop_invite_record: (tenant,inviter_openid)（叠加原 unique）
 - EXPLAIN QUERY PLAN 验证：订单列表 → USING INDEX idx_shop_order_tenant_openid_at；
   管理端订单 → idx_shop_order_tenant_acct_at；商品列表 → idx_shop_product_tenant_status_at。
-- 闸门 274 PASS、e2e 71+16 不变；单测 214/214。
+- 闸门 274 PASS、e2e 71+16 不变；单测 214/214。schema 定义按域拆在 `src/modules/shop/{catalog,trade,marketing,content}/model.zig`（§48）。
+
+
+## 48. shop 模块按域拆分（domain-first 布局）
+
+`src/modules/shop/` 从按层分目录（`handlers/` · `service/` · `*_store.zig` · `api_dto.zig` · `rows.zig`）
+重排为按域目录 + 顶层聚合，纯重构、零行为变更（路由路径 / meta.module / handler 名 / 响应形状 / schema /
+持久层方法全部逐字搬运）：
+
+```
+src/modules/shop/
+  module.zig   root.zig   api.zig   service.zig   model.zig   persistence.zig
+  catalog/     model.zig  service.zig  persistence.zig  api.zig
+  trade/       model.zig  service.zig  persistence.zig  api.zig
+  marketing/   model.zig  service.zig  persistence.zig  api.zig
+  content/     model.zig  service.zig  persistence.zig  api.zig
+  shared/      api_auth.zig
+```
+
+- 每域四件套：`model.zig` = 该域 zent schema + 持久层行类型（Row / ListResult）+ API DTO / toXxxDto；
+  `service.zig` = 业务方法（`*ShopService`）；`persistence.zig` = Store；`api.zig` = handler `Mixin(comptime ApiT)`。
+- 顶层聚合保持原引用面：`api.zig` 仍是 `ShopApi` 宿主 + 66 条 `routes[]`（`meta.module` 原样
+  `shop.catalog` / `shop.trade` / `shop.marketing` / `shop.content`）；`service.zig` 仍是 `ShopService`
+  （`init` / 字段 / 全部 delegate 名不变）+ 共享输入与事件类型（`ProductInput` / `SkuInput` /
+  `OrderItemInput` / `OrderPaidEvent` / `OrderPaidBus` 等）；`persistence.zig` 仍是 `ShopStore` 门面
+  （graph、`infos`、`init` 签名不变，行类型 `persist.ShopXxxRow` 兼容再导出）；`model.zig` 按原顺序
+  re-export 19 个 `Shop*` schema（`src/schema.zig` 的 shop graph 不变）。
+- 跨域：域 `persistence.zig` 需要的跨域行类型仍走顶层 `../persistence.zig` 的兼容再导出；域 `service.zig`
+  以 `@import("../service.zig")` 拿 `ShopService`（Zig 文件级循环 import 由 lazy analysis 处理）；
+  `shared/api_auth.zig` 只放真正跨 4 域复用的 4 个辅助（`cOpenid` / `tenantScope` / `requireAdmin` /
+  `setAuditActor`，由顶层 `ShopApi` 同名方法转发，调用面 `ApiT.xxx` 不变）。
+- **新增一个域**：建 `<domain>/{model,service,persistence,api}.zig` 四件套；需要建表时在域 `model.zig`
+  写 schema，并在顶层 `model.zig` 按 graph 顺序 re-export；`persistence.zig` 的 `graph` 列表加 schema、
+  `ShopStore` 加 `<domain>` 字段并挂上域 Store；顶层 `service.zig` 加 `parts_<domain>` 并逐名
+  `pub const xxx = parts_<domain>.xxx;` 桥接；顶层 `api.zig` 加 `h_<domain> = @import("<domain>/api.zig").Mixin(Self)`，
+  挂上 handler 的 `pub const`，把路由加进 `routes[]`（`meta.module` 写 `shop.<domain>`）。
+- 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
+  lint-alloc / check_builtin_apps 全过。

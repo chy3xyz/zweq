@@ -11,8 +11,8 @@ const setting_store_mod = @import("../../setting/persistence.zig");
 const payment_service = @import("../../payment/service.zig");
 const service = @import("../service.zig");
 
-// DTO / toXxxDto 映射器整体迁至 api_dto.zig，经 usingnamespace 并回同名作用域。
-const dto = @import("../api_dto.zig");
+// DTO / toXxxDto 映射器在本域 model.zig（经 dto 并回同名作用域）。
+const dto = @import("model.zig");
 const db_error = @import("../../../middleware/db_error.zig");
 const RefundApplyReq = dto.RefundApplyReq;
 const CommentReq = dto.CommentReq;
@@ -24,31 +24,7 @@ const toCommentDto = dto.toCommentDto;
 const FavoriteReq = dto.FavoriteReq;
 const FavoriteDto = dto.FavoriteDto;
 const toFavoriteDto = dto.toFavoriteDto;
-const OutletReq = dto.OutletReq;
 const PickupReq = dto.PickupReq;
-const OutletDto = dto.OutletDto;
-const toOutletDto = dto.toOutletDto;
-const PlanReq = dto.PlanReq;
-const RechargeReq = dto.RechargeReq;
-const PlanDto = dto.PlanDto;
-const toPlanDto = dto.toPlanDto;
-const GrouponReq = dto.GrouponReq;
-const GrouponOpenReq = dto.GrouponOpenReq;
-const GrouponJoinReq = dto.GrouponJoinReq;
-const GrouponDto = dto.GrouponDto;
-const toGrouponDto = dto.toGrouponDto;
-const InviteGiftReq = dto.InviteGiftReq;
-const InviteBindReq = dto.InviteBindReq;
-const InviteGiftDto = dto.InviteGiftDto;
-const toInviteGiftDto = dto.toInviteGiftDto;
-const ArticleReq = dto.ArticleReq;
-const ArticleDto = dto.ArticleDto;
-const toArticleDto = dto.toArticleDto;
-const AssistantReq = dto.AssistantReq;
-const WebhookReq = dto.WebhookReq;
-const WebhookDto = dto.WebhookDto;
-const toWebhookDto = dto.toWebhookDto;
-const CLoginReq = dto.CLoginReq;
 const CartAddReq = dto.CartAddReq;
 const AddressReq = dto.AddressReq;
 const OrderItemReq = dto.OrderItemReq;
@@ -58,19 +34,11 @@ const CartDto = dto.CartDto;
 const toCartDto = dto.toCartDto;
 const AddressDto = dto.AddressDto;
 const toAddressDto = dto.toAddressDto;
+const OrderSummaryDto = dto.OrderSummaryDto;
 const OrderDto = dto.OrderDto;
 const toOrderDto = dto.toOrderDto;
 const OrderProductDto = dto.OrderProductDto;
 const toOrderProductDto = dto.toOrderProductDto;
-const CategoryDto = dto.CategoryDto;
-const toCategoryDto = dto.toCategoryDto;
-const ProductDto = dto.ProductDto;
-const toProductDto = dto.toProductDto;
-const SkuDto = dto.SkuDto;
-const toSkuDto = dto.toSkuDto;
-const CreateCategoryReq = dto.CreateCategoryReq;
-const SkuReq = dto.SkuReq;
-const ProductReq = dto.ProductReq;
 
 /// 混入宿主：对宿主成员（setAuditActor / requireAdmin / tenantScope /
 /// cOpenid）的跨文件调用已改写为 ApiT.xxx 形式。

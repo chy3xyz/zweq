@@ -97,14 +97,14 @@ Known legacy exceptions (kept, documented, not to be extended):
   injects the store pointer, not `MemberService`, and the two lookups are
   read-only single queries — converting them requires touching `main.zig`,
   so they stay direct with the dependency declared.
-- `shop` API layer (`api.zig` / `handlers/`) takes `FanStore` /
+- `shop` API layer (`api.zig` / `<domain>/api.zig`) takes `FanStore` /
   `SettingStore` in its constructor signature — **still kept** (re-verified
   2026-09-28): the `main.zig` assembly injects the raw store pointers
   (`&fan_store` / `&setting_store`), not `MemberService` / `SettingService`,
   and converging means changing that assembly signature (`main.zig` out of
   scope for the cleanup round). Actual direct reads are only three sites:
-  `handlers/content.zig` `cLogin` (`fan_store.getByOpenid` + login-time
-  `upsert`) and `handlers/trade.zig` `orderPayParams` (`settings.get` for
+  `content/api.zig` `cLogin` (`fan_store.getByOpenid` + login-time
+  `upsert`) and `trade/api.zig` `orderPayParams` (`settings.get` for
   the wechat-pay config keys). Not to be extended in the meantime.
 
 New cross-module reads/writes must go through the sibling service API (or a
