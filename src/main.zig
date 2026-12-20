@@ -60,17 +60,17 @@ const appmod = @import("modules/module/root.zig");
 const payment = @import("modules/payment/root.zig");
 const app_bff = @import("modules/app_bff/root.zig");
 const cloud = @import("modules/cloud/root.zig");
-const material = @import("modules/material/root.zig");
-const checkin = @import("modules/checkin/root.zig");
-const lucky_draw = @import("modules/lucky_draw/root.zig");
-const coupon = @import("modules/coupon/root.zig");
-const vote = @import("modules/vote/root.zig");
-const seckill = @import("modules/seckill/root.zig");
-const member_card = @import("modules/member_card/root.zig");
-const distribution = @import("modules/distribution/root.zig");
-const shop = @import("modules/shop/root.zig");
+const material = @import("apps/material/root.zig");
+const checkin = @import("apps/checkin/root.zig");
+const lucky_draw = @import("apps/lucky_draw/root.zig");
+const coupon = @import("apps/coupon/root.zig");
+const vote = @import("apps/vote/root.zig");
+const seckill = @import("apps/seckill/root.zig");
+const member_card = @import("apps/member_card/root.zig");
+const distribution = @import("apps/distribution/root.zig");
+const shop = @import("apps/shop/root.zig");
 const menu = @import("modules/menu/root.zig");
-const points = @import("modules/points/root.zig");
+const points = @import("apps/points/root.zig");
 const apps = @import("modules/apps/root.zig");
 const panic_hook = @import("middleware/panic_hook.zig");
 
@@ -708,7 +708,7 @@ fn mainBody(init: std.process.Init) !void {
                 const pay_amount_cents = std.fmt.parseInt(i64, o.pay_amount, 10) catch 0;
                 // 分销三级分佣。
                 if (s.dist_svc) |ds| {
-                    const dist_mod = @import("modules/distribution/service.zig");
+                    const dist_mod = @import("apps/distribution/service.zig");
                     const dsvc: *dist_mod.DistributionService = @ptrCast(@alignCast(ds));
                     _ = dsvc.distribute(e.tenant_id, e.account_id, o.openid, pay_amount_cents) catch |err| {
                         std.log.err("[distribution] order.paid 分佣失败 order_id={d} err={s}", .{ e.order_id, @errorName(err) });
@@ -716,7 +716,7 @@ fn mainBody(init: std.process.Init) !void {
                 }
                 // 会员积分累计（1 元 = 1 积分）。
                 if (s.member_svc) |ms| {
-                    const mc_mod = @import("modules/member_card/service.zig");
+                    const mc_mod = @import("apps/member_card/service.zig");
                     const msvc: *mc_mod.MemberCardService = @ptrCast(@alignCast(ms));
                     _ = msvc.adjust(e.tenant_id, e.account_id, o.openid, @divTrunc(pay_amount_cents, 100)) catch |err| {
                         std.log.err("[member_card] order.paid 积分累计失败 order_id={d} err={s}", .{ e.order_id, @errorName(err) });

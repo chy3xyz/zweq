@@ -1,0 +1,241 @@
+//! 商品目录域处理器：分类/商品的 C 端浏览与管理端 CRUD（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
+const std = @import("std");
+const zigmodu = @import("zmodu");
+const http = zigmodu.http;
+const mw = @import("../../core.zig").middleware.auth;
+const mw_rate = @import("../../core.zig").middleware.rate_limit;
+const user_svc = @import("../../core.zig").user.service;
+const audit_svc = @import("../../core.zig").audit.service;
+const member_persist = @import("../../core.zig").member.persistence;
+const setting_store_mod = @import("../../core.zig").setting.persistence;
+const payment_service = @import("../../core.zig").payment.service;
+const service = @import("../service.zig");
+
+// DTO / toXxxDto 映射器在本域 model.zig（经 dto 并回同名作用域）。
+const dto = @import("model.zig");
+const db_error = @import("../../core.zig").middleware.db_error;
+const CategoryDto = dto.CategoryDto;
+const toCategoryDto = dto.toCategoryDto;
+const ProductDto = dto.ProductDto;
+const toProductDto = dto.toProductDto;
+const SkuDto = dto.SkuDto;
+const toSkuDto = dto.toSkuDto;
+const CreateCategoryReq = dto.CreateCategoryReq;
+const SkuReq = dto.SkuReq;
+const ProductReq = dto.ProductReq;
+
+/// 混入宿主：对宿主成员（setAuditActor / requireAdmin / tenantScope /
+/// cOpenid）的跨文件调用已改写为 ApiT.xxx 形式。
+pub fn Mixin(comptime ApiT: type) type {
+    return struct {
+        const Self = ApiT;
+
+        pub fn publicCategories(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const account_id = ctx.queryInt(i64, "account_id", 0);
+            var result = self.svc.listCategories(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            defer result.free(self.svc.allocator);
+            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, result.items, CategoryDto, toCategoryDto);
+            try ctx.okValue(dtos);
+        }
+
+        pub fn publicProducts(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const account_id = ctx.queryInt(i64, "account_id", 0);
+            const category_id = ctx.queryInt(i64, "category_id", 0);
+            const keyword = ctx.query.get("keyword") orelse "";
+            const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
+            // C 端只暴露上架商品。
+            var result = self.svc.listProducts(params.page, params.page_size, tid, account_id, category_id, keyword, 1) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            defer result.free(self.svc.allocator);
+            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, result.items, ProductDto, toProductDto);
+            try zigmodu.http.sendPaged(ctx, dtos, @intCast(result.total), params, .ruoyi);
+        }
+
+        pub fn productDetail(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的商品 ID");
+                return;
+            };
+            const p_opt = self.svc.getProduct(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            const p = p_opt orelse {
+                try ctx.sendErrorResponse(404, 404, "商品不存在");
+                return;
+            };
+            defer p.free(self.svc.allocator);
+            const skus = self.svc.listSkus(id) catch &.{};
+            defer {
+                for (skus) |s| s.free(self.svc.allocator);
+                if (skus.len > 0) self.svc.allocator.free(skus);
+            }
+            const sku_dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, skus, SkuDto, toSkuDto);
+            try ctx.okValue(.{ .product = toProductDto(p), .skus = sku_dtos });
+        }
+
+        // ── 管理端 ──────────────────────────────────────────
+
+        pub fn createCategory(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const tid = ApiT.tenantScope(ctx, self);
+            const req = ctx.bindJson(CreateCategoryReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.name);
+            const id = self.svc.createCategory(tid, req.account_id, req.name, req.parent_id, req.sort) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.category.create", "shop_category", id, "创建分类", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
+            try ctx.okValue(.{ .id = id });
+        }
+
+        pub fn deleteCategory(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的分类 ID");
+                return;
+            };
+            self.svc.deleteCategory(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.category.delete", "shop_category", id, "删除分类", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
+            try ctx.ok("null");
+        }
+
+        pub fn createProduct(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const tid = ApiT.tenantScope(ctx, self);
+            const req = ctx.bindJson(ProductReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer {
+                ctx.allocator.free(req.name);
+                ctx.allocator.free(req.image);
+                ctx.allocator.free(req.content);
+                for (req.skus) |s| {
+                    ctx.allocator.free(s.spec_json);
+                    ctx.allocator.free(s.image);
+                }
+                ctx.allocator.free(req.skus);
+            }
+            const input = service.ProductInput{
+                .category_id = req.category_id,
+                .name = req.name,
+                .image = req.image,
+                .images = req.images,
+                .content = req.content,
+                .price = req.price,
+                .original_price = req.original_price,
+                .stock = req.stock,
+                .status = req.status,
+                .skus = req.skus,
+            };
+            const id = self.svc.createProduct(tid, req.account_id, input) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.product.create", "shop_product", id, "创建商品", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
+            try ctx.okValue(.{ .id = id });
+        }
+
+        pub fn updateProduct(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const tid = ApiT.tenantScope(ctx, self);
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的商品 ID");
+                return;
+            };
+            const req = ctx.bindJson(ProductReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer {
+                ctx.allocator.free(req.name);
+                ctx.allocator.free(req.image);
+                ctx.allocator.free(req.content);
+                for (req.skus) |s| {
+                    ctx.allocator.free(s.spec_json);
+                    ctx.allocator.free(s.image);
+                }
+                ctx.allocator.free(req.skus);
+            }
+            const input = service.ProductInput{
+                .category_id = req.category_id,
+                .name = req.name,
+                .image = req.image,
+                .images = req.images,
+                .content = req.content,
+                .price = req.price,
+                .original_price = req.original_price,
+                .stock = req.stock,
+                .status = req.status,
+                .skus = req.skus,
+            };
+            self.svc.updateProduct(tid, req.account_id, id, input) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.product.update", "shop_product", id, "更新商品", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
+            try ctx.ok("null");
+        }
+
+        pub fn deleteProduct(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的商品 ID");
+                return;
+            };
+            self.svc.deleteProduct(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.product.delete", "shop_product", id, "删除商品", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
+            try ctx.ok("null");
+        }
+
+        /// 管理端商品列表（含下架，不要求 account_id）。
+        pub fn adminProducts(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const tid = ApiT.tenantScope(ctx, self);
+            const account_id = ctx.queryInt(i64, "account_id", 0);
+            const category_id = ctx.queryInt(i64, "category_id", 0);
+            const keyword = ctx.query.get("keyword") orelse "";
+            // -1 = 全部，管理端可通过 status=0/1 按下架/上架筛选。
+            const status = ctx.queryInt(i64, "status", -1);
+            const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
+            var result = self.svc.listProducts(params.page, params.page_size, tid, account_id, category_id, keyword, status) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            defer result.free(self.svc.allocator);
+            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, result.items, ProductDto, toProductDto);
+            try zigmodu.http.sendPaged(ctx, dtos, @intCast(result.total), params, .ruoyi);
+        }
+    };
+}

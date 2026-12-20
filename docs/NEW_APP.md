@@ -5,22 +5,24 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
 
 | 概念 | 例子 | 在哪 |
 |---|---|---|
-| App（商品 / 订阅单元） | `shop`、`coupon` | `src/modules/apps/builtin/<slug>.zig` 描述符 + `app_plan/app_subscription/app_receipt` |
+| App（商品 / 订阅单元） | `shop`、`coupon` | `src/apps/<slug>/app.zig` 描述符 + `app_plan/app_subscription/app_receipt` |
 | app module（可开关 / 可授权） | `shop.content`、`shop.catalog` | `RouteMeta.module`（host_module）+ `plan.modules` + module gate |
-| zmodu module（编译期代码） | `src/modules/shop` | `Module.info` / `dependencies` |
+| zmodu module（编译期代码） | `src/apps/shop` | `Module.info` / `dependencies` |
 
 命名约定：单模块 App `host_module = <slug>`；多模块 `<slug>.<sub>`；一个 host_module 只属于一个 App；
 权限码 `{slug}:{module}:{action}`。
 
 ## 步骤
 
-1. **代码**：`src/modules/<slug>/`（zmodu module；`module.zig` info.name + `api.zig` routes 的
+1. **代码**：`src/apps/<slug>/`（zmodu module；`module.zig` info.name + `api.zig` routes 的
    `.module`/`module_name` = 上面约定的 host_module）。多 app-module 的按子域分目录（见 shop）。
-2. **注册 module**：`src/main.zig` 的 module 列表 + `Module.info.dependencies`（跨 App 只能走依赖 service / 事件）。
-3. **描述符**：新建 `src/modules/apps/builtin/<slug>.zig`：
+   App → core 引用走门面 `src/apps/core.zig`：`@import("../core.zig").user.service`（域内深一级文件
+   用 `../../core.zig`）；App → 兄弟 App 仍相对路径（`../coupon/service.zig`）。详见 `src/apps/README.md`。
+2. **注册 module**：`src/main.zig` 的 module 列表（`@import("apps/<slug>/root.zig")`）+ `Module.info.dependencies`（跨 App 只能走依赖 service / 事件）。
+3. **描述符**：新建 `src/apps/<slug>/app.zig`：
 
    ```zig
-   const types = @import("types.zig");
+   const types = @import("../types.zig");
 
    pub const app: types.BuiltinApp = .{
        .slug = "coupon",
@@ -31,9 +33,9 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
    };
    ```
 
-   然后在 `src/modules/apps/builtin.zig` 的 `all` 里加上 `coupon.app`。
+   然后在 `src/apps/registry.zig` 的 `all` 里加上 `coupon.app`。
 4. **不变量**：`zig build test`（builtin 里 uniqueness 检查）+ `python3 scripts/check_builtin_apps.py`
-   （route catalog ↔ registry；CI 也跑）。它会检查 slug==文件名、host_module 唯一、
+   （route catalog ↔ registry；CI 也跑）。它会检查 slug==目录名、host_module 唯一、
    host_module 能在 `api.zig` 路由里找到、api.zig 的 `.module` 字面量都有主人。
 5. **闸门**：未订阅 → 402 → `POST /api/v1/apps/<slug>/subscribe {"plan_code":"legacy"}` → 200 →
    `POST /api/v1/modules` 注册 + 停用 → 403 → 恢复 200。

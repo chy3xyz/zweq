@@ -56,11 +56,11 @@ const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const fan_auth = @import("../../middleware/fan_auth.zig");
 const user_svc = @import("../user/service.zig");
-const checkin_svc = @import("../checkin/service.zig");
-const vote_svc = @import("../vote/service.zig");
-const seckill_svc = @import("../seckill/service.zig");
-const member_card_svc = @import("../member_card/service.zig");
-const distribution_svc = @import("../distribution/service.zig");
+const checkin_svc = @import("../../apps/checkin/service.zig");
+const vote_svc = @import("../../apps/vote/service.zig");
+const seckill_svc = @import("../../apps/seckill/service.zig");
+const member_card_svc = @import("../../apps/member_card/service.zig");
+const distribution_svc = @import("../../apps/distribution/service.zig");
 const module_svc = @import("../module/service.zig");
 const db_error = @import("../../middleware/db_error.zig");
 

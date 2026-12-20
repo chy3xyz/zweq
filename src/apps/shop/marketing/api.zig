@@ -1,0 +1,269 @@
+//! 营销域处理器：余额套餐/拼团/邀请有礼（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
+const std = @import("std");
+const zigmodu = @import("zmodu");
+const http = zigmodu.http;
+const mw = @import("../../core.zig").middleware.auth;
+const mw_rate = @import("../../core.zig").middleware.rate_limit;
+const user_svc = @import("../../core.zig").user.service;
+const audit_svc = @import("../../core.zig").audit.service;
+const member_persist = @import("../../core.zig").member.persistence;
+const setting_store_mod = @import("../../core.zig").setting.persistence;
+const payment_service = @import("../../core.zig").payment.service;
+const service = @import("../service.zig");
+
+// DTO / toXxxDto 映射器在本域 model.zig（经 dto 并回同名作用域）。
+const dto = @import("model.zig");
+const db_error = @import("../../core.zig").middleware.db_error;
+const PlanReq = dto.PlanReq;
+const RechargeReq = dto.RechargeReq;
+const PlanDto = dto.PlanDto;
+const toPlanDto = dto.toPlanDto;
+const GrouponReq = dto.GrouponReq;
+const GrouponOpenReq = dto.GrouponOpenReq;
+const GrouponJoinReq = dto.GrouponJoinReq;
+const GrouponDto = dto.GrouponDto;
+const toGrouponDto = dto.toGrouponDto;
+const InviteGiftReq = dto.InviteGiftReq;
+const InviteBindReq = dto.InviteBindReq;
+const InviteGiftDto = dto.InviteGiftDto;
+const toInviteGiftDto = dto.toInviteGiftDto;
+
+/// 混入宿主：对宿主成员（setAuditActor / requireAdmin / tenantScope /
+/// cOpenid）的跨文件调用已改写为 ApiT.xxx 形式。
+pub fn Mixin(comptime ApiT: type) type {
+    return struct {
+        const Self = ApiT;
+
+        pub fn planList(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const account_id = ctx.queryInt(i64, "account_id", 0);
+            const rows = self.svc.listBalancePlans(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            defer {
+                for (rows) |r| r.free(self.svc.allocator);
+                if (rows.len > 0) self.svc.allocator.free(rows);
+            }
+            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, rows, PlanDto, toPlanDto);
+            try ctx.okValue(dtos);
+        }
+
+        pub fn planRecharge(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的套餐 ID");
+                return;
+            };
+            const req = ctx.bindJson(RechargeReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.openid);
+            self.svc.rechargePlan(tid, req.account_id, req.openid, id) catch |err| {
+                const msg = switch (err) {
+                    error.NotFound => "套餐不存在",
+                    else => @errorName(err),
+                };
+                try ctx.sendErrorResponse(400, 400, msg);
+                return;
+            };
+            try ctx.ok("null");
+        }
+
+        pub fn planCreate(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const tid = ApiT.tenantScope(ctx, self);
+            const req = ctx.bindJson(PlanReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.name);
+            const id = self.svc.createBalancePlan(tid, req.account_id, req.name, req.amount, req.bonus) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.plan.create", "shop_balance_plan", id, "创建储值套餐", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
+            try ctx.okValue(.{ .id = id });
+        }
+
+        pub fn planDelete(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的套餐 ID");
+                return;
+            };
+            self.svc.deleteBalancePlan(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.plan.delete", "shop_balance_plan", id, "删除套餐", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
+            try ctx.ok("null");
+        }
+
+        pub fn grouponList(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const account_id = ctx.queryInt(i64, "account_id", 0);
+            const rows = self.svc.listGroupons(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            defer {
+                for (rows) |r| r.free(self.svc.allocator);
+                if (rows.len > 0) self.svc.allocator.free(rows);
+            }
+            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, rows, GrouponDto, toGrouponDto);
+            try ctx.okValue(dtos);
+        }
+
+        pub fn grouponCreate(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const tid = ApiT.tenantScope(ctx, self);
+            const req = ctx.bindJson(GrouponReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            const id = self.svc.createGroupon(tid, req.account_id, req.product_id, req.group_price, req.group_size, req.start_at, req.end_at) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.groupon.create", "shop_groupon", id, "创建拼团", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
+            try ctx.okValue(.{ .id = id });
+        }
+
+        pub fn grouponOpen(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的拼团 ID");
+                return;
+            };
+            const req = ctx.bindJson(GrouponOpenReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.openid);
+            const team_id = self.svc.openGroupon(tid, req.account_id, req.openid, req.address_id, id, req.sku_id) catch |err| {
+                const msg = switch (err) {
+                    error.OutOfStock => "库存不足",
+                    else => @errorName(err),
+                };
+                try ctx.sendErrorResponse(400, 400, msg);
+                return;
+            };
+            try ctx.okValue(.{ .team_id = team_id });
+        }
+
+        pub fn grouponJoin(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的团 ID");
+                return;
+            };
+            const req = ctx.bindJson(GrouponJoinReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.openid);
+            const order_id = self.svc.joinGroupon(tid, req.account_id, req.openid, req.address_id, id, req.sku_id) catch |err| {
+                const msg = switch (err) {
+                    error.OutOfStock => "库存不足",
+                    error.InvalidInput => "拼团已结束",
+                    else => @errorName(err),
+                };
+                try ctx.sendErrorResponse(400, 400, msg);
+                return;
+            };
+            try ctx.okValue(.{ .order_id = order_id });
+        }
+
+        pub fn inviteGifts(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const account_id = ctx.queryInt(i64, "account_id", 0);
+            const rows = self.svc.listInviteGifts(tid, account_id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            defer {
+                for (rows) |r| r.free(self.svc.allocator);
+                if (rows.len > 0) self.svc.allocator.free(rows);
+            }
+            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, rows, InviteGiftDto, toInviteGiftDto);
+            try ctx.okValue(dtos);
+        }
+
+        pub fn inviteBind(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const req = ctx.bindJson(InviteBindReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer {
+                ctx.allocator.free(req.inviter_openid);
+                ctx.allocator.free(req.invitee_openid);
+            }
+            self.svc.bindInvite(tid, req.account_id, req.inviter_openid, req.invitee_openid) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            try ctx.ok("null");
+        }
+
+        pub fn inviteMy(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const tid = ApiT.tenantScope(ctx, self);
+            const openid = ctx.query.get("openid") orelse {
+                try ctx.sendErrorResponse(400, 400, "缺少 openid");
+                return;
+            };
+            const invited = self.svc.store.marketing.countInvites(tid, openid) catch 0;
+            try ctx.okValue(.{ .invited = invited, .invite_code = openid });
+        }
+
+        pub fn inviteGiftCreate(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const tid = ApiT.tenantScope(ctx, self);
+            const req = ctx.bindJson(InviteGiftReq) catch {
+                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
+                return;
+            };
+            defer ctx.allocator.free(req.reward_type);
+            const id = self.svc.createInviteGift(tid, req.account_id, req.target_count, req.reward_type, req.reward_value) catch |err| {
+                try ctx.sendErrorResponse(400, 400, @errorName(err));
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.invite_gift.create", "shop_invite_gift", id, "创建邀请奖励", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
+            try ctx.okValue(.{ .id = id });
+        }
+
+        pub fn inviteGiftDelete(ctx: *http.Context) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            try ApiT.setAuditActor(ctx, self);
+            const admin_id = ctx.userIdInt(i64) orelse return;
+            const id = ctx.paramInt(i64, "id") catch {
+                try ctx.sendErrorResponse(400, 400, "无效的奖励 ID");
+                return;
+            };
+            self.svc.deleteInviteGift(id) catch |db_err| {
+                try db_error.sendDbError(ctx, db_err);
+                return;
+            };
+            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "shop.invite_gift.delete", "shop_invite_gift", id, "删除奖励", zigmodu.http.RequestUtil.getRealIp(ctx), true, ApiT.tenantScope(ctx, self));
+            try ctx.ok("null");
+        }
+    };
+}

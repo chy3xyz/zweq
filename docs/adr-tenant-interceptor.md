@@ -91,4 +91,4 @@ While keeping option A, two cheap guards:
 - zent intercept module: `zig-pkg/zent-0.33.0-.../src/runtime/intercept.zig`
 - zent UseInterceptor: `zig-pkg/zent-0.33.0-.../src/codegen/client.zig:379`
 - Store factory: `src/main.zig:125` (`store_env.client` singleton)
-- Current pattern example: `src/modules/coupon/persistence.zig:163-178`
+- Current pattern example: `src/apps/coupon/persistence.zig:163-178`

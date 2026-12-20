@@ -818,7 +818,7 @@ payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus 
    legacy alias 转 app（`29 已实测）。
 2. 小流量租户验证 bridge / outbox / module 开关。
 3. 客户端（unimp 19 文件 + web 3 页）逐步改 /api/v1/apps/shop/x/<module>/...
-4. 关旧路由：删掉 src/modules/shop 的 routes 注册（schema 最后删）。
+4. 关旧路由：删掉 src/apps/shop 的 routes 注册（schema 最后删）。
 5. 最后：schema 删除 / 数据归档。
 
 **验收**：/api/v1/shop/* 不再落到旧 handler；shop e2e 在 app 上跑通；旧 shop:read → 新码迁移后 operator
@@ -979,7 +979,7 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
 - content：`GET /content/outlets`、`POST /content/admin/outlets`、`DELETE /content/admin/outlets/{id}`、
   `POST /content/admin/webhooks`、`GET /content/admin/webhooks`、`DELETE /content/admin/webhooks/{id}`
 
-语义照旧 host（src/modules/shop/{catalog,content}/{api,service}.zig，§48 按域拆分后路径）：
+语义照旧 host（src/apps/shop/{catalog,content}/{api,service}.zig，§48 按域拆分后路径）：
 name trim 后为空 → 400 `InvalidInput`；商品 price<0 / stock<0 → 400 `InvalidInput`；
 create → `{id}`，update / delete → `data:null`；create 未给 skus → 建一条默认 SKU
 （spec_json "[]"、image/price/stock 取商品主数据）；update 删旧 SKU 再按 skus 重建（空则默认 SKU）；
@@ -1049,11 +1049,11 @@ content 最后 2 条路由落地，content = 13/13；全 sidecar 现共 22/66（
 
 ## 40. Caddy 式 builtin App 试点：shop content + catalog（订阅 gate）
 
-平台提供的 App 回到「编译进宿主」的 Caddy 式 builtin：代码仍在 `src/modules/shop`（host handlers 原样），
+平台提供的 App 回到「编译进宿主」的 Caddy 式 builtin：代码仍在 `src/apps/shop`（host handlers 原样），
 App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门。
 
 ### builtin 注册表
-- 新文件 `src/modules/apps/builtin.zig`：`BuiltinModule{ name, host_module, title }`、
+- 新文件 `src/apps/registry.zig`：`BuiltinModule{ name, host_module, title }`、
   `BuiltinApp{ slug, name, version, description, modules, default_plan = "legacy" }`。
 - `builtin.all` 试点只有 `shop`（name 商城 / 1.0.0）：content → `shop.content`（title 内容）、
   catalog → `shop.catalog`（title 商品）。`shop.trade` / `shop.marketing` 不在注册表 → 不走订阅 gate。
@@ -1096,7 +1096,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 41. Caddy 式 builtin App 全量 10 个（订阅 gate 全覆盖）
 
-`src/modules/apps/builtin.zig` 的 builtin registry 从 1 个试点扩到 **10 个平台内置 App**：
+`src/apps/registry.zig` 的 builtin registry 从 1 个试点扩到 **10 个平台内置 App**：
 
 | slug | modules → host_module |
 |---|---|
@@ -1141,8 +1141,8 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 43. builtin App 的维护结构：一 App 一描述符 + 不变量检查 + app 日志字段
 
-- `src/modules/apps/builtin.zig` 拆成聚合器（`all` / `bySlug` / `byHostModule`）+
-  `src/modules/apps/builtin/<slug>.zig` 每个 App 一个描述符文件（`types.zig` 放类型）：
+- `src/apps/registry.zig` 拆成聚合器（`all` / `bySlug` / `byHostModule`）+
+  `src/apps/<slug>/app.zig` 每个 App 一个描述符文件（`src/apps/types.zig` 放类型）：
   shop / coupon / member_card / seckill / lucky_draw / checkin / vote / points / distribution / material。
   加新 App = 新建描述符 + 加入 `all`，不再改一坨大表。
 - `scripts/check_builtin_apps.py`（CI step「Builtin App invariants」）：
@@ -1214,17 +1214,17 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 - shop_groupon_team: activity_id ；shop_invite_record: (tenant,inviter_openid)（叠加原 unique）
 - EXPLAIN QUERY PLAN 验证：订单列表 → USING INDEX idx_shop_order_tenant_openid_at；
   管理端订单 → idx_shop_order_tenant_acct_at；商品列表 → idx_shop_product_tenant_status_at。
-- 闸门 274 PASS、e2e 71+16 不变；单测 214/214。schema 定义按域拆在 `src/modules/shop/{catalog,trade,marketing,content}/model.zig`（§48）。
+- 闸门 274 PASS、e2e 71+16 不变；单测 214/214。schema 定义按域拆在 `src/apps/shop/{catalog,trade,marketing,content}/model.zig`（§48）。
 
 
 ## 48. shop 模块按域拆分（domain-first 布局）
 
-`src/modules/shop/` 从按层分目录（`handlers/` · `service/` · `*_store.zig` · `api_dto.zig` · `rows.zig`）
+`src/apps/shop/` 从按层分目录（`handlers/` · `service/` · `*_store.zig` · `api_dto.zig` · `rows.zig`）
 重排为按域目录 + 顶层聚合，纯重构、零行为变更（路由路径 / meta.module / handler 名 / 响应形状 / schema /
 持久层方法全部逐字搬运）：
 
 ```
-src/modules/shop/
+src/apps/shop/
   module.zig   root.zig   api.zig   service.zig   model.zig   persistence.zig
   catalog/     model.zig  service.zig  persistence.zig  api.zig
   trade/       model.zig  service.zig  persistence.zig  api.zig
@@ -1252,3 +1252,53 @@ src/modules/shop/
   挂上 handler 的 `pub const`，把路由加进 `routes[]`（`meta.module` 写 `shop.<domain>`）。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、lint-size / lint-deps /
   lint-alloc / check_builtin_apps 全过。
+
+
+## 49. src/apps/ 目录 + app→core 引用门面
+
+10 个 builtin App 的 zmodu module 从 `src/modules/<slug>/` 搬到 `src/apps/<slug>/`（代码 + 描述符同目录），
+core 模块仍住 `src/modules/`（22 个）。纯移动 + import 路径重构，零行为变更。
+
+### 目录
+- `src/apps/<slug>/`：原 `src/modules/<slug>/` 的全部文件（`module.zig` / `root.zig` / `api.zig` /
+  `service.zig` / `model.zig` / `persistence.zig`；shop 仍保留 `{catalog,trade,marketing,content,shared}/`）
+  + `app.zig` = builtin App 描述符（原 `src/modules/apps/builtin/<slug>.zig`）。
+- `src/apps/types.zig`（原 `src/modules/apps/builtin/types.zig`）：`BuiltinApp` / `BuiltinModule`。
+- `src/apps/registry.zig`（原 `src/modules/apps/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
+- 兼容：`src/modules/apps/builtin.zig` 保留为 thin forwarder（再导出 `BuiltinApp` / `BuiltinModule` /
+  `all` / `bySlug` / `byHostModule`），`apps.builtin.*` 的旧引用面（service.zig / app_subscription.zig /
+  nav/admin.zig / middleware/metrics.zig / tests）不用改。
+
+### App → core 引用门面 `src/apps/core.zig`
+App 代码不再写 `../modules/<name>/…` 深路径，改为门面命名空间：
+
+```zig
+const user_svc = @import("../core.zig").user.service;       // src/apps/<slug>/*.zig
+const mw = @import("../../core.zig").middleware.auth;       // src/apps/shop/<domain>/*.zig
+const db = @import("../core.zig").db;
+```
+
+门面导出：core 模块根 `user` / `audit` / `member` / `payment` / `message` / `task` /
+`setting` / `module` / `account`；`db` / `schema`；`middleware.{auth,rate_limit,db_error}`；
+`http.url_guard`；`services.wechat_log`。
+
+- App → 兄弟 App 仍走相对路径（`../coupon/service.zig`；两边都在 src/apps 下，相对关系不变），
+  App 自有模块 coupon / member_card / distribution **不进门面**。
+- App 内部本地相对路径不变（`../model.zig` 等）。
+- 顶级引用同步：`src/main.zig`、`src/schema.zig`、`src/services/wire.zig`、`src/tests/common.zig` 的
+  `modules/<app>` → `apps/<app>`；`src/modules/app_bff/fan_*_api.zig` 的 `../<app>/` → `../../apps/<app>/`。
+
+### 门禁脚本
+- `scripts/check_module_deps.py`：扫两根 —— `src/modules` + `src/apps`（以 `module.zig` 认模块目录），
+  并把 `@import("…core.zig").<namespace>` 记成对门面导出模块的依赖（namespace → 模块名 从 core.zig 的
+  `pub const <ns> = @import("../modules/<mod>/root.zig");` 解析；`db`/`schema`/`middleware` 等非模块导出不算）。
+  也兼容 `const core = @import("…core.zig"); core.<namespace>` 别名。结果：**32 个模块（22 core + 10 apps）、
+  115 条真实依赖边**（与搬前一致）。
+- `scripts/check_builtin_apps.py`：描述符 glob 改为 `src/apps/*/app.zig`（slug == 目录名）；
+  route catalog 扫 `src/modules/*/api.zig` + `src/apps/*/api.zig` → 10 apps / 13 host_modules
+  （literal=4, module_name=33）。
+- `docs/NEW_APP.md` / `docs/ARCHITECTURE.md` 路径同步；新增 `src/apps/README.md` 说明目录与门面约定。
+
+### 闸门
+`zig build` · `zig build test --summary all` 214/214 · `zig fmt --check src` · lint-size / lint-deps /
+lint-alloc / check_builtin_apps 全过。

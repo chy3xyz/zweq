@@ -2,8 +2,8 @@
 """builtin App 不变量：builtin registry ↔ 宿主 route catalog。
 
 check_builtin_apps.py —— Caddy 式 builtin App 的维护闸：
-  - 一个 App 一个描述符文件 src/modules/apps/builtin/<slug>.zig（types.zig 除外）
-  - slug == 文件名；slug 唯一；host_module 唯一
+  - 一个 App 一个描述符文件 src/apps/<slug>/app.zig（描述符与 App 模块代码同目录）
+  - slug == 目录名；slug 唯一；host_module 唯一
   - 每个 host_module 都必须在宿主路由目录里存在：api.zig 的 `.module = "x"` 字面量
     或 module_name 常量（单模块 App 的默认）
   - 反向：api.zig 里写的 `.module = "x"` 字面量必须属于某个 builtin App（core 白名单为空）
@@ -14,14 +14,12 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BDIR = ROOT / 'src' / 'modules' / 'apps' / 'builtin'
+APPS = ROOT / 'src' / 'apps'
 
 
 def parse_descriptors():
     apps = {}
-    for f in sorted(BDIR.glob('*.zig')):
-        if f.name == 'types.zig':
-            continue
+    for f in sorted(APPS.glob('*/app.zig')):
         text = f.read_text(encoding='utf-8')
         m_slug = re.search(r'\.slug\s*=\s*"([^"]+)"', text)
         if not m_slug:
@@ -36,7 +34,10 @@ def parse_descriptors():
 def route_catalog():
     literal_modules = set()
     named_modules = set()
-    for f in sorted((ROOT / 'src' / 'modules').glob('*/api.zig')):
+    api_files = sorted((ROOT / 'src' / 'modules').glob('*/api.zig')) + sorted(
+        APPS.glob('*/api.zig')
+    )
+    for f in api_files:
         t = f.read_text(encoding='utf-8')
         literal_modules.update(re.findall(r'\.module\s*=\s*"([^"]+)"', t))
         named_modules.update(re.findall(r'\bmodule_name\s*=\s*"([^"]+)"', t))
@@ -53,8 +54,8 @@ def main() -> int:
 
     seen_host = {}
     for slug, (f, host_mods, mod_names) in apps.items():
-        if f.stem != slug:
-            errors.append(f'{f.name}: file stem != slug {slug!r}')
+        if f.parent.name != slug:
+            errors.append(f'{f}: directory != slug {slug!r}')
         if not host_mods:
             errors.append(f'{slug}: no host_module')
         if len(host_mods) != len(set(host_mods)):

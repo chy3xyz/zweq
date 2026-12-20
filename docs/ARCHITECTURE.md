@@ -26,7 +26,7 @@ Module APIs ──► Services ──► Persistence (zent client) ──► SQL
 
 ## Module layout
 
-Every domain follows the same five-file shape, imported at compile time:
+Every core domain follows the same five-file shape, imported at compile time:
 
 ```
 modules/<domain>/
@@ -36,6 +36,24 @@ modules/<domain>/
 ├── api.zig          # HTTP handlers (JWT tenant context, requireAdmin)
 └── module.zig       # lifecycle metadata & dependency wiring
 ```
+
+The 10 builtin App modules live in their own root, code and descriptor together:
+
+```
+apps/
+├── core.zig         # app → core import facade: @import("../core.zig").user.service
+├── registry.zig     # builtin App registry: all / bySlug / byHostModule
+├── types.zig        # BuiltinApp / BuiltinModule
+└── <slug>/          # shop · coupon · member_card · seckill · lucky_draw · checkin · vote ·
+                     # points · distribution · material
+    ├── app.zig      # builtin App descriptor
+    └── …            # same five-file shape as modules/<domain>/
+```
+
+App code reaches core only through `apps/core.zig` (module roots `user`/`audit`/`member`/… plus
+`db`, `schema`, `middleware`, `http`, `services`); App → sibling App stays a relative import
+(`../coupon/service.zig`). `scripts/check_module_deps.py` scans both roots and resolves facade
+imports into module dependencies. `src/apps/README.md` has the full rules.
 
 All schemas are aggregated in `src/schema.zig` into small graphs (to stay under
 zent's comptime branch quota), then merged into one `Client` — a single type-safe
@@ -53,8 +71,8 @@ because zmodu's startup validation (missing-dependency / cycle detection)
 only sees the declared graph: while 28 of 31 modules declared `&.{}` the
 validator was toothless and a real dependency cycle would have booted fine.
 
-**Real graph** (2026-09, 31 modules / 107 edges, source of truth = the lint
-script):
+**Real graph** (2026-09 baseline; current: 32 modules — 22 core + 10 apps — / 115
+edges, source of truth = the lint script):
 
 ```
 audit        → (leaf, everyone else imports it for the admin trail)
