@@ -798,6 +798,11 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
 
 ## 31. 切换清单：停用旧 shop 路由（待执行 —— 前置还未齐）
 
+> **已作废（superseded）**：Caddy 式 builtin App 方案（`40 起）取代了本节的 sidecar 切换路线：
+> apps/shop 已删，旧 /api/v1/shop/* 直接落宿主 shop 路由，前面是 builtin 订阅 gate + plan.modules + module gate。
+> 本节仅作为历史记录保留。
+
+
 前置已就绪：G1/G3/G4/G4b/G5、bridge（audit/setting/user/member.fan/task.enqueue +
 payment.wallet/coupon.userlist/member_card.view/distribution.get）、event bus + 同事务 outbox。
 
@@ -1191,3 +1196,22 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
   取消 shop 订阅 → 商品管理消失（优惠券仍在）；重新订阅 → 回来。**274 PASS**（+3）。
 - 至此 Caddy 式 builtin App 的闭环：订阅 gate(402) → plan.modules(403) → module gate(403)
   → nav/menus → logs app 字段 → metrics app label。
+
+
+## 47. shop 索引优化（zent schema .indexes）
+
+原来 shop 19 张表只有 2 个唯一索引（invite_record / pickup_guard）。按热查询补 **30 个命名索引
+（18 个 schema）**，走 zent schema 的 `.indexes`（自动迁移建索引；e2e 库验证 30 个都在）：
+
+- shop_order: (tenant,openid,created_at) · (tenant,account,created_at) · (tenant,status) ·
+  (tenant,client_trade_no) · (tenant,pickup_code)
+- shop_order_product: order_id · product_id ；shop_refund: (tenant,order_id) · (tenant,openid)
+- shop_comment: (tenant,product_id) · order_product_id ；shop_favorite: (tenant,openid) · product_id
+- shop_cart / shop_address: (tenant,openid) · (tenant,account_id)
+- shop_product: (tenant,status,created_at) · (tenant,category_id) · (tenant,account_id) ；sku: product_id
+- shop_category / shop_outlet / shop_balance_plan / shop_groupon / shop_invite_gift: (tenant,account_id)
+- shop_article: (tenant,status,created_at) ；shop_webhook: (tenant,account_id)
+- shop_groupon_team: activity_id ；shop_invite_record: (tenant,inviter_openid)（叠加原 unique）
+- EXPLAIN QUERY PLAN 验证：订单列表 → USING INDEX idx_shop_order_tenant_openid_at；
+  管理端订单 → idx_shop_order_tenant_acct_at；商品列表 → idx_shop_product_tenant_status_at。
+- 闸门 274 PASS、e2e 71+16 不变；单测 214/214。

@@ -17,6 +17,9 @@ pub const ShopCategory = Schema("ShopCategory", .{
         field.Int("parent_id").Default(0),
         field.Int("sort").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_shop_category_tenant_account", &.{ "tenant_id", "account_id" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -36,6 +39,11 @@ pub const ShopProduct = Schema("ShopProduct", .{
         field.Int("sales").Default(0),
         field.Int("status").Default(1),
     },
+    .indexes = &.{
+        index.Named("idx_shop_product_tenant_status_at", &.{ "tenant_id", "status", "created_at" }),
+        index.Named("idx_shop_product_tenant_category", &.{ "tenant_id", "category_id" }),
+        index.Named("idx_shop_product_tenant_account", &.{ "tenant_id", "account_id" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -50,6 +58,9 @@ pub const ShopProductSku = Schema("ShopProductSku", .{
         field.Decimal("price").Default("0"),
         field.Int("stock").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_shop_product_sku_product", &.{"product_id"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -62,6 +73,10 @@ pub const ShopCart = Schema("ShopCart", .{
         field.Int("product_id"),
         field.Int("sku_id"),
         field.Int("quantity").Default(1),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_cart_tenant_openid", &.{ "tenant_id", "openid" }),
+        index.Named("idx_shop_cart_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -77,6 +92,10 @@ pub const ShopAddress = Schema("ShopAddress", .{
         field.String("region"),
         field.String("detail"),
         field.Int("is_default").Default(0),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_address_tenant_openid", &.{ "tenant_id", "openid" }),
+        index.Named("idx_shop_address_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -104,6 +123,13 @@ pub const ShopOrder = Schema("ShopOrder", .{
         // 拼团：groupon_team_id>0 表示拼团订单
         field.Int("groupon_team_id").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_shop_order_tenant_openid_at", &.{ "tenant_id", "openid", "created_at" }),
+        index.Named("idx_shop_order_tenant_acct_at", &.{ "tenant_id", "account_id", "created_at" }),
+        index.Named("idx_shop_order_tenant_status", &.{ "tenant_id", "status" }),
+        index.Named("idx_shop_order_tenant_client_trade", &.{ "tenant_id", "client_trade_no" }),
+        index.Named("idx_shop_order_tenant_pickup_code", &.{ "tenant_id", "pickup_code" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -121,6 +147,10 @@ pub const ShopOrderProduct = Schema("ShopOrderProduct", .{
         field.Decimal("price").Default("0"),
         field.Int("quantity").Default(1),
     },
+    .indexes = &.{
+        index.Named("idx_shop_order_product_order", &.{"order_id"}),
+        index.Named("idx_shop_order_product_product", &.{"product_id"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -134,6 +164,10 @@ pub const ShopRefund = Schema("ShopRefund", .{
         field.String("reason"),
         field.Decimal("amount").Default("0"),
         field.Int("status").Default(0),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_refund_tenant_order", &.{ "tenant_id", "order_id" }),
+        index.Named("idx_shop_refund_tenant_openid", &.{ "tenant_id", "openid" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -149,6 +183,10 @@ pub const ShopComment = Schema("ShopComment", .{
         field.Int("star").Default(5),
         field.String("content").Default(""),
     },
+    .indexes = &.{
+        index.Named("idx_shop_comment_tenant_product", &.{ "tenant_id", "product_id" }),
+        index.Named("idx_shop_comment_order_product", &.{"order_product_id"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -159,6 +197,10 @@ pub const ShopFavorite = Schema("ShopFavorite", .{
         field.Int("account_id"),
         field.String("openid"),
         field.Int("product_id"),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_favorite_tenant_openid", &.{ "tenant_id", "openid" }),
+        index.Named("idx_shop_favorite_product", &.{"product_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -173,6 +215,9 @@ pub const ShopOutlet = Schema("ShopOutlet", .{
         field.String("mobile").Default(""),
         field.Int("status").Default(1),
     },
+    .indexes = &.{
+        index.Named("idx_shop_outlet_tenant_account", &.{ "tenant_id", "account_id" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -185,6 +230,9 @@ pub const ShopBalancePlan = Schema("ShopBalancePlan", .{
         field.Decimal("amount").Default("0"),
         field.Decimal("bonus").Default("0"),
         field.Int("status").Default(1),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_balance_plan_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -201,6 +249,9 @@ pub const ShopGroupon = Schema("ShopGroupon", .{
         field.Int("end_at").Default(0),
         field.Int("status").Default(1),
     },
+    .indexes = &.{
+        index.Named("idx_shop_groupon_tenant_account", &.{ "tenant_id", "account_id" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -214,6 +265,9 @@ pub const ShopGrouponTeam = Schema("ShopGrouponTeam", .{
         field.Int("current").Default(1),
         field.Int("status").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_shop_groupon_team_activity", &.{"activity_id"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -226,6 +280,9 @@ pub const ShopInviteGift = Schema("ShopInviteGift", .{
         field.String("reward_type").Default("points"), // points | coupon
         field.Int("reward_value").Default(0),
         field.Int("status").Default(1),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_invite_gift_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -242,6 +299,7 @@ pub const ShopInviteRecord = Schema("ShopInviteRecord", .{
     },
     .indexes = &.{
         index.Fields(&.{ "tenant_id", "invitee_openid" }).Unique(),
+        index.Named("idx_shop_invite_record_inviter", &.{ "tenant_id", "inviter_openid" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -254,6 +312,9 @@ pub const ShopArticle = Schema("ShopArticle", .{
         field.String("title"),
         field.String("content").Default(""),
         field.Int("status").Default(1),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_article_tenant_status_at", &.{ "tenant_id", "status", "created_at" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -283,6 +344,9 @@ pub const ShopWebhook = Schema("ShopWebhook", .{
         field.String("url"),
         field.String("events").Default("order.paid"), // 逗号分隔
         field.Int("status").Default(1),
+    },
+    .indexes = &.{
+        index.Named("idx_shop_webhook_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
