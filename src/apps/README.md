@@ -38,3 +38,5 @@ src/apps/
 
 描述符不变量由 `scripts/check_builtin_apps.py` 守：slug == 目录名、host_module 唯一、
 host_module 必须能在 `api.zig` 路由目录（`src/modules/*/api.zig` + `src/apps/*/api.zig`）找到。
+
+新 App 骨架：`python3 scripts/new_app.py <slug> "<显示名>"` 生成 7 个文件 + `.scaffold` 草稿标记（不自动注册；接线 checklist 见 docs/APP_PLATFORM.md §55）。
