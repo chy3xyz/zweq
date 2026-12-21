@@ -87,6 +87,16 @@ pub fn openMemory(allocator: std.mem.Allocator) !db_mod.StoreEnv(schema.infos, a
 }
 
 /// Real Postgres store（测试用，需 `ZWEQ_TEST_PG_CONNINFO` 环境变量）。
+///
+/// zent 0.99.5 起 statement_cache 默认开；HeliosDB Nano（PG-wire 兼容服务器）不支持
+/// `DEALLOCATE` → CI 的 pg-wire job 设 `ZENT_POOL_STATEMENT_CACHE=false`（这里的 `open`
+/// 原本传 `.{}` PoolEnv，env 读不到）。其它环境不设 → 走默认（缓存开）。
 pub fn openPostgres(allocator: std.mem.Allocator, conninfo: []const u8) !db_mod.StoreEnv(schema.infos, all_infos) {
-    return db_mod.StoreEnv(schema.infos, all_infos).open(allocator, .postgres, conninfo);
+    var pool_env: db_mod.PoolEnv = .{};
+    if (std.c.getenv("ZENT_POOL_STATEMENT_CACHE")) |raw| {
+        const v = std.mem.span(raw);
+        pool_env.statement_cache = !(std.mem.eql(u8, v, "0") or std.mem.eql(u8, v, "false") or
+            std.mem.eql(u8, v, "off") or std.mem.eql(u8, v, "no"));
+    }
+    return db_mod.StoreEnv(schema.infos, all_infos).openWith(allocator, .postgres, conninfo, pool_env);
 }

@@ -116,6 +116,8 @@ wait "$SRV_PID" 2>/dev/null; SRV_PID=""
 cp "$SRV_LOG" /tmp/zweq_app_gate_srv.log 2>/dev/null || true
 if grep -qi "leaked\|panic" "$SRV_LOG" 2>/dev/null; then
   bad "停机日志有 leaked/panic"; grep -ni "leaked\|panic" "$SRV_LOG" | head -5
+  echo "--- panic context（CI 排障用；下一轮可删）---"
+  grep -n -A40 -i "panic while handling request" "$SRV_LOG" | head -50 | cut -c1-300
 else
   ok "停机无泄漏 / panic"
 fi
