@@ -117,7 +117,10 @@ cp "$SRV_LOG" /tmp/zweq_app_gate_srv.log 2>/dev/null || true
 if grep -qi "leaked\|panic" "$SRV_LOG" 2>/dev/null; then
   bad "停机日志有 leaked/panic"; grep -ni "leaked\|panic" "$SRV_LOG" | head -5
   echo "--- panic context（CI 排障用；下一轮可删）---"
-  grep -n -A40 -i "panic while handling request" "$SRV_LOG" | head -50 | cut -c1-300
+  PANIC_LINE=$(grep -n -i 'panic_hook\.zig' "$SRV_LOG" | head -1 | cut -d: -f1)
+  if [ -n "$PANIC_LINE" ]; then
+    sed -n "$((PANIC_LINE - 15)),$((PANIC_LINE + 25))p" "$SRV_LOG" | cut -c1-300
+  fi
 else
   ok "停机无泄漏 / panic"
 fi
