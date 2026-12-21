@@ -326,6 +326,8 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
         bridge: ?*PoolBridge = null,
         /// 本池最终生效的参数（`maintainPool` 的 idle 上限取自这里）。
         tuning: PoolTuning = undefined,
+        /// 请求级 lease 的代理 driver 状态（见文件尾 LeaseScope / LeaseRouter）。
+        lease_router: ?*LeaseRouter = null,
         client: zent.codegen.client.Client(ClientInfos),
 
         const Self = @This();
@@ -487,10 +489,11 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
                     inline for (MigrateGroups) |gi| {
                         try zent.sql_schema.migrateSchema(allocator, conn.asDriver(), gi);
                     }
-                    const d = pool.asDriver();
                     self.sqlite_ctx = ctx;
                     self.sqlite_pool = pool;
-                    self.client = zent.codegen.client.makeClient(ClientInfos, allocator, d);
+                    self.lease_router = try allocator.create(LeaseRouter);
+                    self.lease_router.?.* = .{ .kind = kind, .fallback = pool.asDriver(), .sqlite_pool = pool, .query_timeout_ms = tuning.query_timeout_ms, .slow_query_threshold_ms = tuning.slow_query_threshold_ms };
+                    self.client = zent.codegen.client.makeClient(ClientInfos, allocator, self.lease_router.?.routerDriver());
                 },
                 .postgres => {
                     // PG 连接池（mutex + borrow）：每查询独占连接，多线程安全。
@@ -529,10 +532,11 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
                     inline for (MigrateGroups) |gi| {
                         try zent.sql_schema.migrateSchema(allocator, conn.asDriver(), gi);
                     }
-                    const d = pool.asDriver();
                     self.pg_ctx = ctx;
                     self.pg_pool = pool;
-                    self.client = zent.codegen.client.makeClient(ClientInfos, allocator, d);
+                    self.lease_router = try allocator.create(LeaseRouter);
+                    self.lease_router.?.* = .{ .kind = kind, .fallback = pool.asDriver(), .pg_pool = pool, .query_timeout_ms = tuning.query_timeout_ms, .slow_query_threshold_ms = tuning.slow_query_threshold_ms };
+                    self.client = zent.codegen.client.makeClient(ClientInfos, allocator, self.lease_router.?.routerDriver());
                 },
             }
             return self;
@@ -566,7 +570,215 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
             // 桥在池之后回收：池活着期间它的回调仍可能读桥（deinit 本身不触发
             // 回调，但顺序上先池后桥才不会留下悬空 context）。
             if (self.bridge) |b| self.allocator.destroy(b);
+            if (self.lease_router) |r| self.allocator.destroy(r);
             self.* = undefined;
         }
     };
 }
+
+// ── 请求级连接租约（zent 0.99.5 pool.lease()）─────────────────────────────
+//
+// `asDriver()` 每执行一条语句都要 borrow → ping → release 一次；一个请求常有
+// 5 次左右的 DB 借出（token_version 校验、权限码、业务查询…）。zent 0.99.5 的
+// `pool.lease()` 让请求只借一次连接、整请求复用（prepared-statement cache 也
+// 一直热着）。
+//
+// 接线：
+//   - HTTP 中间件（src/middleware/db_lease.zig，挂在 dbErrorGate 之后）每请求
+//     `beginLeaseScope` / `endLeaseScope`（defer）。
+//   - StoreEnv 给 zent client 装的是 LeaseRouter 代理 driver：每次调用看
+//     threadlocal scope 里有没有已租到的 driver —— 有就路由过去；没有
+//     （非请求线程 / 单测 / 启动迁移）就退回 `pool.asDriver()`（旧行为）。
+//   - scope 建立时**不借**连接：第一次 DB 操作才 `borrowCtx(ctx)`（请求
+//     deadline 仍参与池等待）；之后整请求用同一条连接，请求结束 release。
+//   - 用 threadlocal 的前提：std.Io.Threaded 的 concurrent task 在同一个 OS
+//     线程上跑到完成（阻塞 IO，不挂起、不迁移）。换 io 运行时需重新评估。
+
+pub const LeaseScope = struct {
+    sqlite_lease: ?SqlitePool.Lease = null,
+    pg_lease: ?PgPool.Lease = null,
+    /// 已租到的 driver 视图（没租之前为 null）；同一请求里稳定。
+    driver: ?zent.sql_driver.Driver = null,
+    prev: ?*LeaseScope = null,
+};
+
+threadlocal var tl_lease_scope: ?*LeaseScope = null;
+
+/// 由 HTTP 中间件在请求开始调用（scope 放栈上，defer endLeaseScope）。
+/// 只是挂上 threadlocal 标记；连接在第一次 DB 操作时才借出。
+pub fn beginLeaseScope(scope: *LeaseScope) void {
+    scope.* = .{ .prev = tl_lease_scope };
+    tl_lease_scope = scope;
+}
+
+/// 请求结束（含错误路径）：归还已借连接，恢复外层 scope。
+pub fn endLeaseScope(scope: *LeaseScope) void {
+    if (scope.sqlite_lease) |*l| l.release();
+    if (scope.pg_lease) |*l| l.release();
+    scope.sqlite_lease = null;
+    scope.pg_lease = null;
+    scope.driver = null;
+    if (tl_lease_scope == scope) tl_lease_scope = scope.prev;
+}
+
+/// 当前线程是否在请求 lease 作用域内（诊断/测试用）。
+pub fn inLeaseScope() bool {
+    return tl_lease_scope != null;
+}
+
+const LeaseRouter = struct {
+    kind: DriverKind,
+    /// 没有 lease scope 时用的 driver：pool.asDriver()（每语句借还）。
+    fallback: zent.sql_driver.Driver,
+    sqlite_pool: ?*SqlitePool = null,
+    pg_pool: ?*PgPool = null,
+    query_timeout_ms: ?u32 = null,
+    slow_query_threshold_ms: u32 = 0,
+
+    fn routerDriver(self: *LeaseRouter) zent.sql_driver.Driver {
+        return .{ .ptr = self, .vtable = &lease_router_vtable };
+    }
+
+    fn leased(self: *LeaseRouter) ?zent.sql_driver.Driver {
+        _ = self;
+        const s = tl_lease_scope orelse return null;
+        return s.driver;
+    }
+
+    /// 本请求要用的 driver：scope 里已租 → 用它；scope 里没租 → 现在借
+    ///（borrowCtx 带请求 deadline，池等待仍受预算约束）；不在 scope（非请求
+    /// 线程 / 单测 / 启动迁移）→ 退回 pool.asDriver()（旧行为）。
+    fn acquire(self: *LeaseRouter, ctx: ?*const zent.sql_driver.ExecutionContext) zent.sql_driver.Error!zent.sql_driver.Driver {
+        const s = tl_lease_scope orelse return self.fallback;
+        if (s.driver) |d| return d;
+        switch (self.kind) {
+            .sqlite => {
+                const p = self.sqlite_pool orelse return self.fallback;
+                const conn = try p.borrowCtx(ctx);
+                s.sqlite_lease = .{ .pool = p, .conn = conn };
+                s.driver = conn.asDriver();
+                return s.driver.?;
+            },
+            .postgres => {
+                const p = self.pg_pool orelse return self.fallback;
+                const conn = try p.borrowCtx(ctx);
+                s.pg_lease = .{ .pool = p, .conn = conn };
+                s.driver = conn.asDriver();
+                return s.driver.?;
+            },
+        }
+    }
+
+    /// 同池 driver 的 mergeExecutionContext：显式 deadline 优先；
+    /// 否则用配置的 query_timeout_ms 兜底。
+    fn mergeContext(self: *LeaseRouter, ctx: ?*const zent.sql_driver.ExecutionContext) zent.sql_driver.ExecutionContext {
+        var merged: zent.sql_driver.ExecutionContext = .{};
+        if (ctx) |cx| merged.deadline_ns = cx.deadline_ns;
+        if (merged.deadline_ns == null) {
+            if (self.query_timeout_ms) |ms| {
+                merged.deadline_ns = zent.sql_driver.monotonicNs() + @as(i64, ms) * std.time.ns_per_ms;
+            }
+        }
+        return merged;
+    }
+};
+
+fn leaseRouterExec(ptr: *anyopaque, ctx: ?*const zent.sql_driver.ExecutionContext, query_sql: []const u8, args: []const zent.sql.Value) zent.sql_driver.Error!zent.sql_driver.Result {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    if (tl_lease_scope == null) return self.fallback.vtable.exec(self.fallback.ptr, ctx, query_sql, args);
+    var merged = self.mergeContext(ctx);
+    const ctx_ptr: ?*const zent.sql_driver.ExecutionContext = if (merged.deadline_ns != null) &merged else null;
+    const d = try self.acquire(ctx_ptr);
+    if (self.slow_query_threshold_ms > 0) {
+        const start = zent.sql_driver.monotonicNs();
+        const result = d.vtable.exec(d.ptr, ctx_ptr, query_sql, args);
+        const elapsed_ms: i64 = @divTrunc(zent.sql_driver.monotonicNs() - start, std.time.ns_per_ms);
+        if (elapsed_ms >= 0 and @as(u64, @intCast(elapsed_ms)) >= self.slow_query_threshold_ms) {
+            onSlowQuery(null, query_sql, @intCast(elapsed_ms));
+        }
+        return result;
+    }
+    return d.vtable.exec(d.ptr, ctx_ptr, query_sql, args);
+}
+
+fn leaseRouterQuery(ptr: *anyopaque, ctx: ?*const zent.sql_driver.ExecutionContext, query_sql: []const u8, args: []const zent.sql.Value) zent.sql_driver.Error!zent.sql_driver.Rows {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    if (tl_lease_scope == null) return self.fallback.vtable.query(self.fallback.ptr, ctx, query_sql, args);
+    var merged = self.mergeContext(ctx);
+    const ctx_ptr: ?*const zent.sql_driver.ExecutionContext = if (merged.deadline_ns != null) &merged else null;
+    const d = try self.acquire(ctx_ptr);
+    if (self.slow_query_threshold_ms > 0) {
+        const start = zent.sql_driver.monotonicNs();
+        const result = d.vtable.query(d.ptr, ctx_ptr, query_sql, args);
+        const elapsed_ms: i64 = @divTrunc(zent.sql_driver.monotonicNs() - start, std.time.ns_per_ms);
+        if (elapsed_ms >= 0 and @as(u64, @intCast(elapsed_ms)) >= self.slow_query_threshold_ms) {
+            onSlowQuery(null, query_sql, @intCast(elapsed_ms));
+        }
+        return result;
+    }
+    return d.vtable.query(d.ptr, ctx_ptr, query_sql, args);
+}
+
+fn leaseRouterPrepareCheck(ptr: *anyopaque, allocator: std.mem.Allocator, sql_text: []const u8, args: []const zent.sql.Value, out: *zent.sql_driver.CheckReport) zent.sql_driver.Error!void {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    const d = self.leased() orelse self.fallback;
+    return d.prepareCheck(allocator, sql_text, args, out);
+}
+
+fn leaseRouterBeginTx(ptr: *anyopaque) zent.sql_driver.Error!zent.sql_driver.Tx {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    const d = try self.acquire(null);
+    return d.beginTx();
+}
+
+fn leaseRouterBeginTxCtx(ptr: *anyopaque, ctx: ?*const zent.sql_driver.ExecutionContext) zent.sql_driver.Error!zent.sql_driver.Tx {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    const d = try self.acquire(ctx);
+    return d.beginTxCtx(ctx);
+}
+
+fn leaseRouterBeginSavepoint(ptr: *anyopaque, name: []const u8) zent.sql_driver.Error!zent.sql_driver.Tx {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    const d = self.leased() orelse self.fallback;
+    return d.beginSavepoint(name);
+}
+
+fn leaseRouterClose(ptr: *anyopaque) void {
+    // 代理的 close 是 no-op：池的 deinit 走 StoreEnv.deinit，不经过 driver。
+    _ = ptr;
+}
+
+fn leaseRouterDialect(ptr: *anyopaque) zent.sql_dialect.Dialect {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    const d = self.leased() orelse self.fallback;
+    return d.dialect();
+}
+
+fn leaseRouterPing(ptr: *anyopaque) zent.sql_driver.Error!void {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    const d = self.leased() orelse self.fallback;
+    return d.ping();
+}
+
+fn leaseRouterInTransaction(ptr: *anyopaque) bool {
+    const self: *LeaseRouter = @ptrCast(@alignCast(ptr));
+    if (tl_lease_scope) |s| {
+        if (s.driver) |d| return d.inTransaction();
+        // scope 里还没租连接 → 本请求尚未开始事务。
+        return false;
+    }
+    return self.fallback.inTransaction();
+}
+
+const lease_router_vtable = zent.sql_driver.Driver.VTable{
+    .exec = leaseRouterExec,
+    .query = leaseRouterQuery,
+    .prepareCheck = leaseRouterPrepareCheck,
+    .beginTx = leaseRouterBeginTx,
+    .beginTxCtx = leaseRouterBeginTxCtx,
+    .beginSavepoint = leaseRouterBeginSavepoint,
+    .close = leaseRouterClose,
+    .dialect = leaseRouterDialect,
+    .ping = leaseRouterPing,
+    .inTransaction = leaseRouterInTransaction,
+};

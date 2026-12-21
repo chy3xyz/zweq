@@ -16,6 +16,9 @@ pub const Config = struct {
     /// budgetGate 中间件直通：不再预算耗尽即 408，也不再在下游错误且
     /// 预算耗尽时把 500 改判成 408（zent 入口仍携带 deadline，属无副作用）。
     request_budget_enabled: bool = true,
+    /// 请求级 DB lease（ZWEQ_DB_LEASE，默认开）：整请求复用一条池连接（zent 0.99.5
+    /// pool.lease()）。关掉 → 每语句借还（旧行为：池竞争多，但请求不会长期占住连接）。
+    db_lease_enabled: bool = true,
     /// 部署环境（ZWEQ_ENV）。设为 "production" 时即使 sqlite 也启用生产
     /// fail-closed（JWT/CORS 强制显式配置 + 密钥强度检查）。
     zweq_env: []const u8 = "development",

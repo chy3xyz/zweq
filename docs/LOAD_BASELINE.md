@@ -147,3 +147,25 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
   （唯一的会话级状态是迁移期 advisory lock，已在 release 前显式 unlock），故 `poolOptions`
   显式 `reset_session_on_release = false`（`statement_cache` 保持新默认 true）。
 - `pool.lease()` / `PooledEnv.max_wait_ms` / `retryTx` 抖动：本仓未用，无影响。
+
+## 2026-12-21（续 4）：请求级 DB lease（zent 0.99.5 pool.lease()）
+
+- `src/db.zig`：`LeaseScope`（threadlocal，per request）+ `LeaseRouter` 代理 driver（StoreEnv 给 zent client 装的就是它）。
+- `src/middleware/db_lease.zig` 挂在 `dbErrorGate` 之后：懒借（第一次 DB 操作才 borrow，`borrowCtx` 带请求 deadline），请求结束 release；无 DB 的请求不占连接。
+- `ZWEQ_DB_LEASE=0` 可关（回到每语句借还）。`statement_timeout` 等仍由驱动按连接跟踪。
+- 实测（同机 ReleaseSmall、`/api/v1/users`、procs 4；无 lease 列是同一轮测的对照）：
+
+| 存储 | 并发 | lease rps | p50 | p90 | p99 | 无 lease：rps / p99 |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite | 8 | 9 256 | 0.57 ms | 1.43 ms | 2.71 ms | 9 247 / 2.71 |
+| SQLite | 32 | 8 710 | 0.92 ms | 15.51 ms | 20.18 ms | 8 378 / 15.38 |
+| SQLite | 64 | 8 735 | 0.91 ms | 29.51 ms | 74.25 ms | 8 434 / 32.26 |
+| SQLite | 128 | 8 766 | 0.90 ms | 41.33 ms | 232.11 ms | 8 383 / 67.60 |
+| PostgreSQL 18 | 8 | 8 883 | 0.69 ms | 1.17 ms | 1.92 ms | 8 051 / 1.51 |
+| PostgreSQL 18 | 32 | 8 461 | 1.00 ms | 15.05 ms | 19.42 ms | 8 055 / 19.96 |
+
+- 池借出：**~5.0 → 1.0 / 请求**（`zent_pool_borrow_total` 355 085 / `zweq_http_requests_total` 358 571 = 0.99）。
+- 吞吐 +4~5%（SQLite 32/64/128）、+5~10%（PG 32 / 8）；p50 明显变好（SQLite 64：5.27 → 0.91 ms）。
+- ⚠ 尾延迟：SQLite 高并发 p99 变差（64：32 → 74 ms；128：68 → 232 ms）——一个请求现在从第一次 DB 操作起就占住一条连接直到请求结束；并发 > 池大小（默认 8）时排队。PG 32 的 p99 基本不变（19.96 → 19.42）。
+  可调大 `ZENT_POOL_MAX`：SQLite 64 → p99 32.7 ms、128 → 164 ms（rps 8 302 / 7 970，略降）；或 `ZWEQ_DB_LEASE=0` 回到每语句借还（高并发 p99 更稳、吞吐略低）。
+- chaos（pool + pg）CHAOS OK；gate 274 PASS；e2e 71+16；新单测 `db lease: request scope lazily borrows one connection and releases at end`（217 tests）。

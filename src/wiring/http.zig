@@ -331,6 +331,10 @@ pub const State = struct {
         // 容量类 DB 错误 → 503（见 middleware/db_error.zig）；挂在预算闸门外面，
         // 让「预算耗尽 → 408」优先。
         try self.server.addMiddleware(db_error.dbErrorGate());
+        // 请求级 DB lease（zent 0.99.5 pool.lease()）：懒借一条连接、整请求复用。
+        // 必须紧跟在 dbErrorGate 之后：借连接失败的 503 归类要经它。
+        // ZWEQ_DB_LEASE=0 可关（回到每语句借还；高并发下 p99 更稳）。
+        if (cfg.db_lease_enabled) try self.server.addMiddleware(@import("../middleware/db_lease.zig").leaseScope());
         try self.server.addMiddleware(request_budget.budgetGate(cfg.request_budget_enabled));
         try self.server.addMiddleware(self.access_log.middleware());
         try self.server.addMiddleware(try zigmodu.http.http_middleware.cors(.{ .allow_origins = self.origins }));

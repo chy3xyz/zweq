@@ -574,3 +574,33 @@ test "task dispatcher: worker_count > 1 claims every task exactly once" {
     try std.testing.expectEqual(@as(i64, 24), counts.done);
     try std.testing.expectEqual(@as(i64, 0), counts.pending);
 }
+
+test "db lease: request scope lazily borrows one connection and releases at end" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+
+    try std.testing.expect(!db_mod.inLeaseScope());
+    try std.testing.expectEqual(@as(usize, 0), env.sqlite_pool.?.stats().in_use);
+
+    var scope: db_mod.LeaseScope = .{};
+    db_mod.beginLeaseScope(&scope);
+    defer db_mod.endLeaseScope(&scope);
+    try std.testing.expect(db_mod.inLeaseScope());
+    // 挂 scope 不借连接（懒借）。
+    try std.testing.expectEqual(@as(usize, 0), env.sqlite_pool.?.stats().in_use);
+
+    // 同请求里多次查询：只有第一次 borrow（scope 里复用同一条连接）。
+    for (0..3) |_| {
+        var q = env.client.site_setting.Query();
+        defer q.deinit();
+        var rows = try q.All();
+        defer env.client.site_setting.deinitRows(&rows);
+    }
+    try std.testing.expectEqual(@as(usize, 1), env.sqlite_pool.?.stats().in_use);
+
+    // scope 结束 → release（连接回池）。
+    db_mod.endLeaseScope(&scope);
+    try std.testing.expect(!db_mod.inLeaseScope());
+    try std.testing.expectEqual(@as(usize, 0), env.sqlite_pool.?.stats().in_use);
+}
