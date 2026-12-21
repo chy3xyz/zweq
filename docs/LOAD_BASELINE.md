@@ -69,11 +69,12 @@
 顺带发现 zent 的分类缺口：连接被掐断时 libpq 的失败经 `toDriverError` 归进 catch-all 的
 `DriverFailed`，`classify` 只能看到名字 → `.bug` → 500。本仓在 `db.httpClass` 把
 `DriverFailed` 折算成容量类（宁可重试、不可放弃），并报上游 **zent#12**。
-**zent 0.99.4 修了主路径**（`sql_driver.asDriverError` 保留已分类错误：PG 的连接丢失 →
-`ConnectionFailed` → `.capacity`）。但 chaos 实测仍有残余：PGresult 没有 SQLSTATE 字段的
-FATAL（"server closed the connection unexpectedly"）时 `sqlstateToError` 只能回
-`DriverFailed` → 原始 `classify` 是 `.bug`。因此本仓**保留** `DriverFailed` → `capacity`
-的折算（其余错误仍直通 `classify`）。
+**zent 0.99.4** 修了主路径（`sql_driver.asDriverError` 保留已分类错误：PG 的连接丢失 →
+`ConnectionFailed` → `.capacity`）。chaos 实测 0.99.4 仍有残余：PGresult 没有 SQLSTATE
+字段的 FATAL（"server closed the connection unexpectedly"）只能回 `DriverFailed` →
+`.bug`；**zent 0.99.5 (#12 follow-up) 补上了这条**（PQstatus 已 CONNECTION_BAD 时
+无 SQLSTATE 的 PGresult 也归 `ConnectionFailed`）。本仓因此**删掉** `httpClass` 的
+`DriverFailed` → `capacity` 折算，完全直通 `classify`。
 
 ## 已知局限
 
@@ -111,3 +112,16 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
   copyLegacyGrants、UserService.setAdmin（admin → "admin" 权限码）。
 - 命中时 0 SQL；miss 走原 collectPermissionCodes 并回填。新测试 `permission cache: hit per user,
   invalidated on role change`（216 tests）。
+
+## 2026-12-21（续 2）：zent v0.99.5 适配
+
+- **#12 follow-up**：PGresult 没有 SQLSTATE 字段的 FATAL 在死连接上也会归 `ConnectionFailed`。
+  因此删掉本仓 `db.httpClass` 的 `DriverFailed → capacity` 折算（0.99.4 时保留的兜底），
+  `httpClass` 完全直通 `zent.sql_driver.classify`；`DriverFailed` 回到 `.bug`。
+  chaos PG 连跑 3 次 CHAOS OK。
+- **新默认**：`ConnPool.Options.statement_cache = true`（prepared 缓存）采用；
+  `reset_session_on_release = true` 会让 `asDriver()` 每语句借还时多 4 次往返
+  （pg_advisory_unlock_all / DISCARD TEMP / RESET ALL / SET client_encoding）。本仓不依赖会话态
+  （唯一的会话级状态是迁移期 advisory lock，已在 release 前显式 unlock），故 `poolOptions`
+  显式 `reset_session_on_release = false`（`statement_cache` 保持新默认 true）。
+- `pool.lease()` / `PooledEnv.max_wait_ms` / `retryTx` 抖动：本仓未用，无影响。

@@ -61,19 +61,14 @@ pub fn recentCapacityFailure(window_ms: i64) bool {
 
 /// **生效分类**。
 ///
-/// zent 0.99.4 (#12) 起 `driver.classify` 保留 `ConnectionFailed`
-/// （不再被 toDriverError 收进 catch-all 的 DriverFailed）→ `.capacity` →
-/// 503 退避；`.constraint` / `.statement` 也自 0.99.3 从 `.client` 拆出（#11）。
-///
-/// 本仓仍保留一条折算：`DriverFailed` → `.capacity`。chaos 实测 0.99.4
-/// 还有一条残余路径：libpq 返回的 PGresult 没有 SQLSTATE 字段
-/// ("server closed the connection unexpectedly" 的 FATAL)，
-/// postgres.sqlstateToError 的 `PQresultErrorField(...SQLSTATE) orelse` 只能回
-/// DriverFailed，classify 落 `.bug`/500。宁可把未分类的驱动失败当容量类重试，
-/// 也不能让客户端把可重试故障当「服务器缺陷」放弃重试。保留函数名是为了
+/// zent 0.99.5 (#12 follow-up) 起，连接丢失的错误（含 PGresult 没有
+/// SQLSTATE 字段的 FATAL，如 "server closed the connection unexpectedly"）
+/// 在 PQstatus 已为 CONNECTION_BAD 时一律归为 `ConnectionFailed` →
+/// `.capacity` → 503；`.constraint` / `.statement` 也自 0.99.3 从 `.client`
+/// 拆出（#11）。所以这里完全直通 `zent.sql_driver.classify`，不再折算——
+/// `DriverFailed` 是「未分类的 remainder」→ `.bug`。保留函数名是为了
 /// db_error / 测试的调用面稳定。
 pub fn httpClass(err: anyerror) ErrorClass {
-    if (err == error.DriverFailed) return .capacity;
     return zent.sql_driver.classify(err);
 }
 
@@ -228,6 +223,13 @@ fn poolOptions(
         .connect_ctx = ctx,
         .connectCtx = connectCtx,
         .metrics = metrics,
+        // zent 0.99.5 起 reset_session_on_release 默认 true：每次 release 跑
+        // pg_advisory_unlock_all / DISCARD TEMP / RESET ALL / SET client_encoding
+        // 4 条语句。本仓用 asDriver() 每语句借还一次，且不依赖任何会话态
+        //（唯一的会话级状态是迁移期的 pg_advisory_lock，我们在 release 前显式
+        // unlock；statement_timeout 由驱动按连接跟踪）。为保住性能保留旧行为：
+        // 关掉 reset；statement_cache 用新默认 true（prepared 缓存）。
+        .reset_session_on_release = false,
     });
 }
 

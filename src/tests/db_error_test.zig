@@ -7,7 +7,7 @@ const db_mod = @import("common.zig").db_mod;
 const db_error = @import("../middleware/db_error.zig");
 const http = zigmodu.http;
 
-test "db_error: 分类映射（zent 0.99.4 六类）" {
+test "db_error: 分类映射（zent 0.99.5 六类）" {
     // 容量：连接不可用 / 池满 / 池等待超时 / 查询超时 / OOM。
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.ConnectionFailed));
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.PingFailed));
@@ -37,19 +37,18 @@ test "db_error: 分类映射（zent 0.99.4 六类）" {
     try std.testing.expect(!db_mod.isCapacityError(error.UniqueViolation));
     try std.testing.expect(!db_mod.isCapacityError(error.Boom));
 
-    // zent 0.99.4 (#12) 起：连接级失败经 sql_driver.asDriverError 保留为
-    // ConnectionFailed（classify == .capacity → 503）。但 chaos 实测还有一条
-    // 残余路径（PGresult 没有 SQLSTATE 字段的 "server closed..."）仍回
-    // DriverFailed（原始 classify == .bug）——本仓在 httpClass 保留
-    // DriverFailed → capacity 的折算，isCapacityError/httpFor 都要给 503。
+    // zent 0.99.5 (#12 follow-up) 起：连接级失败（含没有 SQLSTATE 字段的
+    // PGresult）经 PQstatus 判定后统一归 ConnectionFailed（classify == .capacity
+    // → 503）；DriverFailed 只留给未分类的 remainder（.bug / 500）。
+    // 本仓不再做任何折算（httpClass 直通 classify），两边都钉住。
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.ConnectionFailed));
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.httpClass(error.ConnectionFailed));
     try std.testing.expect(db_mod.isCapacityError(error.ConnectionFailed));
     try std.testing.expectEqual(@as(u16, 503), db_error.httpFor(error.ConnectionFailed).status);
     try std.testing.expectEqual(db_mod.ErrorClass.bug, db_mod.classifyDbError(error.DriverFailed));
-    try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.httpClass(error.DriverFailed));
-    try std.testing.expect(db_mod.isCapacityError(error.DriverFailed));
-    try std.testing.expectEqual(@as(u16, 503), db_error.httpFor(error.DriverFailed).status);
+    try std.testing.expectEqual(db_mod.ErrorClass.bug, db_mod.httpClass(error.DriverFailed));
+    try std.testing.expect(!db_mod.isCapacityError(error.DriverFailed));
+    try std.testing.expectEqual(@as(u16, 500), db_error.httpFor(error.DriverFailed).status);
 }
 
 test "db_error: HTTP 映射——约束冲突 4xx，语句级失败仍 500" {
