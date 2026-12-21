@@ -1,3 +1,7 @@
+> **⚠ 已被取代 / 历史文档**：本报告来自连接池化之前（当时是单连接 zent 驱动，并发出 SQLite segfault / PG protocol error）。
+> 现在 zent 有连接池（SQLite WAL / PG pool，默认 8），并发已支持；当前基线见
+> [LOAD_BASELINE.md](LOAD_BASELINE.md)（Release / 同机 / 约 6.8k–9.3k rps）。本报告仅作历史记录。
+
 # zweq 压测报告（v0.3.0 后）
 
 **结论**：当前版本**不支持并发访问数据库**（SQLite/Postgres 均暴露竞态崩溃），**生产部署前必须先落地连接池化**（修复路径已在本轮定位）。

@@ -249,6 +249,7 @@ fn mainBody(init: std.process.Init) !void {
         300, // stale claim threshold (seconds)
     );
     dispatcher.scheduled = &scheduled_runner;
+    dispatcher.worker_count = cfg.task_workers;
     try dispatcher.start();
     defer dispatcher.deinit();
     std.log.info("[task] dispatcher started ({d} handlers, {d} workers)", .{ handler_registry.len, cfg.task_workers });

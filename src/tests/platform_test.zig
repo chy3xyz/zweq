@@ -539,3 +539,38 @@ test "task fencing: requeue 不回收未过期认领,迟到的 markDone 被拒�
     // 现任 owner B 正常完成:true。
     try std.testing.expect(try task_store.markDone(id, "disp-b-1", 1600));
 }
+
+const TaskWorkerProbe = struct {
+    var runs: std.atomic.Value(u64) = std.atomic.Value(u64).init(0);
+
+    fn run(_: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, payload: []const u8) anyerror!void {
+        _ = allocator;
+        _ = io;
+        _ = payload;
+        _ = runs.fetchAdd(1, .monotonic);
+    }
+};
+
+test "task dispatcher: worker_count > 1 claims every task exactly once" {
+    const allocator = std.testing.allocator;
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var task_store = task.persistence.TaskStore.init(allocator, env.client);
+    var task_svc = task.service.TaskService.init(&task_store, std.testing.io, 3);
+    TaskWorkerProbe.runs.store(0, .monotonic);
+    const handlers = [_]task.service.Handler{.{ .name = "probe", .ctx = null, .run = TaskWorkerProbe.run }};
+    for (0..24) |_| _ = try task_svc.enqueueNow("probe", "{}", 1);
+    var dispatcher = task.service.Dispatcher.init(allocator, std.testing.io, &task_store, &handlers, 60, 300);
+    dispatcher.worker_count = 3;
+    dispatcher.tick_interval_ms = 5;
+    try dispatcher.start();
+    defer dispatcher.deinit();
+    var waited: usize = 0;
+    while (waited < 2000 and TaskWorkerProbe.runs.load(.monotonic) < 24) : (waited += 1) {
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(5), .real) catch {};
+    }
+    try std.testing.expectEqual(@as(u64, 24), TaskWorkerProbe.runs.load(.monotonic));
+    const counts = try task_svc.counts();
+    try std.testing.expectEqual(@as(i64, 24), counts.done);
+    try std.testing.expectEqual(@as(i64, 0), counts.pending);
+}

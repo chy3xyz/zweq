@@ -89,12 +89,16 @@ pub const Dispatcher = struct {
     stale_after_seconds: i64,
     scheduled: ?*scheduled.ScheduledRunner = null,
     running: std.atomic.Value(bool),
-    thread: ?std.Thread = null,
+    threads: []std.Thread = &.{},
     tick_interval_ms: u64 = 1000,
     processed: std.atomic.Value(u64),
     failed: std.atomic.Value(u64),
-    /// fencing token 计数:每次 claim 自增,owner = "disp-{tag}-{seq}"。
-    claim_seq: u64 = 0,
+    /// 并发 worker 数（main 里由 ZWEQ_TASK_WORKERS 注入；默认 1）。
+    /// worker 0 额外负责调度（requeueStale + scheduled tick，只跑一份）；
+    /// 所有 worker 都靠 claimNext 的条件 UPDATE 抢单，fencing token 防重复执行。
+    worker_count: usize = 1,
+    /// fencing token 计数:每次 claim 自增,owner = "disp-{tag}-w{worker}-{seq}"。
+    claim_seq: std.atomic.Value(u64),
     /// 实例标识(进程级唯一),惰性生成。
     instance_tag: u64 = 0,
 
@@ -114,9 +118,9 @@ pub const Dispatcher = struct {
             .retry_interval_seconds = retry_interval_seconds,
             .stale_after_seconds = stale_after_seconds,
             .running = std.atomic.Value(bool).init(false),
-            .thread = null,
             .processed = std.atomic.Value(u64).init(0),
             .failed = std.atomic.Value(u64).init(0),
+            .claim_seq = std.atomic.Value(u64).init(0),
         };
     }
 
@@ -127,31 +131,50 @@ pub const Dispatcher = struct {
 
     pub fn start(self: *Dispatcher) !void {
         if (self.running.load(.monotonic)) return;
+        const n = @max(1, self.worker_count);
+        const threads = try self.allocator.alloc(std.Thread, n);
+        errdefer self.allocator.free(threads);
+        _ = self.ensureInstanceTag();
         self.running.store(true, .monotonic);
-        self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
+        var started: usize = 0;
+        errdefer {
+            self.running.store(false, .monotonic);
+            for (threads[0..started]) |t| t.join();
+        }
+        while (started < n) : (started += 1) {
+            threads[started] = try std.Thread.spawn(.{}, workerLoop, .{ self, started });
+        }
+        self.threads = threads;
     }
 
     pub fn stop(self: *Dispatcher) void {
         self.running.store(false, .monotonic);
-        if (self.thread) |t| {
-            t.join();
-            self.thread = null;
+        for (self.threads) |t| t.join();
+        if (self.threads.len > 0) {
+            self.allocator.free(self.threads);
+            self.threads = &.{};
         }
     }
 
-    fn runLoop(self: *Dispatcher) void {
+    /// Worker loop: worker 0 also runs the one-per-instance scheduling pass
+    /// (requeueStale + scheduled jobs, via tick); every worker then claims and
+    /// runs due tasks — claimNext's conditional UPDATE guarantees a task is
+    /// claimed by exactly one worker (claim fencing).
+    fn workerLoop(self: *Dispatcher, worker_id: usize) void {
         while (self.running.load(.monotonic)) {
-            self.tick();
+            if (worker_id == 0) {
+                self.tick();
+            } else {
+                _ = self.drainDue(worker_id);
+            }
             // 节拍:std.Io.sleep 只可能返回 error.Canceled,睡眠失败不影响
             // 任务处理正确性,循环是否继续只由 running 标志决定,故直接吞掉。
             std.Io.sleep(self.io, std.Io.Duration.fromMilliseconds(@intCast(self.tick_interval_ms)), .real) catch {};
         }
     }
 
-    /// One scheduling pass: requeue stale claims, then run every due task
-    /// (sequentially; SQLite favours a single writer). Each pass and each
-    /// job run is timed and logged so a hung job is visible instead of
-    /// silently stalling the single worker loop.
+    /// One scheduling pass: requeue stale claims + scheduled jobs (coordinator
+    /// only), then run every due task sequentially on this thread.
     pub fn tick(self: *Dispatcher) void {
         const tick_start = @import("zmodu").time.monotonicNow();
         const now = @import("zmodu").time.wallClockSeconds(self.io);
@@ -166,10 +189,20 @@ pub const Dispatcher = struct {
             const sched_ms = @divTrunc(@import("zmodu").time.monotonicNow() - sched_start, std.time.ns_per_ms);
             std.log.info("[task] scheduled tick 完成,耗时 {d}ms", .{sched_ms});
         }
+        const ran = self.drainDue(0);
+        const tick_ms = @divTrunc(@import("zmodu").time.monotonicNow() - tick_start, std.time.ns_per_ms);
+        std.log.info("[task] tick 完成: {d} 个任务,总耗时 {d}ms", .{ ran, tick_ms });
+    }
+
+    /// Claim and run due tasks until the queue is empty. worker_id only
+    /// labels the fencing owner token; on a multi-worker process each worker
+    /// drains concurrently (the claim UPDATE decides the winner).
+    fn drainDue(self: *Dispatcher, worker_id: usize) usize {
+        const now = @import("zmodu").time.wallClockSeconds(self.io);
         var ran: usize = 0;
         while (true) {
-            var owner_buf: [64]u8 = undefined;
-            const owner = self.nextOwner(&owner_buf);
+            var owner_buf: [80]u8 = undefined;
+            const owner = self.nextOwner(&owner_buf, worker_id);
             const task_opt = self.store.claimNext(now, owner, self.stale_after_seconds) catch |err| {
                 std.log.err("[task] claimNext 失败,本 tick 提前结束: {s}", .{@errorName(err)});
                 break;
@@ -179,17 +212,21 @@ pub const Dispatcher = struct {
             self.runTask(task);
             ran += 1;
         }
-        const tick_ms = @divTrunc(@import("zmodu").time.monotonicNow() - tick_start, std.time.ns_per_ms);
-        std.log.info("[task] tick 完成: {d} 个任务,总耗时 {d}ms", .{ ran, tick_ms });
+        return ran;
     }
 
-    fn nextOwner(self: *Dispatcher, buf: []u8) []const u8 {
+    fn ensureInstanceTag(self: *Dispatcher) u64 {
         if (self.instance_tag == 0) {
             const ns: u64 = @bitCast(@import("zmodu").time.monotonicNow());
             self.instance_tag = ns ^ @as(u64, @truncate(@intFromPtr(self)));
         }
-        self.claim_seq += 1;
-        return std.fmt.bufPrint(buf, "disp-{x}-{d}", .{ self.instance_tag, self.claim_seq }) catch unreachable;
+        return self.instance_tag;
+    }
+
+    fn nextOwner(self: *Dispatcher, buf: []u8, worker_id: usize) []const u8 {
+        const tag = self.ensureInstanceTag();
+        const seq = self.claim_seq.fetchAdd(1, .monotonic);
+        return std.fmt.bufPrint(buf, "disp-{x}-w{d}-{d}", .{ tag, worker_id, seq }) catch unreachable;
     }
 
     fn runTask(self: *Dispatcher, task: TaskRow) void {

@@ -149,13 +149,16 @@ zmodu's in-process mailbox/actor delivery:
    leases) — built for crash recovery and multi-replica safety. zmodu's
    mailbox is in-memory at-most-once delivery; adopting it would trade
    durability for latency we don't need at this layer.
-2. **SQLite is single-connection.** zent's SQLite driver serializes on one
-   connection, so all background DB work must stay on ONE thread — the task
-   dispatcher's loop, which is where `ScheduledRunner` lives (this rationale
-   was born as the header comment of `src/scheduled.zig` and is promoted to
-   this document). A zmodu-runtime execution plane would scatter DB work
-   across worker pools by design. CPU-only housekeeping may use
-   `zmodu.cron.Scheduler`; anything touching the DB may not.
+2. **Background DB work lives in the task dispatcher** (`src/modules/task/service.zig`).
+   zent now uses a connection pool (SQLite WAL, default 8 connections), so the
+   dispatcher runs `ZWEQ_TASK_WORKERS` concurrent worker threads (default 2).
+   Worker 0 also runs the one-per-instance coordinator pass (requeueStale +
+   `ScheduledRunner` tick); every worker claims due tasks with
+   `claimNext`'s conditional UPDATE (`status='pending'` → `claimed`), so each
+   task is claimed by exactly one worker and the `claim_owner` fencing token
+   blocks stale finalizers. A zmodu-runtime execution plane would scatter DB
+   work across worker pools without that fencing, so we stay self-hosted.
+   CPU-only housekeeping may use `zmodu.cron.Scheduler`.
 
 ## Multi-tenancy
 
@@ -208,15 +211,17 @@ Reused platform backbone: `tenant`, `user`, `auth`, `task`, `file`, `notify`,
 
 ## Background jobs
 
-Durable rows in the `Task` table, claimed and executed on one dispatcher thread
-(zent's SQLite driver is single-connection):
+Durable rows in the `Task` table, claimed by `ZWEQ_TASK_WORKERS` dispatcher
+worker threads (default 2; worker 0 also runs the coordinator pass):
 
-1. **Claim** — oldest due `pending` task → `claimed`
+1. **Claim** — oldest due `pending` task → `claimed` (conditional UPDATE =
+   the atomic claim; `claim_owner`/`claimed_until` fencing token)
 2. **Run** — registered handler (e.g. `mail.send`)
 3. **Finalize** — `done`, or retry with backoff until `max_attempts` → `failed`
 
-Stale claims from crashed workers are requeued. The same thread runs interval
-housekeeping: expired token cleanup, notification pruning, audit retention.
+Stale claims from crashed workers are requeued. Worker 0 runs interval
+housekeeping (scheduled jobs): expired token cleanup, notification pruning,
+audit retention.
 
 ## AI assistant
 

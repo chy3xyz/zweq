@@ -77,3 +77,18 @@
 - **单机单进程服务端**：多实例横向扩展的效果没有测（边界见 [multi-instance.md](multi-instance.md)）。
 - **没有 TLS / 反向代理**：真实部署多一层，吞吐会下降（未测）。
 - **混沌只覆盖数据库**：Redis、微信外呼、磁盘满等故障未注入。
+
+
+## 2026-12-21：核心表索引补齐 + dispatcher 真 worker pool
+
+- **索引**：给核心模块补了 66 个 zent `.indexes`（16 个 model.zig / 42 个 schema）：task、app_platform（12 张表）、
+  permission、module、user、account、setting、notify、message、audit、file、payment、rule、cloud、ai、menu。
+  典型：`task(status,available_at)`（claimNext 从全表扫描 → `SEARCH ... USING COVERING INDEX`）、
+  `app(tenant_id,slug)`、`app_event_outbox(status,available_at)`、`site_setting(tenant_id,key)`、
+  `user_role(user_id)`、`permission(tenant_id,module,action)`、`app_bridge_idempotency(tenant_id,slug,capability,key)`。
+  e2e 库 sqlite_master 验证 96 个命名索引（30 shop + 66 核心）都在；EXPLAIN QUERY PLAN 走索引。
+- **dispatcher worker pool**：`ZWEQ_TASK_WORKERS`（默认 2）之前只被日志打印、实际只有一个线程。
+  现在 `Dispatcher.start()` 真起 N 个 worker：worker 0 跑 coordinator（requeueStale + scheduled tick，只一份），
+  所有 worker 用 `claimNext` 的条件 UPDATE 抢单（fencing token 防重复）。`mail.send` 改用
+  `Mailer.sendChecked()` 直接拿错误，不再依赖共享的 `send_failed` 标志（多 worker 竞态）。
+  新测试：`task dispatcher: worker_count > 1 claims every task exactly once`。
