@@ -6,6 +6,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const AppModule = Schema("AppModule", .{
@@ -15,6 +16,10 @@ pub const AppModule = Schema("AppModule", .{
         field.String("title").Default(""),
         field.String("version").Default("1.0.0"),
         field.String("status").Default("active"),
+    },
+    .indexes = &.{
+        index.Named("idx_app_module_name", &.{"name"}),
+        index.Named("idx_app_module_tenant", &.{"tenant_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -26,6 +31,9 @@ pub const ModuleBinding = Schema("ModuleBinding", .{
         field.String("module"),
         field.String("status").Default("active"),
         field.String("config").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_module_binding_account", &.{ "tenant_id", "account_id", "module" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

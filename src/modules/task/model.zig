@@ -10,6 +10,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const Task = Schema("Task", .{
@@ -26,6 +27,11 @@ pub const Task = Schema("Task", .{
         field.Int("finished_at").Default(0),
         field.String("claim_owner").Default(""),
         field.Int("claimed_until").Default(0),
+    },
+    .indexes = &.{
+        index.Named("idx_task_status_available", &.{ "status", "available_at" }),
+        index.Named("idx_task_status_claimed_until", &.{ "status", "claimed_until" }),
+        index.Named("idx_task_status_id", &.{ "status", "id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

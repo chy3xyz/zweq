@@ -6,6 +6,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const User = Schema("User", .{
@@ -27,6 +28,10 @@ pub const PasswordToken = Schema("PasswordToken", .{
         field.Int("user_id"),
         field.String("token").Sensitive(),
     },
+    .indexes = &.{
+        index.Named("idx_password_token_user", &.{"user_id"}),
+        index.Named("idx_password_token_token", &.{"token"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -35,6 +40,10 @@ pub const EmailVerification = Schema("EmailVerification", .{
     .fields = &.{
         field.Int("user_id"),
         field.String("token").Sensitive(),
+    },
+    .indexes = &.{
+        index.Named("idx_email_verification_user", &.{"user_id"}),
+        index.Named("idx_email_verification_token", &.{"token"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

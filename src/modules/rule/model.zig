@@ -6,6 +6,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const Rule = Schema("Rule", .{
@@ -14,6 +15,9 @@ pub const Rule = Schema("Rule", .{
         field.Int("account_id"),
         field.String("name"),
         field.String("status").Default("active"),
+    },
+    .indexes = &.{
+        index.Named("idx_rule_tenant_account_status", &.{ "tenant_id", "account_id", "status" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -26,6 +30,10 @@ pub const RuleKeyword = Schema("RuleKeyword", .{
         // match: full | contain
         field.String("keyword"),
         field.String("match_type").Default("contain"),
+    },
+    .indexes = &.{
+        index.Named("idx_rule_keyword_rule", &.{"rule_id"}),
+        index.Named("idx_rule_keyword_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -42,6 +50,9 @@ pub const RuleReply = Schema("RuleReply", .{
         field.String("news_description").Default(""),
         field.String("news_pic_url").Default(""),
         field.String("news_url").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_rule_reply_rule", &.{"rule_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

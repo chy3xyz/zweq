@@ -6,6 +6,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 /// 已登记的 App。slug 在租户内唯一（服务层 upsert 保证）。
@@ -28,6 +29,10 @@ pub const App = Schema("App", .{
         field.String("install_state").Default("installed"),
         field.String("install_error").Default(""),
     },
+    .indexes = &.{
+        index.Named("idx_app_tenant_slug", &.{ "tenant_id", "slug" }),
+        index.Named("idx_app_tenant_status", &.{ "tenant_id", "status" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -42,6 +47,9 @@ pub const AppPlan = Schema("AppPlan", .{
         field.Int("days").Default(30),
         // 逗号分隔的 module 名（"session,course"）；空 = 该套餐包含全部 module。
         field.String("modules").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_app_plan_tenant_slug_code", &.{ "tenant_id", "slug", "code" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -58,6 +66,9 @@ pub const AppSubscription = Schema("AppSubscription", .{
         field.Int("expires_at").Default(0),
         field.Bool("trial").Default(false),
     },
+    .indexes = &.{
+        index.Named("idx_app_subscription_tenant_slug", &.{ "tenant_id", "slug" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -71,6 +82,9 @@ pub const AppReceipt = Schema("AppReceipt", .{
         field.Int("days").Default(0),
         field.String("note").Default(""),
     },
+    .indexes = &.{
+        index.Named("idx_app_receipt_tenant_slug", &.{ "tenant_id", "slug" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -81,6 +95,9 @@ pub const AppConfig = Schema("AppConfig", .{
         field.String("slug"),
         field.String("config_key"),
         field.String("config_value").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_app_config_tenant_slug_key", &.{ "tenant_id", "slug", "config_key" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -101,6 +118,11 @@ pub const AppOrder = Schema("AppOrder", .{
         // 订单有效期（Unix 秒；0 = 不过期）。默认 2h，与微信 JSAPI 订单默认有效期一致。
         field.Int("expires_at").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_app_order_tenant_slug", &.{ "tenant_id", "slug" }),
+        index.Named("idx_app_order_order_no", &.{"order_no"}),
+        index.Named("idx_app_order_status", &.{"status"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -113,6 +135,9 @@ pub const AppMigration = Schema("AppMigration", .{
         // 归属的 app module（migrations/<module>/*.sql 的目录名；顶层 flat 迁移 = ""）。
         field.String("module").Default(""),
         field.Int("applied_at").Default(0),
+    },
+    .indexes = &.{
+        index.Named("idx_app_migration_tenant_slug_name", &.{ "tenant_id", "slug", "name" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -136,6 +161,9 @@ pub const AppMarketItem = Schema("AppMarketItem", .{
         field.Int("rating_count").Default(0),
         field.Bool("published").Default(true),
     },
+    .indexes = &.{
+        index.Named("idx_app_market_item_slug", &.{"slug"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -152,6 +180,9 @@ pub const AppMarketRating = Schema("AppMarketRating", .{
         // 审核：true = 被屏蔽（不计入平均分、列表里标 hidden）。
         field.Bool("hidden").Default(false),
     },
+    .indexes = &.{
+        index.Named("idx_app_market_rating_tenant_slug", &.{ "tenant_id", "slug" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -162,6 +193,9 @@ pub const AppModuleState = Schema("AppModuleState", .{
         field.String("slug"),
         field.String("module"),
         field.String("status").Default("active"), // active | disabled
+    },
+    .indexes = &.{
+        index.Named("idx_app_module_state_tenant_slug_module", &.{ "tenant_id", "slug", "module" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -189,6 +223,11 @@ pub const AppEventOutbox = Schema("AppEventOutbox", .{
         // apps.event.deliver task id（已入队后写回，便于排障 / 对账）。
         field.Int("task_id").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_app_event_outbox_status_available", &.{ "status", "available_at" }),
+        index.Named("idx_app_event_outbox_status_claimed_until", &.{ "status", "claimed_until" }),
+        index.Named("idx_app_event_outbox_tenant_slug_status", &.{ "tenant_id", "slug", "status" }),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -204,6 +243,9 @@ pub const AppBridgeIdempotency = Schema("AppBridgeIdempotency", .{
         field.String("capability"),
         field.String("key"),
         field.String("result_json").Default("{}"),
+    },
+    .indexes = &.{
+        index.Named("idx_app_bridge_idem_lookup", &.{ "tenant_id", "slug", "capability", "key" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

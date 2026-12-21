@@ -5,6 +5,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const WechatMenu = Schema("WechatMenu", .{
@@ -12,6 +13,9 @@ pub const WechatMenu = Schema("WechatMenu", .{
         field.Int("tenant_id").Default(1),
         field.Int("account_id"),
         field.String("menu_json").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_wechat_menu_tenant_account", &.{ "tenant_id", "account_id" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

@@ -5,6 +5,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const File = Schema("File", .{
@@ -17,6 +18,11 @@ pub const File = Schema("File", .{
         field.Int("tenant_id").Default(1),
         field.Int("group_id").Default(0),
     },
+    .indexes = &.{
+        index.Named("idx_file_tenant_group", &.{ "tenant_id", "group_id" }),
+        index.Named("idx_file_storage_key", &.{"storage_key"}),
+        index.Named("idx_file_uploader", &.{"uploader_id"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -28,6 +34,9 @@ pub const UploadGroup = Schema("UploadGroup", .{
         field.String("group_type").Default("image"),
         field.Int("sort").Default(0),
         field.Int("tenant_id").Default(1),
+    },
+    .indexes = &.{
+        index.Named("idx_upload_group_tenant", &.{"tenant_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

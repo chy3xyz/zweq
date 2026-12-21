@@ -2,6 +2,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const MessageLog = Schema("MessageLog", .{
@@ -15,6 +16,10 @@ pub const MessageLog = Schema("MessageLog", .{
         field.String("content").Default(""),
         field.String("reply_type").Default(""),
         field.String("reply_content").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_message_log_tenant_account", &.{ "tenant_id", "account_id" }),
+        index.Named("idx_message_log_openid", &.{"openid"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

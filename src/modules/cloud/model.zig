@@ -6,6 +6,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const License = Schema("License", .{
@@ -15,6 +16,10 @@ pub const License = Schema("License", .{
         // status: active | expired | revoked
         field.String("status").Default("active"),
         field.Int("expires_at").Default(0),
+    },
+    .indexes = &.{
+        index.Named("idx_license_tenant", &.{"tenant_id"}),
+        index.Named("idx_license_license_key", &.{"license_key"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -42,6 +47,9 @@ pub const DynamicTable = Schema("DynamicTable", .{
         field.String("table_name"),
         field.String("title").Default(""),
         field.String("columns_json").Default("[]"),
+    },
+    .indexes = &.{
+        index.Named("idx_dynamic_table_tenant_module", &.{ "tenant_id", "module" }),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

@@ -6,6 +6,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 pub const Account = Schema("Account", .{
@@ -15,6 +16,9 @@ pub const Account = Schema("Account", .{
         // kind: wechat | wxapp | app
         field.String("kind").Default("wechat"),
         field.String("status").Default("active"),
+    },
+    .indexes = &.{
+        index.Named("idx_account_tenant", &.{"tenant_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -28,6 +32,11 @@ pub const AccountWechat = Schema("AccountWechat", .{
         field.String("token"),
         field.String("encoding_aes_key").Sensitive(),
         field.Bool("verified").Default(false),
+    },
+    .indexes = &.{
+        index.Named("idx_account_wechat_tenant_account", &.{ "tenant_id", "account_id" }),
+        index.Named("idx_account_wechat_appid", &.{"appid"}),
+        index.Named("idx_account_wechat_token", &.{"token"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });

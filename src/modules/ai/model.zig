@@ -3,6 +3,7 @@
 
 const zent = @import("zent");
 const field = zent.core.field;
+const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
 
 /// OpenAI-compatible provider configuration (admin-managed; keys encrypted).
@@ -25,6 +26,9 @@ pub const AiSession = Schema("AiSession", .{
         field.Int("tenant_id").Default(1),
         field.String("title").Default(""),
     },
+    .indexes = &.{
+        index.Named("idx_ai_session_user", &.{"user_id"}),
+    },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
 
@@ -35,6 +39,9 @@ pub const AiMessage = Schema("AiMessage", .{
         field.String("role").Default("user"),
         field.String("content").Default(""),
         field.String("reasoning_content").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_ai_message_session", &.{"session_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -49,6 +56,10 @@ pub const AiApproval = Schema("AiApproval", .{
         field.String("status").Default("pending"),
         field.Int("approved_by").Default(0),
         field.Int("approved_at").Default(0),
+    },
+    .indexes = &.{
+        index.Named("idx_ai_approval_session", &.{"session_id"}),
+        index.Named("idx_ai_approval_status", &.{"status"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
@@ -69,6 +80,10 @@ pub const AiRun = Schema("AiRun", .{
         field.Int("tool_errors").Default(0),
         field.String("status").Default("ok"),
         field.String("err_msg").Default(""),
+    },
+    .indexes = &.{
+        index.Named("idx_ai_run_user", &.{"user_id"}),
+        index.Named("idx_ai_run_session", &.{"session_id"}),
     },
     .mixins = &.{zent.core.mixin.TimeMixin},
 });
