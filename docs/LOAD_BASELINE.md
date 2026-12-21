@@ -5,6 +5,8 @@
 
 复现：`scripts/load_test.py`（负载）、`scripts/chaos_test.py`（混沌门禁）。
 
+> 容量换算（100k DAU）、阿里云成本、Zig vs PHP / Java 对比：见 [CAPACITY.md](CAPACITY.md)。
+
 ## 口径（先读这三条）
 
 1. **必须用 Release 构建**。同一端点 Debug 约 **150 rps**、ReleaseSmall 约 **9 000 rps**
