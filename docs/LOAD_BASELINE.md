@@ -68,8 +68,12 @@
 
 顺带发现 zent 的分类缺口：连接被掐断时 libpq 的失败经 `toDriverError` 归进 catch-all 的
 `DriverFailed`，`classify` 只能看到名字 → `.bug` → 500。本仓在 `db.httpClass` 把
-`DriverFailed` 折算成容量类（宁可重试、不可放弃），并已报上游（zent#12）；
-`classifyDbError` 仍返回原始分类，两边都有单测钉住。
+`DriverFailed` 折算成容量类（宁可重试、不可放弃），并报上游 **zent#12**。
+**zent 0.99.4 修了主路径**（`sql_driver.asDriverError` 保留已分类错误：PG 的连接丢失 →
+`ConnectionFailed` → `.capacity`）。但 chaos 实测仍有残余：PGresult 没有 SQLSTATE 字段的
+FATAL（"server closed the connection unexpectedly"）时 `sqlstateToError` 只能回
+`DriverFailed` → 原始 `classify` 是 `.bug`。因此本仓**保留** `DriverFailed` → `capacity`
+的折算（其余错误仍直通 `classify`）。
 
 ## 已知局限
 

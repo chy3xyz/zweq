@@ -198,7 +198,7 @@ jobs:
         run: ./scripts/run_e2e.sh
 
       - name: Chaos gate against PostgreSQL (terminate backends mid-flight)
-        # 连接在请求中途被掐断时：libpq 的 DriverFailed 必须归成可重试（503），
+        # 连接在请求中途被掐断时：libpq 的 ConnectionFailed（zent 0.99.4 #12）必须归成可重试（503），
         # 不能是 500，也不能把用户踢成 401。故障解除后要自愈。
         env:
           ZWEQ_CHAOS_PG_CONNINFO: host=localhost port=5432 dbname=zweq_e2e user=zweq password=testpass

@@ -124,7 +124,7 @@ zmodu 0.43.17 之后（此前 #26 报的缺口已全部补齐）：
 
 ## 附：DB 错误分类怎么看
 
-`zweq_db_errors_total{class=…}` 按 zent 0.99.3 的**六分类**计数（handler 兜底与上抛
+`zweq_db_errors_total{class=…}` 按 zent 0.99.4 的**六分类**计数（handler 兜底与上抛
 闸门两条路径都算）：
 
 - `capacity`（→ **503**，带 `Retry-After: 1`）：连接不可用 / 池满 / 池等待超时 / OOM /

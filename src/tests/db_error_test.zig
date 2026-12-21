@@ -7,7 +7,7 @@ const db_mod = @import("common.zig").db_mod;
 const db_error = @import("../middleware/db_error.zig");
 const http = zigmodu.http;
 
-test "db_error: 分类映射（zent 0.99.3 六类）" {
+test "db_error: 分类映射（zent 0.99.4 六类）" {
     // 容量：连接不可用 / 池满 / 池等待超时 / 查询超时 / OOM。
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.ConnectionFailed));
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.PingFailed));
@@ -37,9 +37,15 @@ test "db_error: 分类映射（zent 0.99.3 六类）" {
     try std.testing.expect(!db_mod.isCapacityError(error.UniqueViolation));
     try std.testing.expect(!db_mod.isCapacityError(error.Boom));
 
-    // DriverFailed 是本仓唯一偏离 zent 原始分类的地方：它是连接级失败的 catch-all，
-    // 原始分类落 .bug（500），生效分类折算成 capacity（503）——chaos 实测掐后端时
-    // 会抛它，回 500 会让客户端放弃重试。两边都钉住，别悄悄改回去。
+    // zent 0.99.4 (#12) 起：连接级失败经 sql_driver.asDriverError 保留为
+    // ConnectionFailed（classify == .capacity → 503）。但 chaos 实测还有一条
+    // 残余路径（PGresult 没有 SQLSTATE 字段的 "server closed..."）仍回
+    // DriverFailed（原始 classify == .bug）——本仓在 httpClass 保留
+    // DriverFailed → capacity 的折算，isCapacityError/httpFor 都要给 503。
+    try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.classifyDbError(error.ConnectionFailed));
+    try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.httpClass(error.ConnectionFailed));
+    try std.testing.expect(db_mod.isCapacityError(error.ConnectionFailed));
+    try std.testing.expectEqual(@as(u16, 503), db_error.httpFor(error.ConnectionFailed).status);
     try std.testing.expectEqual(db_mod.ErrorClass.bug, db_mod.classifyDbError(error.DriverFailed));
     try std.testing.expectEqual(db_mod.ErrorClass.capacity, db_mod.httpClass(error.DriverFailed));
     try std.testing.expect(db_mod.isCapacityError(error.DriverFailed));

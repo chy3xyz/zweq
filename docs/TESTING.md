@@ -30,7 +30,7 @@
 | DB 错误分类 | `./scripts/check_db_error_mapping.sh`（可加 `ZWEQ_CHECK_PG_CONNINFO`） | 池饱和 → 503 + `Retry-After`，且不被抹成 500/`bug` |
 | App 平台 | `./scripts/check_app_platform.sh` | App 注册→试用→代理 200→取消 402→订阅 200；module gate 停用 coupon → 403；停机无泄漏 |
 | 混沌（池饥饿） | `python3 scripts/chaos_test.py --mode pool` | 故障期间除 503 外无 5xx、503 带 `Retry-After`、`bug` 不涨、故障解除后自愈、停机无泄漏 |
-| 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`DriverFailed` 必须归成 503（不能 500、也不能把用户踢成 401） |
+| 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`ConnectionFailed`（zent 0.99.4 #12）必须归成 503（不能 500、也不能把用户踢成 401） |
 | 前端 | `cd web && npm run typecheck && npm run test -- --run` | TS 类型、纯函数（重试/权限/格式化） |
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |

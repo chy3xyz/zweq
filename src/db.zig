@@ -36,7 +36,6 @@ pub fn classifyDbError(err: anyerror) ErrorClass {
 }
 
 /// 容量类错误：该回 503（负载均衡可摘流、客户端可退避重试），而不是 500。
-/// 用生效分类 httpClass（含下面的 DriverFailed 折算），不是原始 classify。
 pub fn isCapacityError(err: anyerror) bool {
     return httpClass(err) == .capacity;
 }
@@ -60,16 +59,20 @@ pub fn recentCapacityFailure(window_ms: i64) bool {
     return zigmodu.time.monotonicNowMilliseconds() - last <= window_ms;
 }
 
-/// **生效分类**。zent 0.99.3 起 `driver.classify` 已把 `.constraint`（约束冲突
-/// → 4xx）与 `.statement`（语句级失败 → 500）从 `.client` 拆出来（本仓在 0.99.2
-/// 期间自己在这一层做的提回就是它，见 zent#11），所以这里只是直通——保留函数名是
-/// 为了 db_error / 测试的调用面稳定。
+/// **生效分类**。
+///
+/// zent 0.99.4 (#12) 起 `driver.classify` 保留 `ConnectionFailed`
+/// （不再被 toDriverError 收进 catch-all 的 DriverFailed）→ `.capacity` →
+/// 503 退避；`.constraint` / `.statement` 也自 0.99.3 从 `.client` 拆出（#11）。
+///
+/// 本仓仍保留一条折算：`DriverFailed` → `.capacity`。chaos 实测 0.99.4
+/// 还有一条残余路径：libpq 返回的 PGresult 没有 SQLSTATE 字段
+/// ("server closed the connection unexpectedly" 的 FATAL)，
+/// postgres.sqlstateToError 的 `PQresultErrorField(...SQLSTATE) orelse` 只能回
+/// DriverFailed，classify 落 `.bug`/500。宁可把未分类的驱动失败当容量类重试，
+/// 也不能让客户端把可重试故障当「服务器缺陷」放弃重试。保留函数名是为了
+/// db_error / 测试的调用面稳定。
 pub fn httpClass(err: anyerror) ErrorClass {
-    // 连接级失败被 zent 的 toDriverError 收进 catch-all 的 DriverFailed，classify
-    // 只看得到名字 → 落到 .bug → 500。chaos 实测：掐掉 PG 后端时权限加载与业务
-    // 查询都会抛 DriverFailed，客户端看到 500 就放弃重试了。这里按「宁可重试、
-    // 不可放弃」折算成 capacity；真正的驱动缺陷会以 capacity 尖峰 + [db] 日志里的
-    // 原始错误名暴露（已报 zent#12）。
     if (err == error.DriverFailed) return .capacity;
     return zent.sql_driver.classify(err);
 }
