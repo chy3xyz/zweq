@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CI 三连根因（曾致 6 legs 全红多轮）**：① `mlugg/setup-zig` 自带 mirror 服务对任何版本 404（dev.1970 与 0.17.0 两轮实证），`mirror: false` 又曝出该 action 对 0.17.0 拼官方 URL 报 `Invalid URL`——彻底弃用，CI 改为与 Dockerfile 完全同构的 ziglang.org 官方源直下（curl + tar + GITHUB_PATH）；② 根 `.gitignore` 的 `package-lock.json` 规则（无 `/` 锚定）误杀 `web/package-lock.json`，导致它从未入库——frontend 的 npm cache 与 Dockerfile 的 `COPY` 双双找不到文件，ignore 规则改锚定根目录、lockfile 入库；③ `createDir("uploads/market")` 在父目录不存在时 Linux 返回 `ENOENT`、被 `else => error.Unexpected` 吞掉——CI 干净 checkout 没有 gitignore 掉的 `uploads/`，3 个 cloud 测试全挂而本地因目录恰好存在而绿，`storeArtifact`/`file.ensureDir`/zweq-cloud `LocalArtifactStorage` 三处同款统一改 `createDirPath`（mkdir -p 语义），并已在本机挪走 `uploads/` 复现验证 126/126。
 
 ### Changed
+- **README 重写**（英/中双版）：高 star 仓库式 hero + 徽章 + Why 列表 + Quick start（Docker Compose / 源码）+ Performance 表 + 文档索引；完整环境变量表移到 `docs/CONFIGURATION.md`。
 - **清理 `docs/superpowers/`**（10 个 2026-09-02 的旧实现计划/设计稿，约 156KB）：针对已不存在的 `unix/` 小程序模板与早期 admin 重构，早被 `unimp/` 与现行文档取代，无任何代码/脚本引用；git 历史可随时取回。
 - **docs/CAPACITY.md**：容量/成本参考——100k DAU → 1.7–3.3k 峰值 QPS；单实例 8c16g 起步；阿里云参考价（方案 A 托管 RDS ≈ ¥1500–4000/月、方案 B 单机自托管 ≈ ¥600–2000/月）；Zig vs PHP-FPM / Spring Boot 对比。
 - **请求级 DB lease（zent 0.99.5 `pool.lease()`）**：`LeaseScope`(threadlocal) + `LeaseRouter` 代理 driver + `middleware/db_lease.zig`（懒借，请求结束 release）；池借出 ~5 → 1 次/请求，吞吐 +4~10%，但 SQLite 高并发 p99 变差（占连接更久）→ `ZWEQ_DB_LEASE=0` / `ZENT_POOL_MAX` 可调。
