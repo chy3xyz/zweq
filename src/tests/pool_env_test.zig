@@ -28,6 +28,7 @@ test "pool env: 无 env → 生产预设 + 本仓尺寸" {
     try std.testing.expectEqual(@as(u32, 3_600), t.max_lifetime_secs);
     try std.testing.expectEqual(db_mod.slow_query_threshold_ms, t.slow_query_threshold_ms);
     try std.testing.expect(t.query_timeout_ms == null);
+    try std.testing.expect(t.statement_cache);
 
     // PG 侧默认多预热一条连接。
     const pg = db_mod.resolveTuning(db_mod.PgPool, .postgres, "host=localhost dbname=zweq", .{});
@@ -45,6 +46,7 @@ test "pool env: 显式 ZENT_POOL_* 键覆盖预设" {
         .{ "ZENT_POOL_MAX_LIFETIME_SECS", "600" },
         .{ "ZENT_POOL_HEALTH_CHECK_ON_BORROW", "false" },
         .{ "ZENT_POOL_QUERY_TIMEOUT_MS", "1500" },
+        .{ "ZENT_POOL_STATEMENT_CACHE", "false" },
     });
     defer env.deinit();
 
@@ -58,6 +60,7 @@ test "pool env: 显式 ZENT_POOL_* 键覆盖预设" {
     try std.testing.expectEqual(@as(u32, 600), t.max_lifetime_secs);
     try std.testing.expect(!t.health_check_on_borrow);
     try std.testing.expectEqual(@as(u32, 1_500), t.query_timeout_ms.?);
+    try std.testing.expect(!t.statement_cache);
 }
 
 test "pool env: ZENT_POOL_PRESET=default → 非阻塞默认（wait 0）" {

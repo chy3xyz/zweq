@@ -126,6 +126,8 @@ jobs:
       - name: Unit tests against HeliosDB (migration + smoke)
         env:
           ZWEQ_TEST_PG_CONNINFO: host=127.0.0.1 port=55432 dbname=postgres user=postgres
+          # HeliosDB Nano 不支持 DEALLOCATE（zent 0.99.5 statement_cache 默认开）→ 关掉缓存
+          ZENT_POOL_STATEMENT_CACHE: "false"
         run: zig build test --summary all
 
   e2e:

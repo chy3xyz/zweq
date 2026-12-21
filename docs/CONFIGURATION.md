@@ -47,6 +47,7 @@ parsing lives in `PoolEnv` in [`../src/db.zig`](../src/db.zig). Unset = zent
 | `ZENT_POOL_HEALTH_CHECK_ON_BORROW` | `true` | Ping before handing out a connection (measure on a remote DB first; short alias `ZENT_POOL_HEALTH_CHECK`) |
 | `ZENT_POOL_MAX_IDLE_SECS` / `ZENT_POOL_MAX_LIFETIME_SECS` | `300` / `3600` | Idle / lifetime caps (the main loop pings idle connections and reaps past the idle cap once a minute) |
 | `ZENT_POOL_QUERY_TIMEOUT_MS` | _(empty)_ | Fallback per-query timeout when the caller carries no deadline |
+| `ZENT_POOL_STATEMENT_CACHE` | `true` | zent 0.99.5 的 prepared statement 缓存（zent 0.99.5 新默认）。HeliosDB Nano 等 PG-wire 服务器不支持 `DEALLOCATE` → 设 `false` |
 
 Pool size is read once at startup and is **not hot-reloadable** (zent: mutating a live
 pool's fields is not a supported resize) — restart to change it. Slow queries (≥200 ms)

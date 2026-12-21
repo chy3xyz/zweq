@@ -116,6 +116,9 @@ pub const PoolEnv = struct {
     max_lifetime_secs: ?u32 = null,
     health_check_on_borrow: ?bool = null,
     query_timeout_ms: ?u32 = null,
+    /// `ZENT_POOL_STATEMENT_CACHE`（默认 true，zent 0.99.5 新默认）。
+    /// HeliosDB Nano 等 PG-wire 兼容服务器不支持 DEALLOCATE → 跑这类测试时设 false。
+    statement_cache: ?bool = null,
     /// `ZENT_POOL_PRESET` 原文；null = 没设。
     preset: ?[]const u8 = null,
 
@@ -138,6 +141,10 @@ pub const PoolEnv = struct {
             else
                 null,
             .query_timeout_ms = if (env.get("ZENT_POOL_QUERY_TIMEOUT_MS") != null) loaded.query_timeout_ms else null,
+            .statement_cache = if (env.get("ZENT_POOL_STATEMENT_CACHE")) |v|
+                !(std.mem.eql(u8, v, "0") or std.mem.eql(u8, v, "false") or std.mem.eql(u8, v, "off") or std.mem.eql(u8, v, "no"))
+            else
+                null,
             .preset = env.get("ZENT_POOL_PRESET"),
         };
     }
@@ -162,6 +169,7 @@ pub const PoolTuning = struct {
     health_check_on_borrow: bool,
     query_timeout_ms: ?u32,
     slow_query_threshold_ms: u32,
+    statement_cache: bool,
     production: bool,
     /// `:memory:` 库（每条连接是独立的库）——自维护必须跳过，见 `maintainPool`。
     in_memory: bool,
@@ -197,6 +205,7 @@ pub fn resolveTuning(comptime Pool: type, kind: DriverKind, dsn: []const u8, env
         .health_check_on_borrow = env.health_check_on_borrow orelse base.health_check_on_borrow,
         .query_timeout_ms = env.query_timeout_ms,
         .slow_query_threshold_ms = slow_query_threshold_ms,
+        .statement_cache = env.statement_cache orelse base.statement_cache,
         .production = env.production(),
         .in_memory = in_memory,
     };
@@ -230,6 +239,7 @@ fn poolOptions(
         // unlock；statement_timeout 由驱动按连接跟踪）。为保住性能保留旧行为：
         // 关掉 reset；statement_cache 用新默认 true（prepared 缓存）。
         .reset_session_on_release = false,
+        .statement_cache = tuning.statement_cache,
     });
 }
 
