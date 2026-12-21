@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""zweq 模块脚手架生成器。
+"""zweq 模块脚手架生成器（⚠️ DEPRECATED — 见下）。
+
+⚠️ DEPRECATED（2026-12）：本脚本生成的是 **core module**（src/modules/<name>），
+   它的自动接线锚点停留在 wiring 拆分之前（main.zig 里已没有 checkin_svc / checkin_api 等），
+   不能开箱即用。**新增业务请用 builtin App**：`python3 scripts/new_app.py <slug> "名字"`
+   （docs/NEW_APP.md / docs/START_NEW_PROJECT.md）。
+   本文件保留仅供参考；确实要加 core 模块时，照现有 core 模块手写五件套，并在
+   wiring/services.zig + wiring/http.zig 接线（参考 checkin）。
 
 从一个模块名生成一个「标准 CRUD 应用」的六件套骨架，并自动接线
 schema.zig / main.zig / tests.zig（以 checkin 模块为锚点追加）。
@@ -14,7 +21,7 @@ schema.zig / main.zig / tests.zig（以 checkin 模块为锚点追加）。
 
 生成的骨架是一个可编译、可运行的「记录型」应用（tenant_id + account_id
 + title 单表），可作为真实业务（投票/抽奖/表单/报名…）的起点：先跑通
-CRUD，再按 dev.md §10 增删字段、加 Receiver 钩子接微信消息。
+CRUD，再按 docs/ARCHITECTURE.md 增删字段、加 Receiver 钩子接微信消息。
 """
 
 import argparse
