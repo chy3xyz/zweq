@@ -1392,7 +1392,7 @@ module 列表两者都注册。纯重构：HTTP 路由 / meta / handler / 响应
 - §1–§54 中残留的 `src/modules/apps/...` 旧路径是拆分前记录，按上表映射；§51 / §53 / §54 的目录块已改名。
 - 闸门：`zig build`、`zig build test --summary all` 214/214、`zig fmt --check src`、check_file_size /
   check_module_deps / check_alloc_owner / check_builtin_apps 全过；`check_app_platform.sh` 仍 274 PASS。
-## 56. scripts/new_app.py：builtin App 脚手架（草稿模式）
+## 56. scripts/new_app.py：builtin App 脚手架（草稿模式 + --wire 自动接线）
 
 `scripts/new_app.py`（Python3 标准库，argparse）把 NEW_APP.md 的 checklist 变成可复制的骨架：
 
@@ -1401,6 +1401,8 @@ python3 scripts/new_app.py <slug> "<显示名>" [--title ...] [--description ...
 python3 scripts/new_app.py <slug> "<显示名>" --force   # 只覆盖仍带 .scaffold 的草稿
 python3 scripts/new_app.py --selftest
 ```
+
+`--wire`：生成后自动接线（registry.zig / schema.zig / main.zig / wiring/services.zig / wiring/http.zig / permission/catalog.zig）并删 `.scaffold`；任一 anchor 不匹配 → 不改任何宿主文件（退出码 3）。`--dry-run --wire` 只校验 anchor。
 
 生成 `src/apps/<slug>/` 7 个文件 + `.scaffold` 草稿标记：
 

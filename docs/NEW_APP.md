@@ -16,12 +16,14 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
 
 > Agent 提示：本仓库带一个项目 skill `zweq-new-app`（`.agents/skills/zweq-new-app/SKILL.md`，DeepSeek Harness 自动从 `.agents/skills` 发现）。它把这份 checklist、脚手架用法、接线点、验证命令和坑写在一起——在 DSH 里说“新增 app”会自动命中，或直接调 `skill zweq-new-app`。
 
-0. **脚手架（推荐起点）**：`python3 scripts/new_app.py <slug> "<显示名>" [--title ...] [--description ...]`
-   生成 `src/apps/<slug>/` 的 app/module/root/model/persistence/service/api 骨架与 `.scaffold` 草稿标记
-   （不自动改 registry/schema/wiring，所以 `zig build test` 仍绿）。按脚本最后打印的 checklist 完成下面 1–7 步
-   （registry / schema / main / wiring/services / wiring/http / permission catalog / 可选 nav / gate / docs），
-   然后删除 `.scaffold`。计数是动态的，不需要改测试或 check_builtin_apps.py。
-   详见 docs/APP_PLATFORM.md §55；`python3 scripts/new_app.py --selftest` 可自测脚手架。
+0. **脚手架（推荐起点）**：`python3 scripts/new_app.py <slug> "<显示名>" --wire [--title ...] [--description ...]`
+   - 不带 `--wire`：只生成 `src/apps/<slug>/` 的 app/module/root/model/persistence/service/api 骨架与 `.scaffold`
+     草稿（不自动改宿主文件，`zig build test` 仍绿）；照脚本最后打印的 checklist 手动接线后删 `.scaffold`。
+   - **带 `--wire`（推荐）**：自动接线 registry / schema / main / wiring/services / wiring/http / permission catalog，
+     并删除 `.scaffold`；任何 anchor 不匹配 → 不改任何宿主文件（退出码 3）。之后仍要自己补 nav（可选）、
+     scripts/gate 的 402→订阅→200 块、docs 更新。`--dry-run --wire` 只校验 anchor 不改文件。
+   - 计数是动态的，不需要改测试或 check_builtin_apps.py。
+   详见 docs/APP_PLATFORM.md §56；`python3 scripts/new_app.py --selftest` 可自测脚手架（含 anchor canary）。
 1. **代码**：`src/apps/<slug>/`（zmodu module；`module.zig` info.name + `api.zig` routes 的
    `.module`/`module_name` = 上面约定的 host_module）。多 app-module 的按子域分目录（见 shop）。
    App → core 引用走门面 `src/apps/core.zig`：`@import("../core.zig").user.service`（域内深一级文件

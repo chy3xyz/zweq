@@ -28,7 +28,7 @@ By participating, you agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md
 
 ## Where to start
 
-- New builtin App → [docs/NEW_APP.md](docs/NEW_APP.md) + `python3 scripts/new_app.py <slug> "名字"`
+- New builtin App → [docs/NEW_APP.md](docs/NEW_APP.md) + `python3 scripts/new_app.py <slug> "名字" --wire` (auto-wires registry/schema/main/wiring/permission)
 - Forking zweq for your own product → [docs/START_NEW_PROJECT.md](docs/START_NEW_PROJECT.md)
 - Common pitfalls → [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 - Architecture → [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)

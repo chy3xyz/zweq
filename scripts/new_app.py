@@ -2,7 +2,7 @@
 """scripts/new_app.py — 生成 builtin App 脚手架（草稿模式，不自动注册）。
 
 用法：
-  python3 scripts/new_app.py <slug> <name> [--title TITLE] [--description TEXT]
+  python3 scripts/new_app.py <slug> <name> --wire [--title TITLE] [--description TEXT]
                              [--version VERSION] [--dry-run] [--force]
   python3 scripts/new_app.py --selftest
 
@@ -15,13 +15,13 @@
   service.zig       <Pascal>Service：list / create 示例
   api.zig           <Pascal>Api：同 checkin/vote 的 comptime 泛型 Api 形状，2 条 route
 
-**不自动接线**：registry.zig / main.zig / schema.zig / permissions / nav 都不动，并在
-目录里留一个 .scaffold 草稿标记。scripts/check_builtin_apps.py 会跳过带该标记的
-目录（见其 DRAFT_MARKER），所以刚生成完 zig build test 与各 lint 仍是绿的。
-照脚本最后打印的 checklist 手动接线后，删掉 .scaffold 再跑闸门；
+**默认（不带 --wire）**：不自动接线，并在目录里留一个 .scaffold 草稿标记（check_builtin_apps.py 会跳过），
+刚生成完 zig build test 与各 lint 仍是绿的；照最后打印的 checklist 手动接线后删 .scaffold。
+**带 --wire**：自动接线 registry.zig / schema.zig / main.zig / wiring/services.zig / wiring/http.zig /
+permission/catalog.zig（nav 可选不动）并删 .scaffold；任何 anchor 不匹配 → 不改任何宿主文件。
 接线点以 docs/NEW_APP.md 与现有 App（checkin / vote）的写法为准。
 
-退出码：0 成功；2 校验失败（slug/name 非法、重名、保留名、目录已存在等）。
+退出码：0 成功；2 校验失败（slug/name 非法、重名、保留名、目录已存在等）；3 wire anchor 不匹配。
 仅用 Python 3 标准库。
 """
 from __future__ import annotations
@@ -595,6 +595,123 @@ def print_summary(root: pathlib.Path, slug: str, name: str, title: str, descript
     print()
 
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# --wire: 自动接线（registry / schema / main / wiring / permission）
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _insert_after_line(text: str, anchor: str, addition: str):
+    """anchor 必须恰好出现一次；把 addition 插到其所在行之后。返回 (new_text, error)。"""
+    n = text.count(anchor)
+    if n != 1:
+        return None, 'anchor 出现 %d 次（期望 1）: %r' % (n, anchor[:80])
+    i = text.find(anchor)
+    j = text.find('\n', i)
+    if j < 0:
+        j = len(text) - 1
+    return text[:j + 1] + addition + text[j + 1:], None
+
+
+def wire(root: pathlib.Path, slug: str, dry_run: bool = False) -> list[str]:
+    """把 src/apps/<slug>/ 接进宿主 6 个文件；返回 errors（空 = 成功）。
+
+    全部 anchor 命中才会写盘（避免半接线状态）：registry.zig / schema.zig /
+    main.zig / wiring/services.zig / wiring/http.zig / permission/catalog.zig。
+    成功后删除 .scaffold（check_builtin_apps.py 才会把它算进去）。
+    """
+    p = pascal_case(slug)
+    rels = ['src/apps/registry.zig', 'src/schema.zig', 'src/main.zig',
+            'src/wiring/services.zig', 'src/wiring/http.zig',
+            'src/modules/permission/catalog.zig']
+    texts = {}
+    for rel in rels:
+        fp = root / rel
+        if not fp.is_file():
+            return ['%s: 文件不存在（--root 指向的是 zweq 仓库根吗？）' % rel]
+        texts[rel] = fp.read_text(encoding='utf-8')
+
+    errors = []
+
+    def edit(rel, anchor, addition, label):
+        new, err = _insert_after_line(texts[rel], anchor, addition)
+        if new is None:
+            errors.append('%s [%s]: %s' % (rel, label, err))
+        else:
+            texts[rel] = new
+
+    # 1) src/apps/registry.zig —— import + all 数组
+    edit('src/apps/registry.zig', 'const points = @import("points/app.zig");',
+         'const %s = @import("%s/app.zig");\n' % (slug, slug), 'import')
+    edit('src/apps/registry.zig', '    points.app,', '    %s.app,\n' % slug, 'all')
+
+    # 2) src/schema.zig —— model import + graph + infos 链
+    edit('src/schema.zig', 'const points_model = @import("apps/points/model.zig");',
+         'const %s_model = @import("apps/%s/model.zig");\n' % (slug, slug), 'import')
+    infos_anchor = 'pub const infos = graph.types ++'
+    if texts['src/schema.zig'].count(infos_anchor) != 1:
+        errors.append('src/schema.zig: 找不到 infos 链（%r）' % infos_anchor)
+    else:
+        sz = texts['src/schema.zig']
+        sz = sz.replace(infos_anchor,
+                        'const %s_graph = zent.codegen.graph.buildGraph(&.{%s_model.%sRecord});\n\n%s'
+                        % (slug, slug, p, infos_anchor), 1)
+        i = sz.find(infos_anchor)
+        j = sz.find(';', i)
+        if j < 0:
+            errors.append('src/schema.zig: infos 链找不到结尾分号')
+        else:
+            sz = sz[:j].rstrip() + ' ++\n    %s_graph.types' % slug + sz[j:]
+            texts['src/schema.zig'] = sz
+
+    # 3) src/main.zig —— import + migrate infos + module 列表
+    edit('src/main.zig', 'const points = @import("apps/points/root.zig");',
+         'const %s = @import("apps/%s/root.zig");\n' % (slug, slug), 'import')
+    edit('src/main.zig', '        app_platform.persistence.infos,',
+         '        %s.persistence.infos,\n' % slug, 'migrate infos')
+    edit('src/main.zig', '        app_runtime.module,',
+         '        %s.module,\n' % slug, 'module list')
+
+    # 4) src/wiring/services.zig —— import + State 字段 + init
+    edit('src/wiring/services.zig', 'const points = @import("../apps/points/root.zig");',
+         'const %s = @import("../apps/%s/root.zig");\n' % (slug, slug), 'import')
+    edit('src/wiring/services.zig', '    points_svc: points.service.PointsService,',
+         '    %s_store: %s.persistence.%sStore,\n    %s_svc: %s.service.%sService,\n'
+         % (slug, slug, p, slug, slug, p), 'State fields')
+    edit('src/wiring/services.zig', '        self.points_svc = points.service.PointsService.init(',
+         '        self.%s_store = %s.persistence.%sStore.init(allocator, deps.store_env.client);\n'
+         '        self.%s_svc = %s.service.%sService.init(allocator, io, &self.%s_store);\n'
+         % (slug, slug, p, slug, slug, p, slug), 'State.init')
+
+    # 5) src/wiring/http.zig —— import + HttpState 字段 + init + mount
+    edit('src/wiring/http.zig', 'const points = @import("../apps/points/root.zig");',
+         'const %s = @import("../apps/%s/root.zig");\n' % (slug, slug), 'import')
+    edit('src/wiring/http.zig', '    points_api: points.api.PointsApi(points.service.PointsService, user.service.UserService),',
+         '    %s_api: %s.api.%sApi(%s.service.%sService, user.service.UserService),\n'
+         % (slug, slug, p, slug, p), 'HttpState field')
+    edit('src/wiring/http.zig', '        self.points_api = points.api.PointsApi(',
+         '        self.%s_api = %s.api.%sApi(@TypeOf(svc_state.%s_svc), @TypeOf(svc_state.user_svc)).init(&svc_state.%s_svc, &svc_state.user_svc, &svc_state.audit_svc, svc_state.default_tenant_id);\n'
+         % (slug, slug, p, slug, slug), 'HttpState.init')
+    edit('src/wiring/http.zig', '        try v1_scope.mount(points.api.PointsApi(',
+         '        try v1_scope.mount(%s.api.%sApi(@TypeOf(svc_state.%s_svc), @TypeOf(svc_state.user_svc)), &self.%s_api);\n'
+         % (slug, p, slug, slug), 'v1 mount')
+
+    # 6) permission catalog —— read + write
+    edit('src/modules/permission/catalog.zig', '    .{ .module = "points", .action = "write" },',
+         '    .{ .module = "%s", .action = "read" },\n    .{ .module = "%s", .action = "write" },\n'
+         % (slug, slug), 'permission entries')
+
+    if errors:
+        return errors
+    if dry_run:
+        return []
+    for rel, text in texts.items():
+        (root / rel).write_text(text, encoding='utf-8')
+    marker = root / 'src' / 'apps' / slug / '.scaffold'
+    if marker.exists():
+        marker.unlink()
+    return []
+
+
 def _selftest() -> int:
     failures: list[str] = []
 
@@ -726,6 +843,10 @@ def _selftest() -> int:
         else:
             print('  skip zig fmt --check（PATH 里没有 zig）')
 
+    # wire 锚点 canary：对真实仓库做一次 dry-run（只读）：anchor 文本漂移时这里先红。
+    if (ROOT / 'src' / 'wiring' / 'http.zig').is_file():
+        errs = wire(ROOT, 'selftest_app', dry_run=True)
+        check(not errs, 'wire 锚点在真实仓库全部命中（dry-run）%s' % ('' if not errs else ': %s' % errs[:2]))
     if failures:
         print('\nnew_app selftest FAILED: %d failure(s)' % len(failures))
         for f in failures:
@@ -747,6 +868,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--version', default=None, help='版本号（默认 1.0.0）')
     p.add_argument('--dry-run', action='store_true', help='只校验 + 打印，不写文件')
     p.add_argument('--force', action='store_true', help='仅允许覆盖带 .scaffold 的草稿目录')
+    p.add_argument('--wire', action='store_true', help='生成后自动接线（registry/schema/main/wiring/permission）并删除 .scaffold')
     p.add_argument('--selftest', action='store_true', help='在临时目录跑脚手架自测（不碰仓库）')
     p.add_argument('--root', default=None, help=argparse.SUPPRESS)
     return p
@@ -777,6 +899,29 @@ def main(argv: list[str] | None = None) -> int:
                   paths, args.dry_run)
     if args.dry_run:
         print('dry-run：没有写入任何文件。去掉 --dry-run 才会生成。')
+        if args.wire:
+            errs = wire(root, args.slug, dry_run=True)
+            if errs:
+                print('wire 锚点检查失败：', file=sys.stderr)
+                for e in errs:
+                    print('  - ' + e, file=sys.stderr)
+                return 3
+            print('wire 锚点检查通过（dry-run，未改宿主文件）。')
+        print_checklist(args.slug)
+        return 0
+
+    if args.wire:
+        errs = wire(root, args.slug)
+        if errs:
+            print('new_app: wire 失败 —— 未改任何宿主文件；脚手架仍在，修好 anchor 后可重试，或手动接线：', file=sys.stderr)
+            for e in errs:
+                print('  - ' + e, file=sys.stderr)
+            print_checklist(args.slug)
+            return 3
+        print('wire: 已接线 registry / schema / main / wiring/services / wiring/http / permission，并删除 .scaffold。')
+        print('下一步： zig build && zig build test --summary all && python3 scripts/check_builtin_apps.py')
+        return 0
+
     print_checklist(args.slug)
     return 0
 

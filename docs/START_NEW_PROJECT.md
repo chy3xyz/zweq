@@ -57,7 +57,7 @@
 - 新业务优先放进 **`src/apps/<your_app>/`**（或 sidecar）——只动 `registry/schema/main/wiring/permission/nav` 的**追加**行，上游合并冲突小。
 - 尽量 **不改 core**（`src/modules/*`）：要复用就走 `src/apps/core.zig` 门面；跨 App 走 `services/wire.zig` 的依赖注入或事件总线。
 - 别改 `zig-pkg/`（vendored 依赖快照）和生成文件；依赖升级走 `build.zig.zon` + `scripts/check_deps_pins.py`。
-- 每加一个 App，照 [NEW_APP.md](NEW_APP.md)：`python3 scripts/new_app.py` 生成 → 按 checklist 接线 → 删 `.scaffold` → 跑闸门。
+- 每加一个 App，照 [NEW_APP.md](NEW_APP.md)：`python3 scripts/new_app.py <slug> "名字" --wire` 一键生成 + 接线（registry/schema/main/wiring/permission，删 `.scaffold`）→ 自己补 nav/gate/docs → 跑闸门。
 - 自己有 fork 专属改造，尽量集中在 `src/apps/<your_app>` + 一个小 `docs/`，方便 `git diff upstream/main`。
 
 ## 4. 提交前必跑（建议写进你的本地脚本）
