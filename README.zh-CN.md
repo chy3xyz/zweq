@@ -194,6 +194,8 @@ python3 scripts/load_test.py --stages 8:10,32:10 --procs 4
 | [LOAD_BASELINE.md](docs/LOAD_BASELINE.md) | 吞吐/延迟基线、混沌门禁 |
 | [OBSERVABILITY.md](docs/OBSERVABILITY.md) | 指标、追踪、最小告警集 |
 | [TESTING.md](docs/TESTING.md) | 闸门矩阵与怎么跑 |
+| [START_NEW_PROJECT.md](docs/START_NEW_PROJECT.md) | fork 清单：改名、裁 App、生产环境、部署 |
+| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 常见坑（构建、DB、测试、新 App 接线） |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | 全部环境变量 |
 | [NEW_APP.md](docs/NEW_APP.md) | 新增内置 App（或用 `scripts/new_app.py`） |
 | [multi-instance.md](docs/multi-instance.md) | 横向扩展：什么是共享的、什么是每进程的 |

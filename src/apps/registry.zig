@@ -25,7 +25,7 @@ const material = @import("material/app.zig");
 pub const BuiltinApp = types.BuiltinApp;
 pub const BuiltinModule = types.BuiltinModule;
 
-/// 平台内置 App 的完整清单（Caddy 式：10 个 App，编译进宿主）。
+/// 平台内置 App 的完整清单（Caddy 式：编译进宿主）。新 App 加进 `all` 即可，别写死数量。
 /// 每个 module 的 host_module 必须等于宿主路由目录的 RouteMeta.module
 /// （单模块 App 就是它的 module_name；shop 用 shop.<domain> 子模块）。
 pub const all = [_]BuiltinApp{
@@ -58,8 +58,8 @@ pub fn byHostModule(host_module: []const u8) ?BuiltinApp {
     return null;
 }
 
-test "builtin: 10 个 builtin App 注册表 + host_module 映射 + 不变量" {
-    try std.testing.expectEqual(@as(usize, 10), all.len);
+test "builtin: builtin App 注册表 + host_module 映射 + 不变量" {
+    try std.testing.expect(all.len > 0);
     for (all, 0..) |app, i| {
         try std.testing.expect(app.modules.len >= 1);
         try std.testing.expect(app.name.len > 0 and app.version.len > 0);

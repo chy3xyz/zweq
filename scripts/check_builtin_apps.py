@@ -79,9 +79,6 @@ def main() -> int:
     apps = parse_descriptors(live)
     literal_modules, named_modules = route_catalog()
 
-    if len(apps) != 10:
-        errors.append(f'expected 10 builtin apps, got {len(apps)}: {sorted(apps)}')
-
     seen_host = {}
     for slug, (f, host_mods, mod_names) in apps.items():
         if f.parent.name != slug:

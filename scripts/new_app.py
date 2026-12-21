@@ -18,7 +18,8 @@
 **不自动接线**：registry.zig / main.zig / schema.zig / permissions / nav 都不动，并在
 目录里留一个 .scaffold 草稿标记。scripts/check_builtin_apps.py 会跳过带该标记的
 目录（见其 DRAFT_MARKER），所以刚生成完 zig build test 与各 lint 仍是绿的。
-照脚本最后打印的 checklist 手动接线后，删掉 .scaffold 再跑闸门。
+照脚本最后打印的 checklist 手动接线后，删掉 .scaffold 再跑闸门；
+接线点以 docs/NEW_APP.md 与现有 App（checkin / vote）的写法为准。
 
 退出码：0 成功；2 校验失败（slug/name 非法、重名、保留名、目录已存在等）。
 仅用 Python 3 标准库。
@@ -548,23 +549,35 @@ def print_checklist(slug: str) -> None:
     p = pascal_case(slug)
     print("""
 剩余手动步骤（脚本不自动接线；完成后再删 .scaffold）：
- 1. src/apps/registry.zig：顶部加 const %s = @import("%s/app.zig");，all 里加 %s.app,；
-    同步把 registry.zig 测试里的 hard-coded 10 -> 11，以及 scripts/check_builtin_apps.py 的 10 -> 11。
- 2. src/schema.zig：加 const %s_model = @import("apps/%s/model.zig");，buildGraph &.{ %s_model.%sRecord }，
-    infos 追加 graph.types；src/main.zig 的 StoreEnv migrate 列表加 %s.persistence.infos。
- 3. src/main.zig：顶部 const %s = @import("apps/%s/root.zig");；构造 %s_store / %s_svc；
-    zigmodu.Application.init 的 module 列表加 %s.module；
-    构造 %s_api = %s.api.%sApi(@TypeOf(%s_svc), @TypeOf(user_svc)).init(...)；
-    try v1_scope.mount(%s.api.%sApi(@TypeOf(%s_svc), @TypeOf(user_svc)), &%s_api);。
- 4. src/modules/permission/catalog.zig：加 { .module = "%s", .action = "read" } 与 "write"（与 api.zig 的 meta.permission 对齐）。
- 5. 可选 src/nav/catalog.zig：加一条 permission = "%s:read" 的菜单/导航项。
- 6. gate：builtin 订阅 gate 由 app_subscription.byHostModule 按 host_module="%s" 自动生效（不用改 core）；
-    在 scripts/gate/ 补块（未订阅 402 -> subscribe legacy 200 -> 200），并更新 docs / 计数。
- 7. docs：docs/APP_PLATFORM.md 加一节、CHANGELOG.md 加 bullet；NEW_APP.md / src/apps/README.md 的 10 个清单同步。
- 8. 接线完成后 rm src/apps/%s/.scaffold（check_builtin_apps.py 才会把它算进去），
-    然后跑：zig build；zig build test --summary all；zig fmt --check src；python3 scripts/check_builtin_apps.py；
+ 1. src/apps/registry.zig：顶部加 const %s = @import("%s/app.zig");，all 里加 %s.app,。
+    （数量是动态的——不再需要改测试或 check_builtin_apps.py 里的计数。）
+ 2. src/schema.zig：加 const %s_model = @import("apps/%s/model.zig");，buildGraph 里加 %sRecord，
+    infos 追加 %s_graph.types（照 checkin / vote 的写法）。
+ 3. src/main.zig：顶部 const %s = @import("apps/%s/root.zig");；migrate 列表加 %s.persistence.infos；
+    zigmodu.Application.init 的 module 列表加 %s.module。
+ 4. src/wiring/services.zig：照 checkin / vote 的写法 —— State 加 %s_store / %s_svc 字段，
+    init 里构造 %s.persistence.%sStore.init(...) 与 %s.service.%sService.init(...)。
+ 5. src/wiring/http.zig：照 checkin / vote 的写法 —— HttpState 加 %s_api 字段并构造，
+    再 try v1_scope.mount(%s.api.%sApi(...), &self.%s_api);。
+ 6. src/modules/permission/catalog.zig：加 {{ .module = "%s", .action = "read" }} 与 "write"
+    （与 api.zig 的 permission 对齐）。
+ 7. 可选 src/nav/catalog.zig：加一条 permission = "%s:read" 的导航项。
+ 8. 订阅 gate：按 host_module="%s" 自动生效（app_subscription.byHostModule，无需改 core）；
+    scripts/gate/ 里补一块 402 -> subscribe legacy 200 -> 200；同步 docs/APP_PLATFORM.md / CHANGELOG.md。
+ 9. 接线完成后 rm src/apps/%s/.scaffold（check_builtin_apps.py 才会把它算进去），然后跑：
+    zig build；zig build test --summary all；zig fmt --check src；python3 scripts/check_builtin_apps.py；
     python3 scripts/check_module_deps.py src。
-""" % tuple([slug] * 6 + [p] + [slug] * 8 + [p] + [slug] * 2 + [p] + [slug] * 6))
+""" % (
+        slug, slug, slug,
+        slug, slug, p, slug,
+        slug, slug, slug, slug,
+        slug, slug, slug, p, slug, p,
+        slug, slug, p, slug,
+        slug,
+        slug,
+        slug,
+        slug,
+    ))
 
 
 def print_summary(root: pathlib.Path, slug: str, name: str, title: str, description: str,

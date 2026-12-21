@@ -1,0 +1,64 @@
+name: Release
+
+# 打 tag 即发布：GitHub Release（Linux x86_64 二进制） + GHCR 镜像。
+# 手动触发也可（workflow_dispatch）；不跑测试（CI 已在 main 上跑过）。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  linux-binary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Zig 0.17.1
+        run: |
+          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
+          echo /opt/zig >> "$GITHUB_PATH"
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev
+      - name: Build (ReleaseSmall)
+        run: zig build -Doptimize=ReleaseSmall --summary all
+      - name: Package
+        run: |
+          mkdir -p dist
+          tar -czf "dist/zweq-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" -C zig-out/bin zweq zweq-admin
+          sha256sum dist/*.tar.gz > dist/SHA256SUMS
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          generate_release_notes: true
+
+  docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
