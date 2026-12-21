@@ -92,3 +92,18 @@
   所有 worker 用 `claimNext` 的条件 UPDATE 抢单（fencing token 防重复）。`mail.send` 改用
   `Mailer.sendChecked()` 直接拿错误，不再依赖共享的 `send_failed` 标志（多 worker 竞态）。
   新测试：`task dispatcher: worker_count > 1 claims every task exactly once`。
+
+
+## 2026-12-21（续）：RBAC 权限码缓存
+
+jwtAuthFromCatalogWithPermissions 对每个非 public 请求调用一次 catalog_permissions.load()；
+collectPermissionCodes 每次要查 user / user_role / role_permission / permission 数张表。
+新增 `src/middleware/permission_cache.zig`（per user_id 的 CSV，5s TTL，上限 4096 条）：
+
+- wiring (`src/wiring/services.zig`) 在 `catalog_permissions.init` 后调 `permission_cache.enable(io)` 启用；
+  单测默认不启用（行为不变）。
+- 任何 RBAC 写操作立即调 `invalidate()` 清空：RoleService.create/update/delete/grant/revoke/
+  assignRole/bindPermission/unbindPermission、permission/seed.zig 的 seedDefaults / ensureAppPermissions /
+  copyLegacyGrants、UserService.setAdmin（admin → "admin" 权限码）。
+- 命中时 0 SQL；miss 走原 collectPermissionCodes 并回填。新测试 `permission cache: hit per user,
+  invalidated on role change`（216 tests）。

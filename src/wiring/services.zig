@@ -187,6 +187,7 @@ pub const State = struct {
         self.account_svc = account.service.AccountService.init(allocator, io, &self.account_store);
         self.role_store = permission.persistence.RoleStore.init(allocator, deps.store_env.client);
         catalog_permissions.init(&self.role_store);
+        @import("../middleware/permission_cache.zig").enable(io);
         self.role_svc = permission.service.RoleService.init(allocator, io, &self.role_store);
         try permission_seed.seedDefaults(allocator, io, &self.role_store, self.default_tenant_id);
         self.setting_store = setting.persistence.SettingStore.init(allocator, deps.store_env.client);

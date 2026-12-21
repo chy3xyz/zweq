@@ -5,6 +5,7 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 const db_mod = @import("../../db.zig");
+const permission_cache = @import("../../middleware/permission_cache.zig");
 
 pub const RoleRow = persist.RoleRow;
 pub const PermissionRow = persist.PermissionRow;
@@ -44,7 +45,9 @@ pub const RoleService = struct {
     pub fn create(self: *RoleService, tenant_id: i64, name: []const u8, code: []const u8, description: []const u8) PermissionError!i64 {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (!validCode(code)) return error.InvalidCode;
-        return self.store.createRole(tenant_id, name, code, description, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const id = self.store.createRole(tenant_id, name, code, description, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
+        return id;
     }
 
     pub fn get(self: *RoleService, id: i64) PermissionError!?RoleRow {
@@ -58,16 +61,21 @@ pub const RoleService = struct {
     pub fn update(self: *RoleService, id: i64, name: []const u8, code: []const u8, description: []const u8) PermissionError!bool {
         if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidName;
         if (!validCode(code)) return error.InvalidCode;
-        return self.store.updateRole(id, name, code, description, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const ok = self.store.updateRole(id, name, code, description, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
+        return ok;
     }
 
     pub fn delete(self: *RoleService, id: i64) PermissionError!void {
         self.store.deleteRole(id) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
     }
 
     pub fn grant(self: *RoleService, tenant_id: i64, account_id: i64, module: []const u8, action: []const u8) PermissionError!i64 {
         if (std.mem.trim(u8, module, " \t").len == 0 or std.mem.trim(u8, action, " \t").len == 0) return error.InvalidName;
-        return self.store.createPermission(tenant_id, account_id, module, action, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const id = self.store.createPermission(tenant_id, account_id, module, action, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
+        return id;
     }
 
     pub fn listPermissions(self: *RoleService, page: usize, page_size: usize, tenant_id: ?i64, account_id: ?i64) PermissionError!PermissionListResult {
@@ -76,10 +84,13 @@ pub const RoleService = struct {
 
     pub fn revoke(self: *RoleService, id: i64) PermissionError!void {
         self.store.deletePermission(id) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
     }
 
     pub fn assignRole(self: *RoleService, tenant_id: i64, user_id: i64, role_id: i64) PermissionError!i64 {
-        return self.store.assignRole(tenant_id, user_id, role_id, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const id = self.store.assignRole(tenant_id, user_id, role_id, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
+        return id;
     }
 
     pub fn listRolesForUser(self: *RoleService, user_id: i64) PermissionError![]persist.UserRoleRow {
@@ -87,11 +98,14 @@ pub const RoleService = struct {
     }
 
     pub fn bindPermission(self: *RoleService, tenant_id: i64, role_id: i64, permission_id: i64) PermissionError!i64 {
-        return self.store.bindPermission(tenant_id, role_id, permission_id, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        const id = self.store.bindPermission(tenant_id, role_id, permission_id, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
+        return id;
     }
 
     pub fn unbindPermission(self: *RoleService, role_id: i64, permission_id: i64) PermissionError!void {
         self.store.unbindPermission(role_id, permission_id) catch |db_err| return db_mod.toServiceError(db_err);
+        permission_cache.invalidate();
     }
 
     pub fn listPermissionsForRole(self: *RoleService, role_id: i64) PermissionError![]persist.PermissionRow {

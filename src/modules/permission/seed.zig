@@ -41,6 +41,7 @@ pub fn seedDefaults(allocator: std.mem.Allocator, io: std.Io, store: *permission
     }
 
     std.log.info("[permission] catalog seeded ({d} permissions, roles founder/admin/operator)", .{perm_ids.items.len});
+    @import("../../middleware/permission_cache.zig").invalidate();
 }
 
 fn findPermission(store: *permission.persistence.RoleStore, tenant_id: i64, module: []const u8, action: []const u8) !?i64 {
@@ -125,6 +126,7 @@ pub fn ensureAppPermissions(
         if (old_pid == new_pid) continue;
         try copyLegacyGrants(store, tenant_id, old_pid, new_pid, now);
     }
+    @import("../../middleware/permission_cache.zig").invalidate();
     return added;
 }
 
@@ -151,4 +153,5 @@ fn copyLegacyGrants(store: *permission.persistence.RoleStore, tenant_id: i64, ol
         }
         if (roles.items.len < 200) break;
     }
+    @import("../../middleware/permission_cache.zig").invalidate();
 }

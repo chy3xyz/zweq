@@ -248,6 +248,8 @@ pub const UserService = struct {
     pub fn setAdmin(self: *UserService, id: i64, admin: bool) !void {
         const now = zigmodu.time.wallClockSeconds(self.io);
         try self.store.setAdmin(id, admin, now);
+        // admin 会在 collectPermissionCodes 里折算成 "admin" 权限码 → 清权限缓存。
+        @import("../../middleware/permission_cache.zig").invalidate();
     }
 
     pub fn setPassword(self: *UserService, id: i64, password: []const u8) !void {
