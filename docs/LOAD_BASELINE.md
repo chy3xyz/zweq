@@ -113,6 +113,28 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 - 命中时 0 SQL；miss 走原 collectPermissionCodes 并回填。新测试 `permission cache: hit per user,
   invalidated on role change`（216 tests）。
 
+## 2026-12-21（续 3）：优化后复测（ReleaseSmall，同机）
+
+构建：§zig build -Doptimize=ReleaseSmall --prefix /tmp/zweq-rel§（二进制 7.5 MB）。生成器 §scripts/load_test.py --procs 4§，
+路由 §/api/v1/users?page=1&page_size=10§（登录后；与 2026-12-14 基线同一端点）。SQLite 文件库 / PostgreSQL 18 本机。
+
+| 存储 | 并发 | rps | p50 | p90 | p99 | 基线 rps（12-14） |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite | 8 | **9 247** | 0.57 ms | 1.42 ms | 2.71 ms | 9 281（持平） |
+| SQLite | 32 | **8 378** | 2.69 ms | 7.85 ms | 15.38 ms | 7 963（+5%） |
+| SQLite | 64 | **8 434** | 5.27 ms | 16.37 ms | 32.26 ms | 8 018（+5%） |
+| SQLite | 128 | **8 383** | 10.53 ms | 33.91 ms | 67.60 ms | 7 999（+5%） |
+| PostgreSQL 18 | 8 | **8 051** | 0.84 ms | 1.15 ms | 1.51 ms | 6 832（**+18%**） |
+| PostgreSQL 18 | 32 | **8 055** | 1.56 ms | 11.14 ms | 19.96 ms | 7 323（**+10%**） |
+| §/health/live§（不触库） | 8 | 8 928 | 0.63 ms | 1.45 ms | 2.78 ms | ~8 300 |
+
+- 每请求池借出：**~6 → ~5**（§zent_pool_borrow_total§ 增量 ÷ 请求数：SQLite 1 723 444 / 344 430 ≈ 5.0；
+  PG 805 595 / 161 062 ≈ 5.0）——权限码缓存 + 索引让每次查询更便宜。
+- 全部阶段 0 个 5xx；§zent_pool_wait_total§（PG 32 并发）19 166 / 805 595 ≈ 2.4% 借出需要排队（p99 仍 20 ms）。
+- 口径同前：同机 localhost、无 TLS/反代；4 进程生成器约 8–9k rps 封顶（§/health/live§ 与 DB 路径 rps 几乎相同即封顶）。
+- 本轮复测对应已落地改动：66 个核心索引 + 30 个 shop 索引、dispatcher worker pool、RBAC 权限码缓存、
+  zent 0.99.5（statement cache 默认 on、connection classification 修复）。
+
 ## 2026-12-21（续 2）：zent v0.99.5 适配
 
 - **#12 follow-up**：PGresult 没有 SQLSTATE 字段的 FATAL 在死连接上也会归 `ConnectionFailed`。
