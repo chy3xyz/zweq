@@ -68,7 +68,6 @@ const menu = @import("modules/menu/root.zig");
 const points = @import("apps/points/root.zig");
 const app_platform = @import("modules/app_platform/root.zig");
 const app_runtime = @import("modules/app_runtime/root.zig");
-const panic_hook = @import("middleware_panic_hook.zig");
 const wiring_services = @import("wiring_services.zig");
 const wiring_static = @import("wiring_static.zig");
 
@@ -321,7 +320,6 @@ pub const State = struct {
         if (self.tracing.enabled()) {
             std.log.info("[trace] OTLP 导出已启用: {s} (service={s}, ratio={d:.2})", .{ cfg.otlp_endpoint, cfg.otlp_service_name, self.tracing.sample_ratio });
         }
-        try self.server.addMiddleware(panic_hook.recordRequestContext());
         try self.server.addMiddleware(self.tracing.middleware());
         try self.server.addMiddleware(real_ip_mod.realIp());
         try self.server.addMiddleware(request_log_mod.requestLog());

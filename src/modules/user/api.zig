@@ -161,7 +161,7 @@ pub fn UserApi(comptime Service: type) type {
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const keyword_raw = ctx.queryParam("keyword");
-            const tenant_query = ctx.queryInt(i64, "tenant_id", 0);
+            const tenant_query = ctx.queryInt(i64, "tenant_id", 0); // harden: ignore tenant-from-query — 用户列表的 admin 筛选（路由 permission=user:read；身份来自 JWT）
             const tenant_filter: ?i64 = if (tenant_query > 0) tenant_query else null;
             const sort = zigmodu.http.page.parseSort(ctx, &.{ "name", "email", "created_at" });
             const sort_col: ?[]const u8 = if (sort) |s| s.column else null;
@@ -204,7 +204,7 @@ pub fn UserApi(comptime Service: type) type {
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
-            const req = ctx.bindJson(CreateUserReq) catch {
+            const req = ctx.bindJson(CreateUserReq) catch { // harden: ignore tenant-from-body — admin user:write 创建用户时指定租户（req.tenant_id）
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };

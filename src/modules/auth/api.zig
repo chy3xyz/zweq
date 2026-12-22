@@ -310,7 +310,7 @@ pub fn AuthApi(comptime Service: type) type {
 
         fn resetPassword(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            const req = ctx.bindJson(ResetPasswordReq) catch {
+            const req = ctx.bindJson(ResetPasswordReq) catch { // harden: ignore tenant-from-body — 重置口令的 user_id 来自请求体，但必须通过 reset token 校验
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };
@@ -352,7 +352,7 @@ pub fn AuthApi(comptime Service: type) type {
 
         fn verifyEmail(ctx: *http.Context) !void {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            const req = ctx.bindJson(VerifyEmailReq) catch {
+            const req = ctx.bindJson(VerifyEmailReq) catch { // harden: ignore tenant-from-body — 邮箱验证 token 流程（token 绑定 user_id 校验）
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
             };

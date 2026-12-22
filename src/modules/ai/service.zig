@@ -193,7 +193,7 @@ pub const AiService = struct {
         std.crypto.hash.sha2.Sha256.hash(self.cfg.key_secret, &key, .{});
 
         var nonce: [NonceLen]u8 = undefined;
-        fillRandom(self.io, &nonce);
+        try std.Io.randomSecure(self.io, &nonce);
         const tag_len = TagLen;
         const raw_len = NonceLen + tag_len + plain.len;
         const raw = try allocator.alloc(u8, raw_len);
@@ -789,24 +789,4 @@ fn shortHttp(allocator: std.mem.Allocator, io: std.Io) zigmodu.http.HttpClient {
     var c = zigmodu.http.HttpClient.init(allocator, io, 2, REPLY_TIMEOUT_MS);
     c.retry_policy.max_retries = 0;
     return c;
-}
-
-fn fillRandom(io: std.Io, buf: []u8) void {
-    var seed: [32]u8 = undefined;
-    @memset(&seed, 0);
-    if (std.Io.Dir.openFileAbsolute(io, "/dev/urandom", .{})) |f| {
-        defer f.close(io);
-        var ent: [24]u8 = undefined;
-        if (f.readStreaming(io, &.{ent[0..]})) |n| {
-            for (ent[0..n], 0..) |b, i| seed[i % 32] ^= b;
-        } else |_| {}
-    } else |_| {}
-
-    const t = zigmodu.time.monotonicNowMilliseconds();
-    std.mem.writeInt(u64, seed[0..8], @as(u64, @intCast(t)), .little);
-    std.mem.writeInt(u64, seed[8..16], @intFromPtr(buf.ptr), .little);
-    std.mem.writeInt(u64, seed[16..24], @intCast(t *% 31 +% 17), .little);
-    std.mem.writeInt(u64, seed[24..32], @as(u64, @intCast(t)) *% 0x9e3779b97f4a7c15, .little);
-    var csprng = std.Random.DefaultCsprng.init(seed);
-    csprng.random().bytes(buf);
 }

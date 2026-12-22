@@ -634,7 +634,7 @@ pub fn AiApi(comptime AiSvcT: type, comptime UserService: type) type {
             const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
             try setAuditActor(ctx, self);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            const uid = ctx.queryInt(i64, "user_id", 0);
+            const uid = ctx.queryInt(i64, "user_id", 0); // harden: ignore tenant-from-query — ai:read 的按 user 筛选（非身份）
             var result = self.svc.store.listRuns(if (uid > 0) uid else null, params.page, params.page_size) catch |err| {
                 std.log.err("internal error: {s}", .{@errorName(err)});
                 try db_error.sendDbError(ctx, err);

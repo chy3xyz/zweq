@@ -56,13 +56,10 @@ const menu = @import("modules/menu/root.zig");
 const points = @import("apps/points/root.zig");
 const app_platform = @import("modules/app_platform/root.zig");
 const app_runtime = @import("modules/app_runtime/root.zig");
-const panic_hook = @import("middleware_panic_hook.zig");
-
-/// 请求上下文感知的 panic 钩子：panic 前先把当事请求(METHOD /path)打到
-/// stderr，再交回默认 panic。语义同 zigmodu api/PanicHook.zig，因上游该
-/// 文件引用了已移除的 std.posix.write（lazy analysis 漏网）而本地复刻，
-/// 见 src/middleware/panic_hook.zig。
-pub const panic = panic_hook.hook;
+/// 请求上下文感知的 panic 钩子：zmodu.panicHook —— panic 前把当事请求 METHOD /path 打到 stderr。
+/// zmodu 0.43.21 已改用 std.debug.lockStderr（0.17 可用）且 server 自己记录请求上下文；
+/// 早先的本地复刻（middleware_panic_hook.zig）因此删除。
+pub const panic = zigmodu.panicHook;
 
 /// Set by SIGINT/SIGTERM so the main thread can stop the server gracefully.
 const ShutdownFlag = struct {
@@ -90,7 +87,8 @@ fn mainBodyThread(init: std.process.Init, err_out: *?anyerror) void {
 }
 
 fn mainBody(init: std.process.Init) !void {
-    const allocator = init.gpa;
+    // 高并发连接 fiber：用 smp_allocator 替代 init.gpa（GPA 锁竞争 / lock convoy；zmodu harden `allocator` 建议）。
+    const allocator = std.heap.smp_allocator;
     const io = init.io;
 
     const cfg = config_mod.Config.fromEnv(init.environ_map);
