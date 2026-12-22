@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.8.2] - 2026-12-23
 
 ### Added
-- **permission 子域**（最后一个小域）：`rbac`（api/persistence/service/model，owns Role/Permission/UserRole/RolePermission，`allowed = ["catalog"]`）/ `catalog`（catalog.zig）/ `seed`（seed.zig，`allowed = ["rbac","catalog"]`）→ **34 子域 / 8 module**（候选已清空）。`ensureAppPermissions` 不再经 service 再导出（消除 rbac↔seed allowed 环），app_platform 改 import `permission/seed/seed.zig`；`RoleStore` 类型别名来自 `rbac/service.zig`；`scripts/new_app.py --wire` 等引用路径同步更新。
+- **permission 子域**（最后一个小域）：`rbac`（api/persistence/service/model，owns Role/Permission/UserRole/RolePermission，`allowed = ["catalog"]`）/ `catalog`（catalog.zig）/ `seed`（service.zig，`allowed = ["rbac","catalog"]`）→ **34 子域 / 8 module**（候选已清空）。`ensureAppPermissions` 经 `permission/seed/service.zig` 公开面导出（消除 rbac↔seed allowed 环；zmodu audit b8 只认 `service.zig` 等公开文件名），`app_platform` 改 import 它；`RoleStore` 类型别名来自 `rbac/service.zig`；`scripts/new_app.py --wire` 等引用路径同步更新。
 
 ### Changed
 - 依赖 pin：zmodu v0.43.21 → v0.43.22（非破坏性：MCP `zmodu_doctor`/`zmodu_harden`、`doctor --json` 的 `ok` 与退出码对齐、JSON 转义修复、边界违规修复提示、子域最佳实践文档）；`zmodu doctor` / `modulith.verify` 行为不变。
