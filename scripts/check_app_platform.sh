@@ -119,8 +119,11 @@ if grep -qi "leaked\|panic" "$SRV_LOG" 2>/dev/null; then
   echo "--- panic context（CI 排障用；下一轮可删）---"
   PANIC_LINE=$(grep -n -i 'panic_hook\.zig' "$SRV_LOG" | head -1 | cut -d: -f1)
   if [ -n "$PANIC_LINE" ]; then
-    sed -n "$((PANIC_LINE - 150)),$((PANIC_LINE + 25))p" "$SRV_LOG" | cut -c1-300 | tail -120
+    # 不要再 tail：真正的 panic 消息 + 最深调用帧在窗口最前面，tail 会把它们截掉。
+    sed -n "$((PANIC_LINE - 150)),$((PANIC_LINE + 25))p" "$SRV_LOG" | cut -c1-300
   fi
+  echo "--- panic message lines ---"
+  grep -n -i 'panic' "$SRV_LOG" | head -20 | cut -c1-300
 else
   ok "停机无泄漏 / panic"
 fi
