@@ -7,7 +7,7 @@
 
 | 层 | 命令 | 跑什么 | 典型耗时 |
 | --- | --- | --- | --- |
-| 单元 / 集成 | `zig build test` | 184 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
+| 单元 / 集成 | `zig build test` | 218 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
 | 进程级 e2e | `./scripts/run_e2e.sh` | 真二进制 + 真库 + 真 HTTP：管理员套件 **71** 条、C 端套件 **16** 条，收尾做停机泄漏门禁 | 2–3 min |
 | 故障注入 | `python3 scripts/chaos_test.py --mode pool\|pg` | 池饥饿 / 掐断 PG 连接时的错误分类、自愈、停机泄漏 | 30 s |
 | 浏览器 e2e | `cd web && npm run e2e:browser` | 真后端 + rsbuild dev + Playwright：登录 → 侧栏 → /apps → 注册弹窗，pageerror 门禁 | 1–2 min |
@@ -36,6 +36,8 @@
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
+| zmodu harden | `zmodu harden .`（需本机有 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；仅剩 1 条 advisory `production-profile` |
+| zmodu audit | `zmodu audit .` | 478 条存量已建 baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 477，PASS） |
 
 ## 本地跑 PostgreSQL 版本
 

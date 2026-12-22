@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-23
+
+### Added
+- **热插拔 App 平台收尾**：manifest 类型化（modules/events/bridge）、App 注册/套餐/订阅/订单/市场（搜索/评分/审核/一键安装）、安装包 zip 安装/升级/卸载、sidecar Supervisor（日志轮转/健康探针/领导锁）、app proxy 缓存与指标、bridge v2/v3（HMAC、installation token、`bridge.batch`、`Idempotency-Key`）、durable event outbox（重试/lease）+ 管理 API + 生命周期事件、多 module（`manifest.modules` / `AppModuleState` / 按 module 授权 / 旧权限码迁移）、市场管理 UI。
+- **builtin App 10 个**（shop / coupon / member_card / seckill / lucky_draw / checkin / vote / points / distribution / material）：Caddy 式订阅 gate、module gate、`src/apps/` 目录 + `apps_core.zig` 门面、模块级 metrics、菜单按订阅过滤。
+- **zmodu modulith 2.0**：zmodu v0.43.20 → v0.43.21；shop 9 子域 + `aggregate = &.{"trade"}`；app_platform（kernel + 5 API 域）、app_runtime（4 域）、app_bff（2 域）→ **21 子域 / 4 module**；`zmodu.modulith.verify` 进 `zig build test`（0 findings）。
+- 新 App 脚手架 `scripts/new_app.py --wire` + `zweq-new-app` skill；浏览器 e2e（Playwright）；release workflow（tag → GitHub Release + GHCR）。
+- 性能：zent 0.99.4/0.99.5、请求级 DB lease、RBAC 权限码缓存（5s TTL）、task dispatcher worker pool、66 个 zent 索引、负载基线 + 混沌门禁（SQLite/PG）。
+
+### Changed
+- 大重构（纯结构）：`apps/shop` domain-first（9 域）、`app_platform` + `app_runtime` 拆分与持久层按关注点拆分、main/wiring 拆分到 `src/wiring_*.zig` 等 composition-root 扁平布局（`src/*.zig`）。
+- 依赖 pin：zmodu v0.43.21、zent v0.99.5；`scripts/check_deps_pins.py`。
+
+### Fixed
+- e2e App platform gate：`marketDetail` 的 `my_dto` 在 if 块内 `defer free` → 悬垂字符串（隐藏评分后 detail JSON 序列化 panic）—— CI 长期红灯根因。
+- `zmodu harden` blocking 7 → 0：weak-entropy 改 `std.Io.randomSecure`；tenant-from-query/body 6 处 admin 筛选/token 流程加 `harden: ignore` 注释；切 `zmodu.panicHook`（删本地复刻）与 `std.heap.smp_allocator`。
+- 前端 npm audit：`overrides.parse5 = 8.1.1`（GHSA-wp8c-jm64-5g84）；`npm audit --audit-level=high` 归零。
+- `zmodu audit` 478 条存量建 baseline（`.zmodu/audit-baseline.json`），audit PASS。
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
