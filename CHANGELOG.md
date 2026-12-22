@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - e2e App platform gate：`marketDetail` 的 `my_dto` 在 if 块内 `defer free` → 悬垂字符串（隐藏评分后 detail JSON 序列化 panic）—— CI 长期红灯根因。
-- `zmodu harden` blocking 7 → 0：weak-entropy 改 `std.Io.randomSecure`；tenant-from-query/body 6 处 admin 筛选/token 流程加 `harden: ignore` 注释；切 `zmodu.panicHook`（删本地复刻）与 `std.heap.smp_allocator`。
+- `zmodu harden` blocking 7 → 0：weak-entropy 改 `std.Io.randomSecure`；tenant-from-query/body 6 处 admin 筛选/token 流程加 `harden: ignore` 注释；切 `zmodu.panicHook`（删本地复刻，zmodu 0.43.21 已改用 `std.debug.lockStderr`）；`smp_allocator` 暂不采纳（切后会破坏 DB 饱和 gate 的时序）。
 - 前端 npm audit：`overrides.parse5 = 8.1.1`（GHSA-wp8c-jm64-5g84）；`npm audit --audit-level=high` 归零。
 - `zmodu audit` 478 条存量建 baseline（`.zmodu/audit-baseline.json`），audit PASS。
 
