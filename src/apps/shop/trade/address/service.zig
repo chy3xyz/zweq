@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const db_mod = @import("../../../../apps_core.zig").db;
-const host = @import("../../service.zig");
+const host = @import("../../../../shop_service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;
 const AddressInput = host.AddressInput;

@@ -5,7 +5,7 @@ const zent = @import("zent");
 const field = zent.core.field;
 const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
-const service = @import("../../service.zig");
+const service = @import("../../../../shop_service.zig");
 
 /// 订单。status: 0=待支付 1=已支付 2=已发货 3=已完成 4=已取消。
 /// 支付走 payment 模块（mock 渠道即时入账 / v3 微信支付）。

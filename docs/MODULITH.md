@@ -19,28 +19,31 @@
 
 ```
 src/apps/shop/
-  module.zig               ← info.domains 声明（唯一事实来源）
-  api.zig service.zig persistence.zig model.zig      ← module 根：组合根（可 import 任意子域）
-  trade_api.zig trade_service.zig trade_model.zig    ← trade 聚合（原 trade/{api,service,model}.zig；搬到根）
-  persistence.zig                                    ← 含原 TradeStore（原 trade/persistence.zig 合并）
-  catalog/  content/  marketing/                     ← 子域四件套 {model,persistence,service,api}.zig
-  trade/
-    cart/  address/  order/  refund/  comment/  favorite/   ← 子域四件套（trade.order 等）
+  module.zig                 ← info.domains（9 域）+ info.aggregate = &.{"trade"}
+  api.zig  model.zig         ← module 根：组合层（只可 import 子域 public 面）
+  service.zig  persistence.zig  ← 兼容门面：re-export src/shop_{service,persistence}.zig（外部引用面不变）
+  catalog/  content/  marketing/
+  trade/                     ← aggregate 目录（组合层）
+    api.zig  service.zig  model.zig   ← trade 聚合（0.43.21 起可放回 trade/）
+    cart/  address/  order/  refund/  comment/  favorite/   ← 子域四件套
+src/shop_service.zig         ← shop 共享内核①：ShopService + 输入/事件类型（ShopError / ProductInput / …）
+src/shop_persistence.zig     ← shop 共享内核②：infos / Client / ShopStore graph
 ```
-
 - 子域四件套：`model`（schema + Row + DTO）、`persistence`（Store，私有）、`service`（业务，公开面）、`api`（HTTP handler，公开面）。
-- 周边共享编排（`wiring_*.zig` / `middleware_*.zig` / `services_*.zig` / `nav_*.zig` / `apps_core.zig` / `apps_registry.zig`）在 `src/` 顶层（zmodu 的 composition root）；
-- **聚合层 = module 根的文件**（`api.zig / service.zig / persistence.zig / model.zig / trade_*`）：组合根，可 import 任意子域。
-- zmodu 的子域规则要求：`domains` 一声明，`src/apps/shop/**/*.zig` 要么在某个 `domain.path` 下，要么在 module 根的聚合文件里
-  （带子目录但没登记 → `undeclared-domain-dir`）。所以 trade 聚合文件从 `trade/` 搬到了 module 根（`trade_api.zig` 等）。
+- **组合层 = module 根 + `aggregate` 目录**（`api.zig` / `model.zig` / `service.zig` / `persistence.zig` / `trade/{api,service,model}.zig`）：只能 import 子域**公开面**（`public` / named interface）；
+  `module.zig` 与 `root.zig` 例外（可组合子域内部文件）。
+- **子域不得 import 组合层**（0.43.21 新规）：所以 `service.zig`/`persistence.zig` 的共享内核搬到 `src/shop_service.zig` / `src/shop_persistence.zig`（composition root，子域 import 它不算 import 同 module 组合层），
+  `src/apps/shop/{service,persistence}.zig` 留成兼容门面 re-export，`shop.service.*` 外部引用面不变。
+- 周边共享编排（`wiring_*.zig` / `middleware_*.zig` / `services_*.zig` / `nav_*.zig` / `apps_core.zig` / `apps_registry.zig`）在 `src/` 顶层（composition root）。
+- `src/apps/shop/**/*.zig` 要么在某个 `domain.path` 下，要么在 module 根 / `aggregate` 目录（否则 `undeclared-domain-dir`）。
 - 现在：**9 域 / 19 schema 各有唯一 owner / 跨域 import 边 = 0**（全部经聚合层 / core 门面 / 事件）。
-
 ## 3. `info.domains` 声明（`src/apps/shop/module.zig`）
 
 ```zig
 pub const info = zigmodu.api.Module{
     .name = "shop",
     .dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "task", "user" },
+    .aggregate = &.{"trade"},
     .domains = &.{
         .{ .name = "catalog", .path = "catalog",
            .public = &.{ "service.zig", "api.zig", "model.zig" },
@@ -60,7 +63,7 @@ pub const info = zigmodu.api.Module{
 
 `allowed_dependencies`（module 级白名单）当前未填（空 = 现状的 `dependencies` 校验）。
 
-## 4. 规则（zmodu 0.43.20 体检项）
+## 4. 规则（zmodu 0.43.20+ 体检项）
 
 ### 子域级（必须 0 条；`modulith_test.zig` 硬断言）
 | kind | 含义 |
@@ -127,9 +130,19 @@ zmodu 0.43.20 首次把 function-level 的「跨模块公开面」变成 blockin
 > 说明：`shared-private-file` 归零靠的是「移到 composition root」（zmodu 允许 `src/*.zig` 自由组合），不是把它们变成了 public 面；
 > `wiring_*` / `middleware_*` 等仍是模块内部结构的直接消费者（组合根的本职）。跨模块调用只通过对方 `service` 公开面（本轮加的 store 类型别名只暴露**类型**，不暴露查询/写）。
 
-## 7. 参考
+## 7. 0.43.21 适配（2026-12-22）
+
+zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 收紧：**子域不能 import 组合层**；组合层（module 根 + aggregate，除 `module.zig`/`root.zig`）只能 import 子域公开面。升级后 doctor 首跑 **46** 条（`domain-imports-aggregate` 32 + `domain-private-file` 14），适配后 **0**。
+
+- **共享内核搬到 composition root**：`shop/service.zig` → `src/shop_service.zig`、`shop/persistence.zig` → `src/shop_persistence.zig`（子域 import 它们不再算「子域 import 组合层」）；原路径留兼容门面 `shop/service.zig` / `shop/persistence.zig`（re-export）→ 外部 `shop.service.*` 引用面不变。
+- **用 `aggregate`**：trade 的三个聚合文件从 module 根搬回 `trade/{api,service,model}.zig`，`module.zig` 加 `.aggregate = &.{"trade"}`；`trade.order` 的 `public` 加 `query_service.zig`（`trade/service.zig` 组合它）。
+- 子域仍不得 import 组合层：现在没有一条（32→0）；聚合层只 import 子域 public（14→0）。
+- 验证：`zmodu doctor` 退出 0 / boundaries 0；`zmodu.modulith.verify` 33 modules → 0；`zig build test` 218/218；`check_module_deps` 33 modules / 120 edges；`zig fmt` OK。
+
+> 注：`src/shop_service.zig` / `src/shop_persistence.zig` 是 `src/` 顶层文件（zmodu composition root，不属于 `src/apps/shop` module）；zmodu 的 `module.zig` 依赖图不把它们算进 `shop.dependencies`（`check_module_deps` 仍看 apps_core 门面）。
+## 8. 参考
 
 - zmodu 指南：`docs/guide/MODULITH.md`（`2.3` 跨模块，`2.4` 子域）；`examples/modulith-domains`。
-- zmodu API：`zmodu.core.Module{ .domains, .allowed_dependencies, .public, .publishes, .listens }`；`zmodu.modulith.verify(io, allocator, .{ .root = "." })`。
+- zmodu API：`zmodu.core.Module{ .domains, .aggregate, .allowed_dependencies, .public, .publishes, .listens }`；`zmodu.modulith.verify(io, allocator, .{ .root = "." })`。
 - 原始提案：[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（issue chy3xyz/zmodu#30）。
-- 拆分记录：[APP_PLATFORM.md](APP_PLATFORM.md) `48 / `48.1（现在 trade 聚合在 module 根，见 `2 的说明）。
+- 拆分记录：[APP_PLATFORM.md](APP_PLATFORM.md) §48 / §48.1（现在 trade 聚合在 `trade/`（`aggregate` 目录），见 §2 的说明）。

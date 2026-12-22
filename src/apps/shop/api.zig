@@ -13,7 +13,7 @@ const member_persist = @import("../../apps_core.zig").member.persistence;
 const setting_store_mod = @import("../../apps_core.zig").setting.persistence;
 const payment_service = @import("../../apps_core.zig").payment.service;
 
-const service = @import("service.zig");
+const service = @import("../../shop_service.zig");
 const shared_api_auth = @import("../shared/api_auth.zig");
 
 pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
@@ -123,7 +123,7 @@ pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
 
         // ── 处理函数按子域混入（正文见 <domain>/api.zig）──────────
         const h_catalog = @import("catalog/api.zig").Mixin(Self);
-        const h_trade = @import("trade_api.zig").Mixin(Self);
+        const h_trade = @import("trade/api.zig").Mixin(Self);
         const h_marketing = @import("marketing/api.zig").Mixin(Self);
         const h_content = @import("content/api.zig").Mixin(Self);
 

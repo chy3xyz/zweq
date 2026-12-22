@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const zent = @import("zent");
-const persist = @import("../../persistence.zig");
+const persist = @import("../../../../shop_persistence.zig");
 const db_mod = @import("../../../../apps_core.zig").db;
-const host = @import("../../service.zig");
+const host = @import("../../../../shop_service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;
 const ShopRefundRow = host.ShopRefundRow;

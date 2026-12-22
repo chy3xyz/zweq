@@ -5,7 +5,7 @@ const zent = @import("zent");
 const field = zent.core.field;
 const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
-const service = @import("../../service.zig");
+const service = @import("../../../../shop_service.zig");
 
 /// 购物车（openid + sku 唯一，数量累加）。
 pub const ShopCart = Schema("ShopCart", .{

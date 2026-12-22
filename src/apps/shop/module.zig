@@ -14,6 +14,8 @@ pub const info = zigmodu.api.Module{
     .description = "商城（商品/购物车/订单/退款）",
     .dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "task", "user" },
     .is_internal = false,
+    // zmodu 0.43.21：trade/ 是聚合（组合）目录，只能组合各子域的公开面。
+    .aggregate = &.{"trade"},
     .domains = &.{
         .{
             .name = "catalog",
@@ -48,7 +50,7 @@ pub const info = zigmodu.api.Module{
         .{
             .name = "trade.order",
             .path = "trade/order",
-            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .public = &.{ "service.zig", "api.zig", "model.zig", "query_service.zig" },
             .owns = &.{ "ShopOrder", "ShopOrderProduct", "ShopPickupGuard" },
         },
         .{

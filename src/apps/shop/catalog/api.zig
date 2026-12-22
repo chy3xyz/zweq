@@ -9,7 +9,7 @@ const audit_svc = @import("../../../apps_core.zig").audit.service;
 const member_persist = @import("../../../apps_core.zig").member.persistence;
 const setting_store_mod = @import("../../../apps_core.zig").setting.persistence;
 const payment_service = @import("../../../apps_core.zig").payment.service;
-const service = @import("../service.zig");
+const service = @import("../../../shop_service.zig");
 
 // DTO / toXxxDto 映射器在本域 model.zig（经 dto 并回同名作用域）。
 const dto = @import("model.zig");

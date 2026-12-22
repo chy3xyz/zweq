@@ -1,12 +1,12 @@
 //! 交易域模型聚合出口 —— 按子域（cart / address / order / refund / comment / favorite）
 //! 再导出 zent schema / 持久层行类型 / API DTO（原名与声明面不变）。
 
-const cart = @import("trade/cart/model.zig");
-const address = @import("trade/address/model.zig");
-const order = @import("trade/order/model.zig");
-const refund = @import("trade/refund/model.zig");
-const comment = @import("trade/comment/model.zig");
-const favorite = @import("trade/favorite/model.zig");
+const cart = @import("cart/model.zig");
+const address = @import("address/model.zig");
+const order = @import("order/model.zig");
+const refund = @import("refund/model.zig");
+const comment = @import("comment/model.zig");
+const favorite = @import("favorite/model.zig");
 
 // ── cart ───────────────────────────────────────────────
 pub const ShopCart = cart.ShopCart;

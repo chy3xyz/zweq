@@ -5,12 +5,12 @@
 
 pub fn Mixin(comptime ApiT: type) type {
     return struct {
-        const h_cart = @import("trade/cart/api.zig").Mixin(ApiT);
-        const h_address = @import("trade/address/api.zig").Mixin(ApiT);
-        const h_order = @import("trade/order/api.zig").Mixin(ApiT);
-        const h_refund = @import("trade/refund/api.zig").Mixin(ApiT);
-        const h_comment = @import("trade/comment/api.zig").Mixin(ApiT);
-        const h_favorite = @import("trade/favorite/api.zig").Mixin(ApiT);
+        const h_cart = @import("cart/api.zig").Mixin(ApiT);
+        const h_address = @import("address/api.zig").Mixin(ApiT);
+        const h_order = @import("order/api.zig").Mixin(ApiT);
+        const h_refund = @import("refund/api.zig").Mixin(ApiT);
+        const h_comment = @import("comment/api.zig").Mixin(ApiT);
+        const h_favorite = @import("favorite/api.zig").Mixin(ApiT);
 
         pub const cartAdd = h_cart.cartAdd;
         pub const cartList = h_cart.cartList;

@@ -1075,7 +1075,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 48. shop 模块按域拆分（domain-first 布局）
 
-> 2026-12-22 zmodu 0.43.20 适配后：本章的 `trade/api.zig · trade/service.zig · trade/model.zig` 已搬到 module 根（`trade_api.zig · trade_service.zig · trade_model.zig`），`trade/persistence.zig` 的 `TradeStore` 合进 `src/apps/shop/persistence.zig`；子域声明改在 `src/apps/shop/module.zig` 的 `info.domains`（详见 docs/MODULITH.md）。下面保留拆分当时的记录。
+> 2026-12-22 zmodu 0.43.20→0.43.21 适配后：子域声明在 `src/apps/shop/module.zig` 的 `info.domains`（+ `.aggregate = &.{"trade"}`）；trade 聚合仍是 `trade/{api,service,model}.zig`（`TradeStore` 在 `shop/persistence.zig`，另有共享内核 `src/shop_service.zig` / `src/shop_persistence.zig`）。详见 docs/MODULITH.md；下面保留拆分当时的记录。
 
 `src/apps/shop/` 从按层分目录（`handlers/` · `service/` · `*_store.zig` · `api_dto.zig` · `rows.zig`）
 重排为按域目录 + 顶层聚合，纯重构、零行为变更（路由路径 / meta.module / handler 名 / 响应形状 / schema /

@@ -5,7 +5,7 @@ const zent = @import("zent");
 const field = zent.core.field;
 const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
-const service = @import("../../service.zig");
+const service = @import("../../../../shop_service.zig");
 
 /// 退款申请。status: 0=待审核 1=已同意 2=已拒绝。
 pub const ShopRefund = Schema("ShopRefund", .{

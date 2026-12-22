@@ -1,7 +1,7 @@
 //! 交易域 · 收藏子域服务：收藏 / 是否已收藏 / 取消 / 列表。
 
 const db_mod = @import("../../../../apps_core.zig").db;
-const host = @import("../../service.zig");
+const host = @import("../../../../shop_service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;
 const ShopFavoriteRow = host.ShopFavoriteRow;

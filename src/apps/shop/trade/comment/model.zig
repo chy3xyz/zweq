@@ -5,7 +5,7 @@ const zent = @import("zent");
 const field = zent.core.field;
 const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
-const service = @import("../../service.zig");
+const service = @import("../../../../shop_service.zig");
 
 /// 商品评价（订单商品维度，一单一件一条）。
 pub const ShopComment = Schema("ShopComment", .{

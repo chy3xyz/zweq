@@ -5,7 +5,7 @@ const zent = @import("zent");
 const field = zent.core.field;
 const index = zent.core.index;
 const Schema = zent.core.schema.Schema;
-const service = @import("../service.zig");
+const service = @import("../../../shop_service.zig");
 
 // ── zent schema ─────────────────────────────────────────
 

@@ -1,7 +1,7 @@
 //! 交易域 · 购物车子域服务：加购 / 列表 / 改数量 / 删除。
 
 const db_mod = @import("../../../../apps_core.zig").db;
-const host = @import("../../service.zig");
+const host = @import("../../../../shop_service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;
 const ShopCartRow = host.ShopCartRow;

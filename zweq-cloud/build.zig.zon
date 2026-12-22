@@ -14,8 +14,8 @@
             .hash = "zwechat-0.9.4-C1V2ZE_TOgChv5Cs3cbqJeeOpNoqvAUbScl4fKfIAApz",
         },
         .zmodu = .{
-            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.20#56d1924cfabbc50ea978b54e6d56079397f9067b",
-            .hash = "zmodu-0.43.20-gBUSKx4vvAAvBxTMU5C9jm577CDtloDmROwhGC0NQgEh",
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.21#676c5af588d0cc1bc9e42e4bee3b41b8501154f2",
+            .hash = "zmodu-0.43.21-gBUSKwVjvAAzE4NtGk7oySi9xytJEYt2qc259bwG2BK_",
         },
     },
     .paths = .{
