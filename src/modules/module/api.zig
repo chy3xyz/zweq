@@ -95,7 +95,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn adminNav(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             try admin_nav.handleAdminNav(ctx, self.svc, self.default_tenant_id, self.user_svc, self.apps_svc);
         }
@@ -113,7 +113,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -129,7 +129,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn register(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -159,7 +159,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
 
         /// 整体更新模块（title/version/status）。status 仅接受 active/disabled。
         fn update(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -202,7 +202,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listBindings(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -227,7 +227,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn bind(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -261,7 +261,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn unbind(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -283,7 +283,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn getConfig(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -304,7 +304,7 @@ pub fn ModuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn setConfig(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

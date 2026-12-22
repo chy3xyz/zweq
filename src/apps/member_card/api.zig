@@ -110,7 +110,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listLevels(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -127,7 +127,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createLevel(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -152,7 +152,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
 
         /// 整体更新等级（account 作用域不变）。请求体同 `CreateLevelReq` 去 account_id。
         fn updateLevel(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -187,7 +187,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
 
         /// 删除等级（不级联）。有会员引用该等级时拒绝（400 提示先迁走会员）。
         fn deleteLevel(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -217,7 +217,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
 
         /// 启停等级：body `{"status": 1|0}`。已开卡会员保留原等级。
         fn setStatus(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -249,7 +249,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listMembers(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -272,7 +272,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn view(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -294,7 +294,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn open(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -323,7 +323,7 @@ pub fn MemberCardApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn adjust(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

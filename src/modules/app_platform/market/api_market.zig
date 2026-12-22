@@ -25,7 +25,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const sendErr = ApiT.sendErr;
 
         pub fn marketList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const inc_raw = ctx.queryParam("include_unpublished") orelse "";
@@ -81,7 +81,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn marketDetail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const opt = self.svc.getMarketItem(slug) catch |err| {
@@ -124,7 +124,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn marketPublish(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const req = ctx.bindJson(market_dto.MarketPublishReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
@@ -171,7 +171,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn marketRate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(market_dto.MarketRateReq) catch {
@@ -199,7 +199,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST app-market/{slug}/package — 上架者上传安装包（zip body）。
         pub fn marketUploadPackage(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             const body = ctx.body orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 zip 请求体（Content-Type: application/zip）");
@@ -225,7 +225,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST app-market/{slug}/install — 从市场上该条目的安装包安装（读 .market/<slug>.zip → install）。
         pub fn marketInstall(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const out = self.svc.installFromMarket(tid, slug) catch |err| switch (err) {
@@ -314,7 +314,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST app-market/{slug}/status — 上架 / 下架。
         pub fn marketStatus(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(market_dto.MarketStatusReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -336,7 +336,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// DELETE app-market/{slug}/rate — 删除「我的评分」。
         pub fn marketRateDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const deleted = self.svc.deleteMyMarketRating(tid, slug) catch |err| {
@@ -353,7 +353,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST app-market/{slug}/ratings/{id}/reply — 管理员回复评论。
         pub fn marketRatingReply(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "id 不合法");
@@ -380,7 +380,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST app-market/{slug}/ratings/{id}/hidden — 审核（屏蔽 / 恢复评分）。
         pub fn marketRatingHidden(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "id 不合法");

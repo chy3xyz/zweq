@@ -30,7 +30,7 @@ pub fn Mixin(comptime ApiT: type) type {
         };
 
         pub fn listAppModules(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const app_opt = self.svc.get(tid, slug) catch |err| {
@@ -60,7 +60,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST apps/{slug}/modules/{module} {enabled} — 启停一个 app module。
         pub fn setAppModule(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const mod_name = ctx.paramStr("module") catch null orelse {

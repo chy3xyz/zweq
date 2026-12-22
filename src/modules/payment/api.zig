@@ -53,70 +53,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 const setting_store_mod = @import("../setting/service.zig");
 
-const service = @import("service.zig");
-const db_error = @import("../../middleware_db_error.zig");
-
-const OrderDto = struct {
-    id: i64,
-    order_no: []const u8,
-    fan_id: i64,
-    amount: i64,
-    channel: []const u8,
-    status: []const u8,
-    paid_at: i64,
-    created_at: i64,
-};
-
-fn toOrderDto(row: service.RechargeOrderRow) OrderDto {
-    return .{
-        .id = row.id,
-        .order_no = row.order_no,
-        .fan_id = row.fan_id,
-        .amount = std.fmt.parseInt(i64, row.amount, 10) catch 0,
-        .channel = row.channel,
-        .status = row.status,
-        .paid_at = row.paid_at,
-        .created_at = row.created_at,
-    };
-}
-
-const WalletDto = struct {
-    account_id: i64,
-    fan_id: i64,
-    balance: i64,
-};
-
-const WithdrawDto = struct {
-    id: i64,
-    fan_id: i64,
-    amount: i64,
-    status: []const u8,
-    created_at: i64,
-};
-
-fn toWithdrawDto(row: service.WithdrawRow) WithdrawDto {
-    return .{
-        .id = row.id,
-        .fan_id = row.fan_id,
-        .amount = std.fmt.parseInt(i64, row.amount, 10) catch 0,
-        .status = row.status,
-        .created_at = row.created_at,
-    };
-}
-
-const RechargeReq = struct {
-    account_id: i64,
-    fan_id: i64,
-    amount: i64,
-    /// WeChat openid — required for real v3 JSAPI prepay.
-    openid: ?[]const u8 = null,
-};
-
-const WithdrawReq = struct {
-    account_id: i64,
-    fan_id: i64,
-    amount: i64,
-};
+const service = @import("../../payment_service.zig");
 
 // ── OpenAPI query 参数注解（经 RouteMeta.openapi_params 进入 openapi.json）──
 // 库限制：summary 固定为 permission 码、description 固定为 jwt、body 无注入
@@ -169,7 +106,7 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
         }
 
         /// Read WeChat Pay v3 merchant config from site settings (empty = mock).
-        fn readPayConfig(ctx: *http.Context, self: *Self, tid: i64) ?service.PayConfig {
+        pub fn readPayConfig(ctx: *http.Context, self: *Self, tid: i64) ?service.PayConfig {
             var cfg = service.PayConfig{};
             const keys = [_][]const u8{ "wechat_pay_mchid", "wechat_pay_appid", "wechat_pay_serial_no", "wechat_pay_private_key", "wechat_pay_notify_url", "wechat_pay_platform_cert" };
             for (keys) |key| {
@@ -201,7 +138,7 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
         }
 
         /// Read V2 merchant config (refund/transfer mTLS) from site settings.
-        fn readPayV2Config(ctx: *http.Context, self: *Self, tid: i64) ?service.PayV2Config {
+        pub fn readPayV2Config(ctx: *http.Context, self: *Self, tid: i64) ?service.PayV2Config {
             var cfg = service.PayV2Config{};
             const keys = [_][]const u8{ "wechat_pay_v2_mchid", "wechat_pay_v2_key", "wechat_pay_v2_cert_p12", "wechat_pay_appid", "wechat_pay_notify_url" };
             for (keys) |key| {
@@ -230,7 +167,7 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
             return cfg;
         }
 
-        fn setAuditActor(ctx: *http.Context, self: *Self) !void {
+        pub fn setAuditActor(ctx: *http.Context, self: *Self) !void {
             const uid = ctx.userIdInt(i64) orelse return;
             const row_opt = self.user_svc.getUserById(uid) catch return;
             const row = row_opt orelse return;
@@ -238,369 +175,25 @@ pub fn PaymentApi(comptime Service: type, comptime UserService: type) type {
             try ctx.setAttr("audit_actor", row.name);
         }
 
-        fn tenantScope(ctx: *http.Context, self: *Self) i64 {
+        pub fn tenantScope(ctx: *http.Context, self: *Self) i64 {
             return mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
         }
 
-        fn recharge(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = tenantScope(ctx, self);
+        // ── 处理函数按子域混入（正文见 wallet|recharge|withdraw/api.zig）──────────
+        const h_wallet = @import("wallet/api.zig").Mixin(Self);
+        const h_recharge = @import("recharge/api.zig").Mixin(Self);
+        const h_withdraw = @import("withdraw/api.zig").Mixin(Self);
 
-            const req = ctx.bindJson(RechargeReq) catch {
-                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
-                return;
-            };
-            defer if (req.openid) |o| ctx.allocator.free(o);
-            const pay_cfg = readPayConfig(ctx, self, tid);
-            const result = if (pay_cfg) |cfg|
-                self.svc.createV3RechargeOrder(ctx.allocator, tid, req.account_id, req.fan_id, req.amount, req.openid orelse "", cfg)
-            else
-                self.svc.createRechargeOrder(ctx.allocator, tid, req.account_id, req.fan_id, req.amount);
-            const row = result catch |err| {
-                const msg = switch (err) {
-                    error.InvalidAmount => "金额必须大于 0",
-                    error.InvalidPayConfig => "支付配置不完整（缺 mchid/appid/serial_no/私钥）",
-                    error.PrepayFailed => "微信支付下单失败",
-                    else => "操作失败",
-                };
-                try ctx.sendErrorResponse(400, 400, msg);
-                return;
-            };
-            defer row.free(self.svc.allocator);
-            var d1: [128]u8 = undefined;
-            const det1 = try std.fmt.bufPrint(&d1, "创建充值订单 {s} {s}分", .{ row.order_no, row.amount });
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "pay.recharge", "payment", row.id, det1, zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            try ctx.okValue(toOrderDto(row));
-        }
-
-        fn complete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = tenantScope(ctx, self);
-
-            const order_no = ctx.pathParam("order_no") orelse {
-                try ctx.sendErrorResponse(400, 400, "缺少订单号");
-                return;
-            };
-            const paid = self.svc.completeRechargeBudget(tid, order_no, ctx.deadline_ms) catch |err| {
-                if (err == error.RequestTimeout) {
-                    try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
-                    return;
-                }
-                try db_error.sendDbError(ctx, err);
-                return;
-            };
-            if (!paid) {
-                try ctx.sendErrorResponse(409, 409, "订单不存在或已处理");
-                return;
-            }
-            var d1: [128]u8 = undefined;
-            const det1 = try std.fmt.bufPrint(&d1, "完成充值 {s}", .{order_no});
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "pay.complete", "payment", 0, det1, zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            try ctx.ok("null");
-        }
-
-        fn wallet(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const tid = tenantScope(ctx, self);
-
-            const account_raw = ctx.queryParam("account_id") orelse {
-                try ctx.sendErrorResponse(400, 400, "缺少 account_id");
-                return;
-            };
-            const account_id = std.fmt.parseInt(i64, account_raw, 10) catch {
-                try ctx.sendErrorResponse(400, 400, "无效的 account_id");
-                return;
-            };
-            const fan_raw = ctx.queryParam("fan_id") orelse "0";
-            const fan_id = std.fmt.parseInt(i64, fan_raw, 10) catch 0;
-            const row_opt = self.svc.walletBalance(tid, account_id, fan_id) catch |db_err| {
-                try db_error.sendDbError(ctx, db_err);
-                return;
-            };
-            defer if (row_opt) |r| r.free(self.svc.allocator);
-            const row = row_opt orelse {
-                try ctx.okValue(WalletDto{ .account_id = account_id, .fan_id = fan_id, .balance = 0 });
-                return;
-            };
-            try ctx.okValue(WalletDto{ .account_id = row.account_id, .fan_id = row.fan_id, .balance = std.fmt.parseInt(i64, row.balance, 10) catch 0 });
-        }
-
-        fn orders(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const tid = tenantScope(ctx, self);
-
-            const account_raw = ctx.queryParam("account_id") orelse {
-                try ctx.sendErrorResponse(400, 400, "缺少 account_id");
-                return;
-            };
-            const account_id = std.fmt.parseInt(i64, account_raw, 10) catch {
-                try ctx.sendErrorResponse(400, 400, "无效的 account_id");
-                return;
-            };
-            const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listOrdersBudget(params.page, params.page_size, tid, account_id, ctx.deadline_ms) catch |err| {
-                if (err == error.RequestTimeout) {
-                    try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
-                    return;
-                }
-                try db_error.sendDbError(ctx, err);
-                return;
-            };
-            defer result.free(self.svc.allocator);
-            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, result.items, OrderDto, toOrderDto);
-            try zigmodu.http.sendPaged(ctx, dtos, @intCast(result.total), params, .ruoyi);
-        }
-
-        fn withdraw(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = tenantScope(ctx, self);
-
-            const req = ctx.bindJson(WithdrawReq) catch {
-                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
-                return;
-            };
-            const id = self.svc.requestWithdraw(tid, req.account_id, req.fan_id, req.amount) catch |err| {
-                const msg = switch (err) {
-                    error.InvalidAmount => "金额必须大于 0",
-                    error.WithdrawInsufficient => "余额不足",
-                    else => "操作失败",
-                };
-                try ctx.sendErrorResponse(400, 400, msg);
-                return;
-            };
-            var d1: [128]u8 = undefined;
-            const det1 = try std.fmt.bufPrint(&d1, "申请提现 {d}分", .{req.amount});
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "pay.withdraw", "payment", id, det1, zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            try ctx.okValue(.{ .id = id });
-        }
-
-        fn withdraws(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const tid = tenantScope(ctx, self);
-
-            const account_raw = ctx.queryParam("account_id") orelse {
-                try ctx.sendErrorResponse(400, 400, "缺少 account_id");
-                return;
-            };
-            const account_id = std.fmt.parseInt(i64, account_raw, 10) catch {
-                try ctx.sendErrorResponse(400, 400, "无效的 account_id");
-                return;
-            };
-            const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
-            var result = self.svc.listWithdrawsBudget(params.page, params.page_size, tid, account_id, ctx.deadline_ms) catch |err| {
-                if (err == error.RequestTimeout) {
-                    try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
-                    return;
-                }
-                try db_error.sendDbError(ctx, err);
-                return;
-            };
-            defer result.free(self.svc.allocator);
-            const dtos = try zigmodu.http.Extract.toDtoList(ctx.allocator, result.items, WithdrawDto, toWithdrawDto);
-            try zigmodu.http.sendPaged(ctx, dtos, @intCast(result.total), params, .ruoyi);
-        }
-
-        const RefundV2Req = struct {
-            out_trade_no: []const u8,
-            out_refund_no: []const u8,
-            total_fee: []const u8,
-            refund_fee: []const u8,
-            refund_desc: []const u8 = "",
-        };
-
-        const TransferV2Req = struct {
-            open_id: []const u8,
-            amount: i64,
-            desc: []const u8,
-            partner_trade_no: []const u8,
-        };
-
-        const RefundV3Req = struct {
-            out_trade_no: []const u8,
-            out_refund_no: []const u8,
-            refund_amount: i64,
-            total_amount: i64,
-        };
-
-        const TransferV3Req = struct {
-            openid: []const u8,
-            amount: i64,
-            /// 商户单号（新版商家转账的 `out_bill_no`）。旧字段名 `out_batch_no` 仍被接受
-            /// （老接口是批量转账，升级到新版后一笔一单）——两者都空则 400。
-            out_bill_no: []const u8 = "",
-            out_batch_no: []const u8 = "",
-            /// 转账场景 ID（新版必填，如 1000 现金营销 / 1006 企业报销）。
-            transfer_scene_id: []const u8 = "",
-            /// 场景报备信息（新版必填）。默认按"现金营销"场景以 `remark` 作为活动名称报备。
-            scene_info_type: []const u8 = "活动名称",
-            scene_info_content: []const u8 = "",
-            remark: []const u8 = "转账",
-        };
-
-        fn refundV2(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
-            const cfg_opt = readPayV2Config(ctx, self, tid);
-            const cfg = cfg_opt orelse {
-                try ctx.sendErrorResponse(400, 400, "未配置微信支付 V2（wechat_pay_v2_mchid/key/cert_p12）");
-                return;
-            };
-            defer cfg.deinit(ctx.allocator);
-
-            const req = ctx.bindJson(RefundV2Req) catch {
-                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
-                return;
-            };
-            defer {
-                ctx.allocator.free(req.out_trade_no);
-                ctx.allocator.free(req.out_refund_no);
-                ctx.allocator.free(req.total_fee);
-                ctx.allocator.free(req.refund_fee);
-                if (req.refund_desc.len > 0) ctx.allocator.free(req.refund_desc);
-            }
-            self.svc.refundV2(ctx.allocator, cfg, req.out_trade_no, req.out_refund_no, req.total_fee, req.refund_fee, req.refund_desc) catch |err| {
-                const msg = switch (err) {
-                    error.RefundFailed => "微信退款失败",
-                    else => "操作失败",
-                };
-                try ctx.sendErrorResponse(400, 400, msg);
-                return;
-            };
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "payment.refund", "payment", 0, "V2 退款", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            try ctx.ok("null");
-        }
-
-        fn transferV2(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
-            const cfg_opt = readPayV2Config(ctx, self, tid);
-            const cfg = cfg_opt orelse {
-                try ctx.sendErrorResponse(400, 400, "未配置微信支付 V2（wechat_pay_v2_mchid/key/cert_p12）");
-                return;
-            };
-            defer cfg.deinit(ctx.allocator);
-
-            const req = ctx.bindJson(TransferV2Req) catch {
-                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
-                return;
-            };
-            defer {
-                ctx.allocator.free(req.open_id);
-                ctx.allocator.free(req.desc);
-                ctx.allocator.free(req.partner_trade_no);
-            }
-            self.svc.transferToWallet(ctx.allocator, cfg, req.open_id, req.amount, req.desc, req.partner_trade_no) catch |err| {
-                const msg = switch (err) {
-                    error.TransferFailed => "企业付款失败",
-                    else => "操作失败",
-                };
-                try ctx.sendErrorResponse(400, 400, msg);
-                return;
-            };
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "payment.transfer", "payment", 0, "企业付款到零钱", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            try ctx.ok("null");
-        }
-
-        fn refundV3(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
-            const cfg_opt = readPayConfig(ctx, self, tid);
-            const cfg = cfg_opt orelse {
-                try ctx.sendErrorResponse(400, 400, "未配置微信支付 v3（wechat_pay_mchid/appid/serial_no/private_key）");
-                return;
-            };
-            defer cfg.deinit(ctx.allocator);
-
-            const req = ctx.bindJson(RefundV3Req) catch {
-                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
-                return;
-            };
-            defer {
-                ctx.allocator.free(req.out_trade_no);
-                ctx.allocator.free(req.out_refund_no);
-            }
-            self.svc.refundV3(ctx.allocator, cfg, req.out_trade_no, req.out_refund_no, req.refund_amount, req.total_amount) catch |err| {
-                const msg = switch (err) {
-                    error.InvalidPayConfig => "支付配置不完整",
-                    error.PrepayFailed => "微信 v3 退款失败",
-                    else => "操作失败",
-                };
-                try ctx.sendErrorResponse(400, 400, msg);
-                return;
-            };
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "payment.refund.v3", "payment", 0, "v3 退款", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            try ctx.ok("null");
-        }
-
-        fn transferV3(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
-            try setAuditActor(ctx, self);
-            const admin_id = ctx.userIdInt(i64) orelse return;
-            const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
-            const cfg_opt = readPayConfig(ctx, self, tid);
-            const cfg = cfg_opt orelse {
-                try ctx.sendErrorResponse(400, 400, "未配置微信支付 v3（wechat_pay_mchid/appid/serial_no/private_key）");
-                return;
-            };
-            defer cfg.deinit(ctx.allocator);
-
-            const req = ctx.bindJson(TransferV3Req) catch {
-                try ctx.sendErrorResponse(400, 400, "请求体格式错误");
-                return;
-            };
-            defer {
-                ctx.allocator.free(req.openid);
-                if (req.out_bill_no.len > 0) ctx.allocator.free(req.out_bill_no);
-                if (req.out_batch_no.len > 0) ctx.allocator.free(req.out_batch_no);
-                if (req.transfer_scene_id.len > 0) ctx.allocator.free(req.transfer_scene_id);
-                if (req.scene_info_type.len > 0) ctx.allocator.free(req.scene_info_type);
-                if (req.scene_info_content.len > 0) ctx.allocator.free(req.scene_info_content);
-                if (req.remark.len > 0) ctx.allocator.free(req.remark);
-            }
-            // 新版商家转账：商户单号、转账场景、金额为正、备注非空都是微信侧必填，
-            // 与其让微信返回一个笼统的 ApiError，不如在这里明确 400。
-            const out_bill_no = if (req.out_bill_no.len > 0) req.out_bill_no else req.out_batch_no;
-            if (out_bill_no.len == 0 or req.transfer_scene_id.len == 0 or req.amount <= 0) {
-                try ctx.sendErrorResponse(400, 400, "缺少商户单号/转账场景(transfer_scene_id)/金额必须为正");
-                return;
-            }
-            const scene_content = if (req.scene_info_content.len > 0) req.scene_info_content else req.remark;
-            var result = self.svc.transferV3(ctx.allocator, cfg, req.openid, req.amount, out_bill_no, req.transfer_scene_id, req.scene_info_type, scene_content, req.remark) catch |err| {
-                const msg = switch (err) {
-                    error.InvalidPayConfig => "支付配置不完整",
-                    error.InvalidPayArg => "转账参数不合法（单号/场景/金额/备注）",
-                    error.PrepayFailed => "微信 v3 转账失败",
-                    else => "操作失败",
-                };
-                try ctx.sendErrorResponse(400, 400, msg);
-                return;
-            };
-            defer result.deinit(ctx.allocator);
-            self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "payment.transfer.v3", "payment", 0, "v3 商家转账", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
-            // HTTP 200 只代表受理：把单据状态回给调用方。WAIT_USER_CONFIRM 时收款人需在
-            // 微信确认，package_info 供小程序拉起收款页；SUCCESS/FAIL 等状态同样直出。
-            try ctx.okValue(.{
-                .out_bill_no = result.out_bill_no,
-                .transfer_bill_no = result.transfer_bill_no,
-                .state = result.state,
-                .package_info = result.package_info,
-            });
-        }
+        pub const wallet = h_wallet.wallet;
+        pub const recharge = h_recharge.recharge;
+        pub const complete = h_recharge.complete;
+        pub const orders = h_recharge.orders;
+        pub const refundV2 = h_recharge.refundV2;
+        pub const refundV3 = h_recharge.refundV3;
+        pub const withdraw = h_withdraw.withdraw;
+        pub const withdraws = h_withdraw.withdraws;
+        pub const transferV2 = h_withdraw.transferV2;
+        pub const transferV3 = h_withdraw.transferV3;
     };
 }
 

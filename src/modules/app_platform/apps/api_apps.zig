@@ -24,7 +24,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const sendErr = ApiT.sendErr;
 
         pub fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const paged = self.svc.listPaged(tid, params.page, params.page_size) catch |err| {
@@ -77,7 +77,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST /api/v1/apps/install — 上传 App 包（zip body）→ 解压 → 迁移 → 起 sidecar。
         pub fn install(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const body = ctx.body orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 zip 请求体（Content-Type: application/zip）");
@@ -165,7 +165,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// POST /api/v1/apps/{slug}/upgrade — 上传新版本 zip，升级已安装的 App。
         pub fn upgrade(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const body = ctx.body orelse {
@@ -269,7 +269,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn register(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const req = ctx.bindJson(api_dto.RegisterReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -325,7 +325,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn detail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 slug");
@@ -388,7 +388,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn remove(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             self.svc.remove(tid, slug) catch |err| {
@@ -402,7 +402,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn setStatus(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(api_dto.StatusReq) catch {

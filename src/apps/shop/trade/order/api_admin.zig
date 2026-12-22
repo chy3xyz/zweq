@@ -15,7 +15,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn adminOrders(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -40,7 +40,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn adminShip(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -64,7 +64,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn adminStats(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -76,7 +76,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderPickup(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {

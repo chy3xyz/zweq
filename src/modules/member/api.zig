@@ -73,7 +73,7 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -102,7 +102,7 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn get(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -122,7 +122,7 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listTags(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
             const account_id = ctx.paramInt(i64, "id") catch {
@@ -149,7 +149,7 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createTag(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
@@ -179,7 +179,7 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn tagFan(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);

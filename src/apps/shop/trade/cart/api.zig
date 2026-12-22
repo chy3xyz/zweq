@@ -13,7 +13,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn cartAdd(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(CartAddReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -28,7 +28,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn cartList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const openid = ctx.query.get("openid") orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
@@ -47,7 +47,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn cartUpdate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的购物车 ID");
@@ -75,7 +75,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn cartDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的购物车 ID");

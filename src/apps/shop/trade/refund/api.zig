@@ -15,7 +15,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn refundApply(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(RefundApplyReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -39,7 +39,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn refundByOrder(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const order_id = ctx.queryInt(i64, "order_id", 0);
             const buyer_owned = ApiT.cOpenid(ctx, self);
@@ -83,7 +83,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn adminRefunds(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -99,7 +99,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn adminRefundAudit(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {

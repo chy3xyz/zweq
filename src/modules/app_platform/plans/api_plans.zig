@@ -23,7 +23,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const sendErr = ApiT.sendErr;
 
         pub fn listPlans(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const plans = self.svc.listPlans(tid, slug) catch |err| {
@@ -43,7 +43,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn upsertPlan(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(api_dto.PlanReq) catch {
@@ -70,7 +70,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn subscribe(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(api_dto.SubscribeReq) catch {
@@ -107,7 +107,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn trial(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const res = self.svc.startTrial(tid, slug) catch |err| {
@@ -131,7 +131,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn cancel(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             self.svc.cancel(tid, slug) catch |err| {
@@ -143,7 +143,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn subscription(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const sub_opt = self.svc.getSubscription(tid, slug) catch |err| {
@@ -167,7 +167,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn receipts(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const rs = self.svc.receipts(tid, slug) catch |err| {

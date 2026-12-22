@@ -17,7 +17,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn orderCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(OrderCreateReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -58,7 +58,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderSummaries(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const ids_raw = ctx.query.get("ids") orelse "";
             if (ids_raw.len == 0) {
                 try ctx.sendErrorResponse(400, 400, "缺少 ids");
@@ -107,7 +107,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             // C 端 JWT 优先，query openid 兜底；两者都没有时不能退化成“列出该账号全部订单”。
@@ -143,7 +143,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderOverview(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const buyer_owned = ApiT.cOpenid(ctx, self);
@@ -168,7 +168,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderDetail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
                 return;
@@ -212,7 +212,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderCancel(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
@@ -240,7 +240,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn orderConfirm(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
                 return;

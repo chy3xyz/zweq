@@ -37,7 +37,7 @@
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
 | zmodu harden | `zmodu harden .`（需本机有 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；剩 2 条 advisory（`production-profile`、`allocator`——不用 smp_allocator，否则 DB 饱和 gate 时序失效） |
-| zmodu audit | `zmodu audit .` | 478 条存量已建 baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 477，PASS） |
+| zmodu audit | `zmodu audit .` | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 131，PASS；b4 已清零） |
 
 ## 本地跑 PostgreSQL 版本
 

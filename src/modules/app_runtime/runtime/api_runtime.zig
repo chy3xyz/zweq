@@ -24,7 +24,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const sendErr = ApiT.sendErr;
 
         pub fn startSidecar(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const sup = self.supervisor orelse {
@@ -63,7 +63,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn stopSidecar(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             if (self.supervisor) |sup| sup.stop(slug);
             try ctx.okValue(.{ .slug = slug, .stopped = true });
@@ -71,7 +71,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn runtime(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             const sup = self.supervisor orelse {
                 try ctx.sendErrorResponse(503, 503, "supervisor 未启用");
@@ -106,7 +106,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn getConfig(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
 
@@ -155,7 +155,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn setConfig(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(ConfigReq) catch {
@@ -195,7 +195,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// 安装前检查：manifest / server.cmd / base_url / health 探针 / 订阅。
         pub fn preflight(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const app_opt = self.svc.get(tid, slug) catch |err| {
@@ -276,7 +276,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn health(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
 
@@ -321,7 +321,7 @@ pub fn Mixin(comptime ApiT: type) type {
         /// 小程序 web-view 容器入口：返回 App 的 H5 地址（manifest.webview_url）。
         /// .auth = .optional：带合法 fan token 更好，匿名也可读；只要租户订阅有效。
         pub fn webview(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const app_opt = self.svc.get(tid, slug) catch |err| {
@@ -392,7 +392,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// C 端（小程序）可见的 App 入口列表：租户订阅有效 + 有 webview_url。
         pub fn webviewList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const rows = self.svc.list(tid) catch |err| {
                 try sendErr(ctx, err);
@@ -440,7 +440,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// sidecar 日志尾部：GET /api/v1/apps/{slug}/logs?bytes=4096
         pub fn logs(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = slugOf(ctx) orelse return;
             const sup = self.supervisor orelse {
                 try ctx.sendErrorResponse(503, 503, "supervisor 未启用");

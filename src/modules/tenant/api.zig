@@ -67,7 +67,7 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const keyword = ctx.queryStr("keyword", "");
@@ -84,7 +84,7 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn create(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -108,7 +108,7 @@ pub fn TenantApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn update(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 

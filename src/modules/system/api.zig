@@ -78,7 +78,7 @@ pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
         }
 
         fn info(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const now = zigmodu.time.wallClockSeconds(self.io);
@@ -96,7 +96,7 @@ pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
         }
 
         fn dashboard(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const now = zigmodu.time.wallClockSeconds(self.io);

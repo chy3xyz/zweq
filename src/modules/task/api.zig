@@ -78,7 +78,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn stats(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const counts = self.svc.counts() catch |db_err| {
                 try db_error.sendDbError(ctx, db_err);
@@ -88,7 +88,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
@@ -105,7 +105,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn get(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -125,7 +125,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn retry(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -143,7 +143,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn cancel(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -161,7 +161,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn purge(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             _ = self.svc.purge() catch |db_err| {
@@ -174,7 +174,7 @@ pub fn TaskApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn delete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {

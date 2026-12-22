@@ -11,7 +11,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// 订单支付参数：站点配了微信支付 v3 → JSAPI prepay；未配 → mock。
         pub fn orderPayParams(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");
@@ -90,7 +90,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// mock 支付完成（v3 模式下由微信 notify 触发，本接口拒绝）。
         pub fn orderPayComplete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的订单 ID");

@@ -82,7 +82,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn upload(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const actor = (try authUser(ctx, self)) orelse return;
 
             const body = ctx.body orelse {
@@ -122,7 +122,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const actor = (try authUser(ctx, self)) orelse return;
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
@@ -152,7 +152,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn download(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const actor = (try authUser(ctx, self)) orelse return;
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -184,7 +184,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn delete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const actor = (try authUser(ctx, self)) orelse return;
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -220,7 +220,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         const GroupInput = struct { group_name: []const u8, sort: ?f64 = null };
 
         fn createGroup(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             _ = try authUser(ctx, self) orelse return;
             const raw_body = ctx.body orelse {
                 try ctx.sendErrorResponse(400, 400, "请求体不能为空");
@@ -246,7 +246,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listGroups(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             _ = try authUser(ctx, self) orelse return;
             const tenant_id = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
             const rows = self.svc.listGroups(tenant_id) catch |db_err| {
@@ -276,7 +276,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn updateGroup(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             _ = try authUser(ctx, self) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的分类 ID");
@@ -301,7 +301,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteGroup(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             _ = try authUser(ctx, self) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的分类 ID");

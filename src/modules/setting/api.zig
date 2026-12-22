@@ -74,7 +74,7 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             _ = (try requireAuth(ctx)) orelse return;
             const tid = tenantScope(ctx, self);
 
@@ -90,7 +90,7 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn get(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             _ = (try requireAuth(ctx)) orelse return;
             const tid = tenantScope(ctx, self);
 
@@ -111,7 +111,7 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn set(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -140,7 +140,7 @@ pub fn SettingApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn delete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

@@ -45,7 +45,7 @@ pub fn OutboxApi(comptime Self: type) type {
         };
 
         fn getSelf(ctx: *http.Context) !*Self {
-            return @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            return try ctx.state(Self);
         }
 
         fn list(ctx: *http.Context) !void {

@@ -1,7 +1,7 @@
 # Modulith 边界指南（模块 → 子域 → 公开面）
 
 > **zmodu 0.43.21** 原生支持子域边界 + 聚合目录（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains` / `info.aggregate`。
-> 本仓：21 个子域 / 4 个 module（shop 9、app_runtime 4、app_bff 2、app_platform 6）；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删。候选评估见 §8。
+> 本仓：31 个子域 / 7 个 module（shop 9、app_platform 6、app_runtime 4、app_bff 2、ai 5、payment 3、cloud 2）；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删。候选评估见 §8。
 > 相关：[ARCHITECTURE.md](ARCHITECTURE.md)、[APP_PLATFORM.md](APP_PLATFORM.md) `48、[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（原始提案）。
 
 ## 1. 两层边界 + 两道体检
@@ -9,7 +9,7 @@
 | 层 | 单位 | 声明 | 谁执行 |
 | --- | --- | --- | --- |
 | **Module（App）** | `src/modules/<x>`、`src/apps/<x>`（33 个） | `module.zig` 的 `.dependencies`（+ 可选 `.allowed_dependencies` / `.public` / `.publishes` / `.listens`） | `scripts/check_module_deps.py`（声明 == 真实 import）· zmodu 启动校验（missing/self/cycle）· `zmodu.doctor` |
-| **子域（domain）** | `src/apps/shop/<domain>/`、`src/modules/{app_runtime,app_bff,app_platform}/<domain>/`（21 个 / 4 module） | `module.zig` 的 `.domains`（`Subdomain{ name, path, public, allowed, owns }`） | **zmodu 原生**：`zmodu.modulith.verify`（`src/tests/modulith_test.zig` 里，`zig build test` 即跑）+ `zmodu.doctor` |
+| **子域（domain）** | `src/apps/shop/<domain>/`、`src/modules/{app_runtime,app_bff,app_platform,ai,payment,cloud}/<domain>/`（31 个 / 7 module） | `module.zig` 的 `.domains`（`Subdomain{ name, path, public, allowed, owns }`） | **zmodu 原生**：`zmodu.modulith.verify`（`src/tests/modulith_test.zig` 里，`zig build test` 即跑）+ `zmodu.doctor` |
 
 两层都查 **源码事实**：
 - `zmodu.modulith.verify(io, allocator, .{ .root = "." })` → 返回 `Report`（modules + findings）；
@@ -144,7 +144,7 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 
 **判定标准**（最佳实践）：模块 ≥ ~1,000 行、内部已有 2+ 个可命名能力（文件边界对得上），且彼此无 import 或只有单向 `allowed` 边；共享内核（service 类型 / schema graph）不放在子域里——module 根（composition）或 `src/` 顶层 kernel；每个子域有可枚举的 `public` 面。标准 6 件套（model/persistence/service/api/root/module）、单一能力且 < ~1,100 行的模块不建议拆。
 
-### 在用（21 域 / 4 模块）
+### 在用（31 域 / 7 模块）
 
 | module | 子域 | 说明 |
 | --- | --- | --- |
@@ -153,13 +153,13 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 | app_bff | fan, fan_scene | 新增：两片 C 端 BFF 路由组本来就互相独立（fan_api.zig / fan_scene_api.zig），无跨域 import；`api.zig` 仍是 module 根组合 |
 | app_platform | kernel, apps, market, plans, orders, modules（6） | 新增（2026-12-22）：`kernel` 共享内核域（service / persistence / model / manifest / event_hub / installer / package / builtin / api_dto / market_dto / api_shared + persistence_*，18 文件，owns 12 个 App* schema）；5 个 API 能力组 `apps` / `market` / `plans` / `orders` / `modules` 各含 1 个 api_*.zig，`allowed = ["kernel"]`；`module.public` 改为 `kernel/...` / `apps/api_apps.zig` 等新路径 |
 
+| ai | providers, skills, chat, workflow, approvals（5） | 新增（2026-12-23）：共享内核 `src/ai_service.zig` + `src/ai_persistence.zig`；每域 service/api(/model/persistence)；`allowed` 全空；owns：providers→AiProvider、chat→AiSession/AiMessage、approvals→AiApproval/AiRun；`ai/api.zig` 只剩 AiApi 宿主 + routes + 混入 |
+| payment | wallet, recharge, withdraw（3） | 新增：内核 `src/payment_service.zig` + `src/payment_persistence.zig`；owns：Wallet / RechargeOrder / Withdraw；`allowed` 全空 |
+| cloud | license, market（2） | 新增：内核 `src/cloud_service.zig` + `src/cloud_persistence.zig`；owns：License / MarketPackage / DynamicTable；`allowed` 全空 |
 ### 还能用（候选，按性价比）
 
 | 候选 | 规模 | 天然边界 | 还差什么（先做） |
 | --- | ---: | --- | --- |
-| **ai** | 2203 行 / 6 文件 | providers · skills · chat · workflow · approvals/runs；api/service/persistence 内已有 section 注释 | 需把 `api.zig`(700) / `service.zig`(812) / `persistence.zig`(584) 按 section 拆成 `providers/` 等子域文件（目前无跨域 import，拆完基本零 allowed） |
-| **payment** | 1718 行 / 6 | wallet · recharge orders · withdraw（persistence 已按 133/228/341 分段） | 同上：按 section 拆文件 |
-| **cloud** | 1772 行 / 6 | license · marketplace（persistence 124/197；service 608 起是云端对接段） | 同上 |
 | **permission** | 1342 行 / 8 | `catalog.zig`（权限码目录）、`seed.zig`（默认角色种子）可作 1 个小域 | 收益小，优先级低 |
 
 ### 不建议拆

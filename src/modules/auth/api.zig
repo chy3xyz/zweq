@@ -146,7 +146,7 @@ pub fn AuthApi(comptime Service: type) type {
         }
 
         fn register(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const req = ctx.bindJson(RegisterReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
@@ -194,7 +194,7 @@ pub fn AuthApi(comptime Service: type) type {
         }
 
         fn login(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const req = ctx.bindJson(LoginReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
@@ -241,7 +241,7 @@ pub fn AuthApi(comptime Service: type) type {
         }
 
         fn me(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = ctx.userIdInt(i64) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -281,7 +281,7 @@ pub fn AuthApi(comptime Service: type) type {
         }
 
         fn forgotPassword(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const req = ctx.bindJson(ForgotPasswordReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
@@ -309,7 +309,7 @@ pub fn AuthApi(comptime Service: type) type {
         }
 
         fn resetPassword(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const req = ctx.bindJson(ResetPasswordReq) catch { // harden: ignore tenant-from-body — 重置口令的 user_id 来自请求体，但必须通过 reset token 校验
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
@@ -341,7 +341,7 @@ pub fn AuthApi(comptime Service: type) type {
 
         /// Send an email-verification link to the authenticated user.
         fn sendVerification(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = ctx.userIdInt(i64) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -351,7 +351,7 @@ pub fn AuthApi(comptime Service: type) type {
         }
 
         fn verifyEmail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const req = ctx.bindJson(VerifyEmailReq) catch { // harden: ignore tenant-from-body — 邮箱验证 token 流程（token 绑定 user_id 校验）
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
                 return;
@@ -382,7 +382,7 @@ pub fn AuthApi(comptime Service: type) type {
         /// Self-service profile update (name / email). Delegates to the
         /// same validation path as the admin user API.
         fn updateProfile(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = ctx.userIdInt(i64) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -447,7 +447,7 @@ pub fn AuthApi(comptime Service: type) type {
 
         /// Self-service password change (requires the current password).
         fn changePassword(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = ctx.userIdInt(i64) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;

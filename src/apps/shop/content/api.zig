@@ -34,7 +34,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn outletList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const rows = self.svc.listOutlets(tid, account_id) catch |db_err| {
@@ -50,7 +50,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn outletCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -72,7 +72,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn outletDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -88,7 +88,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn articleList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
@@ -102,7 +102,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn articleDetail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的文章 ID");
                 return;
@@ -120,7 +120,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn articleCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -141,7 +141,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn articleDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -157,7 +157,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn adminArticles(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -172,7 +172,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn aiAssistant(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(AssistantReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -191,7 +191,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn webhookCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -217,7 +217,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn webhookList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -234,7 +234,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn webhookDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -251,7 +251,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// C 端登录：openid 必须是粉丝 → 签发 C-token（roles=["fan"]）。
         pub fn cLogin(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(CLoginReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");

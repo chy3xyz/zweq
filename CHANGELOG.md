@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-23
+
+### Added
+- **ai / payment / cloud 子域**（zmodu modulith，swarm 并行）：`ai` → providers / skills / chat / workflow / approvals（5 域，`src/ai_service.zig` + `src/ai_persistence.zig` 内核）；`payment` → wallet / recharge / withdraw（3 域，`src/payment_service.zig` + `src/payment_persistence.zig`）；`cloud` → license / market（2 域，`src/cloud_service.zig` + `src/cloud_persistence.zig`）。**31 子域 / 7 module**；跨域 import 0，`allowed` 全空。
+
+### Changed
+- `zmodu audit` b4（@ptrCast(ctx.user_data)）：全部 `ctx.state(Self)`（337 处 / 48 文件，另含子域新文件 38 处）；`zmodu audit` baseline 477 → **131**（`zmodu audit` PASS），b4 清零；新增 9 条为 b11/b21/b22/b10 的 lint 误报/预期路径，逐行 `audit: ignore` 注明理由。
+- `docs/MODULITH.md` §8 更新：31 域 / 7 module；候选只剩 permission。
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

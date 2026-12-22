@@ -124,7 +124,7 @@ pub fn UserApi(comptime Service: type) type {
         const export_row_limit: usize = 10000;
 
         fn exportUsers(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             var csv = zigmodu.csv.Writer.init(ctx.allocator);
@@ -156,7 +156,7 @@ pub fn UserApi(comptime Service: type) type {
         }
 
         fn listUsers(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
@@ -179,7 +179,7 @@ pub fn UserApi(comptime Service: type) type {
         }
 
         fn getUser(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -200,7 +200,7 @@ pub fn UserApi(comptime Service: type) type {
         }
 
         fn createUser(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -231,7 +231,7 @@ pub fn UserApi(comptime Service: type) type {
         }
 
         fn updateUser(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -309,7 +309,7 @@ pub fn UserApi(comptime Service: type) type {
 
         /// 踢下线:递增用户凭证版本,该用户所有已签发 JWT 立即失效。
         fn revokeSessions(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -337,7 +337,7 @@ pub fn UserApi(comptime Service: type) type {
         }
 
         fn deleteUser(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 

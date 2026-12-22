@@ -55,7 +55,7 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn get(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = accountId(ctx) orelse {
@@ -76,7 +76,7 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn save(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -105,7 +105,7 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn publish(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -131,7 +131,7 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteRemote(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -154,7 +154,7 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn fetchMenu(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const account_id = accountId(ctx) orelse {
                 try ctx.sendErrorResponse(400, 400, "无效的账号 ID");

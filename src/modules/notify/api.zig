@@ -55,7 +55,7 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = authUserId(ctx) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -74,7 +74,7 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
         }
 
         fn unreadCount(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = authUserId(ctx) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -87,7 +87,7 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
         }
 
         fn markRead(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = authUserId(ctx) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -104,7 +104,7 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
         }
 
         fn markAllRead(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = authUserId(ctx) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -117,7 +117,7 @@ pub fn NotificationApi(comptime Service: type, comptime UserService: type) type 
         }
 
         fn delete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const uid = authUserId(ctx) orelse {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;

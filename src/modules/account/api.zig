@@ -99,7 +99,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -118,7 +118,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn create(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -147,7 +147,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn get(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -167,7 +167,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn update(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -214,7 +214,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn delete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -231,7 +231,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn getWechat(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -252,7 +252,7 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn setWechat(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

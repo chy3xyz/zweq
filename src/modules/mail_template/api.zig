@@ -48,7 +48,7 @@ pub fn MailTemplateApi(comptime TemplateServiceT: type, comptime UserService: ty
         }
 
         fn listTemplates(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             var result = self.svc.list(params.page, params.page_size) catch |db_err| {
@@ -62,7 +62,7 @@ pub fn MailTemplateApi(comptime TemplateServiceT: type, comptime UserService: ty
         }
 
         fn upsertTemplate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
 
             const code = ctx.pathParam("code") orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少模板 code");

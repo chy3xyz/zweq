@@ -13,7 +13,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn productComments(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const product_id = ctx.queryInt(i64, "product_id", 0);
             if (product_id <= 0) {
                 try ctx.sendErrorResponse(400, 400, "缺少 product_id");
@@ -32,7 +32,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn commentCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(CommentReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");

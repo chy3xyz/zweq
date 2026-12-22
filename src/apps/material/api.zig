@@ -145,7 +145,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = parseAccount(ctx) orelse {
@@ -164,7 +164,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -197,7 +197,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn getNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的素材 ID");
@@ -216,7 +216,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn updateNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -260,7 +260,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -276,7 +276,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listFiles(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = parseAccount(ctx) orelse {
@@ -294,7 +294,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createFile(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -323,7 +323,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteFile(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -339,7 +339,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn syncNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -361,7 +361,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn syncFiles(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -388,7 +388,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn syncCount(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const account_id = parseAccount(ctx) orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 account_id");
@@ -407,7 +407,7 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn uploadNews(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

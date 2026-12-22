@@ -162,7 +162,7 @@ pub fn FanSceneApi(
         }
 
         fn doCheckin(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -184,7 +184,7 @@ pub fn FanSceneApi(
         }
 
         fn checkinRecords(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -213,7 +213,7 @@ pub fn FanSceneApi(
         }
 
         fn listVotes(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
@@ -226,7 +226,7 @@ pub fn FanSceneApi(
         }
 
         fn voteDetail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效 ID");
                 return;
@@ -255,7 +255,7 @@ pub fn FanSceneApi(
         }
 
         fn voteBallot(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -283,7 +283,7 @@ pub fn FanSceneApi(
         }
 
         fn listSeckill(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 50 });
@@ -297,7 +297,7 @@ pub fn FanSceneApi(
         }
 
         fn listSeckillOrders(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -314,7 +314,7 @@ pub fn FanSceneApi(
         }
 
         fn seckillRush(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -336,7 +336,7 @@ pub fn FanSceneApi(
         }
 
         fn memberCardView(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -363,7 +363,7 @@ pub fn FanSceneApi(
         }
 
         fn memberCardOpen(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -381,7 +381,7 @@ pub fn FanSceneApi(
         }
 
         fn distributionView(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -406,7 +406,7 @@ pub fn FanSceneApi(
         }
 
         fn distributionJoin(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -430,7 +430,7 @@ pub fn FanSceneApi(
         }
 
         fn distributionWithdraw(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const openid = fan_auth.requireFanOpenid(ctx) catch {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;

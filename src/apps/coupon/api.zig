@@ -138,7 +138,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listCoupons(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -159,7 +159,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createCoupon(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -184,7 +184,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
 
         /// 单条详情（tenant 过滤）：券不存在或不属于本 tenant 均 404。DTO 与列表同构。
         fn getCoupon(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
@@ -205,7 +205,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
 
         /// 整体更新券模板（account 作用域不变）。请求体同 `CreateCouponReq` 去 account_id。
         fn updateCoupon(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -240,7 +240,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
 
         /// 上下架：body `{"status": 1|0}`。
         fn setStatus(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -272,7 +272,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteCoupon(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -288,7 +288,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn claim(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -319,7 +319,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn useCoupon(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const req = ctx.bindJson(UseReq) catch {
@@ -342,7 +342,7 @@ pub fn CouponApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listUsers(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);

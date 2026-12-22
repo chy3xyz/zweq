@@ -121,7 +121,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn handle(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const token = ctx.pathParam("token") orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 token");
                 return;
@@ -150,7 +150,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listLogs(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
 
@@ -178,7 +178,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn sendCustomerText(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
@@ -205,7 +205,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn sendTemplate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
@@ -249,7 +249,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn sendBroadcast(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
@@ -275,7 +275,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn getDatacube(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const req = ctx.bindJson(DatacubeReq) catch {
@@ -305,7 +305,7 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn miniLogin(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const req = ctx.bindJson(MiniLoginReq) catch {

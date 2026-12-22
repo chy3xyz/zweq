@@ -35,7 +35,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn planList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const rows = self.svc.listBalancePlans(tid, account_id) catch |db_err| {
@@ -51,7 +51,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn planRecharge(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的套餐 ID");
@@ -74,7 +74,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn planCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -92,7 +92,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn planDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -108,7 +108,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn grouponList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const rows = self.svc.listGroupons(tid, account_id) catch |db_err| {
@@ -124,7 +124,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn grouponCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -141,7 +141,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn grouponOpen(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的拼团 ID");
@@ -164,7 +164,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn grouponJoin(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的团 ID");
@@ -188,7 +188,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn inviteGifts(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const rows = self.svc.listInviteGifts(tid, account_id) catch |db_err| {
@@ -204,7 +204,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn inviteBind(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(InviteBindReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -222,7 +222,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn inviteMy(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const openid = ctx.query.get("openid") orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
@@ -233,7 +233,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn inviteGiftCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -251,7 +251,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn inviteGiftDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {

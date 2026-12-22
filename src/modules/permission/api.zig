@@ -129,7 +129,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listRoles(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -145,7 +145,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createRole(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -176,7 +176,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn updateRole(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -222,7 +222,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteRole(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -239,7 +239,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listPermissions(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -260,7 +260,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn grantPermission(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -288,7 +288,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn revokePermission(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -305,7 +305,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listUserRoles(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const user_id = ctx.paramInt(i64, "id") catch {
@@ -327,7 +327,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn assignUserRole(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -351,7 +351,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listRolePermissions(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const role_id = ctx.paramInt(i64, "id") catch {
@@ -371,7 +371,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn bindRolePermission(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -395,7 +395,7 @@ pub fn PermissionApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn unbindRolePermission(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

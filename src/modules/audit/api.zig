@@ -106,7 +106,7 @@ pub fn AuditApi(comptime AuditServiceT: type, comptime UserService: type) type {
         const export_row_limit: usize = 10000;
 
         fn exportLogs(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             var csv = zigmodu.csv.Writer.init(ctx.allocator);
@@ -137,7 +137,7 @@ pub fn AuditApi(comptime AuditServiceT: type, comptime UserService: type) type {
         }
 
         fn listLogs(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             _ = admin_id;

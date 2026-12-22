@@ -57,7 +57,7 @@ pub fn CheckinApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
 

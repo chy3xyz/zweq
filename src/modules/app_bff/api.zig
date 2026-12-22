@@ -52,7 +52,7 @@ pub fn AppBffApi(comptime AccountService: type, comptime ModuleService: type, co
         }
 
         fn accountInfo(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             if ((requireAuth(ctx)) == null) {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;
@@ -79,7 +79,7 @@ pub fn AppBffApi(comptime AccountService: type, comptime ModuleService: type, co
         }
 
         fn modules(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             if ((requireAuth(ctx)) == null) {
                 try ctx.sendErrorResponse(401, 401, "未登录或登录已过期");
                 return;

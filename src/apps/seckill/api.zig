@@ -115,7 +115,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn list(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -133,7 +133,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
 
         /// 上下架：body `{"status": 1|0}`。
         fn setStatus(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -165,7 +165,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn create(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -192,7 +192,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
 
         /// 单条详情（tenant 过滤）：活动不存在或不属于本 tenant 均 404。DTO 与列表同构。
         fn get(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
@@ -213,7 +213,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
 
         /// 整体更新活动（account 作用域不变）。请求体同 `CreateActivityReq` 去 account_id。
         fn update(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -248,7 +248,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
 
         /// 删除活动及其抢购记录（先删订单再删活动）。
         fn delete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -271,7 +271,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn orders(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
@@ -296,7 +296,7 @@ pub fn SeckillApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn rush(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);

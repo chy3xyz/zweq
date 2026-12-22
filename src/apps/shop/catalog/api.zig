@@ -31,7 +31,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn publicCategories(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             var result = self.svc.listCategories(tid, account_id) catch |db_err| {
@@ -44,7 +44,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn publicProducts(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);
             const category_id = ctx.queryInt(i64, "category_id", 0);
@@ -61,7 +61,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn productDetail(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的商品 ID");
                 return;
@@ -87,7 +87,7 @@ pub fn Mixin(comptime ApiT: type) type {
         // ── 管理端 ──────────────────────────────────────────
 
         pub fn createCategory(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -105,7 +105,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn deleteCategory(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -121,7 +121,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn createProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -160,7 +160,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn updateProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = ApiT.tenantScope(ctx, self);
@@ -203,7 +203,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn deleteProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const id = ctx.paramInt(i64, "id") catch {
@@ -220,7 +220,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// 管理端商品列表（含下架，不要求 account_id）。
         pub fn adminProducts(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try ApiT.setAuditActor(ctx, self);
             const tid = ApiT.tenantScope(ctx, self);
             const account_id = ctx.queryInt(i64, "account_id", 0);

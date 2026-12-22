@@ -13,7 +13,7 @@ pub fn Mixin(comptime ApiT: type) type {
         const Self = ApiT;
 
         pub fn addressCreate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const req = ctx.bindJson(AddressReq) catch {
                 try ctx.sendErrorResponse(400, 400, "请求体格式错误");
@@ -34,7 +34,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn addressList(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const openid = ctx.query.get("openid") orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少 openid");
@@ -53,7 +53,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn addressDelete(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的地址 ID");
@@ -79,7 +79,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn addressUpdate(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的地址 ID");
@@ -115,7 +115,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn addressSetDefault(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = ApiT.tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
                 try ctx.sendErrorResponse(400, 400, "无效的地址 ID");

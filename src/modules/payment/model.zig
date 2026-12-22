@@ -1,58 +1,12 @@
-//! zent schema-as-code — member wallet + recharge orders + withdraws.
+//! payment 模型聚合出口 —— 3 个 zent schema 的 re-export。
 //!
-//! Amounts are integer cents. A recharge order moves `pending` → `paid`
-//! (credit wallet, idempotent) or `closed`. The payment gateway (WeChat Pay
-//! v3 via zwechat) plugs into `completeRecharge` on notify.
+//! 定义按子域拆分在 <domain>/model.zig（wallet / recharge / withdraw）；本文件保持
+//! `payment.model.*` 的引用面与声明顺序不变（schema.zig 的 payment_graph 按此建图）。
 
-const zent = @import("zent");
-const field = zent.core.field;
-const index = zent.core.index;
-const Schema = zent.core.schema.Schema;
+const wallet_model = @import("wallet/model.zig");
+const recharge_model = @import("recharge/model.zig");
+const withdraw_model = @import("withdraw/model.zig");
 
-pub const Wallet = Schema("Wallet", .{
-    .fields = &.{
-        field.Int("tenant_id").Default(1),
-        field.Int("account_id"),
-        field.Int("fan_id"),
-        field.Decimal("balance").Default("0"),
-    },
-    .indexes = &.{
-        index.Named("idx_wallet_tenant_account_fan", &.{ "tenant_id", "account_id", "fan_id" }),
-    },
-    .mixins = &.{zent.core.mixin.TimeMixin},
-});
-
-pub const RechargeOrder = Schema("RechargeOrder", .{
-    .fields = &.{
-        field.Int("tenant_id").Default(1),
-        field.Int("account_id"),
-        field.String("order_no"),
-        field.Int("fan_id").Default(0),
-        field.Decimal("amount").Default("0"),
-        // channel: mock | wxpay_v3
-        field.String("channel").Default("mock"),
-        // status: pending | paid | closed
-        field.String("status").Default("pending"),
-        field.Int("paid_at").Default(0),
-    },
-    .indexes = &.{
-        index.Named("idx_recharge_order_order_no", &.{"order_no"}),
-        index.Named("idx_recharge_order_tenant_account", &.{ "tenant_id", "account_id" }),
-    },
-    .mixins = &.{zent.core.mixin.TimeMixin},
-});
-
-pub const Withdraw = Schema("Withdraw", .{
-    .fields = &.{
-        field.Int("tenant_id").Default(1),
-        field.Int("account_id"),
-        field.Int("fan_id"),
-        field.Decimal("amount").Default("0"),
-        // status: pending | approved | rejected | paid
-        field.String("status").Default("pending"),
-    },
-    .indexes = &.{
-        index.Named("idx_withdraw_tenant_account", &.{ "tenant_id", "account_id" }),
-    },
-    .mixins = &.{zent.core.mixin.TimeMixin},
-});
+pub const Wallet = wallet_model.Wallet;
+pub const RechargeOrder = recharge_model.RechargeOrder;
+pub const Withdraw = withdraw_model.Withdraw;

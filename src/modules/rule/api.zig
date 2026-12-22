@@ -115,7 +115,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listRules(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
 
@@ -139,7 +139,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createRule(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -164,7 +164,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn getRule(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const id = ctx.paramInt(i64, "id") catch {
@@ -184,7 +184,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn updateRule(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -227,7 +227,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteRule(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -244,7 +244,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listKeywords(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const rule_id = ctx.paramInt(i64, "id") catch {
@@ -273,7 +273,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn addKeyword(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -315,7 +315,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn removeKeyword(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 
@@ -332,7 +332,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listReplies(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
 
             const rule_id = ctx.paramInt(i64, "id") catch {
@@ -365,7 +365,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn addReply(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -418,7 +418,7 @@ pub fn RuleApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn removeReply(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
 

@@ -130,7 +130,7 @@ pub fn Bridge(comptime Self: type) type {
         }
 
         fn dispatch(ctx: *http.Context) anyerror!void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const slug = ctx.param("slug") orelse {
                 try reject(ctx, 400, "缺少 slug");
                 return;

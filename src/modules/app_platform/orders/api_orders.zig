@@ -90,7 +90,7 @@ pub fn Mixin(comptime ApiT: type) type {
         /// 配了微信支付 → JSAPI 预下单返回支付参数；未配 → mock 订单（随后调
         /// /orders/{order_no}/complete 模拟支付）。
         pub fn subscribeV3(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const req = ctx.bindJson(SubscribeV3Req) catch {
@@ -161,7 +161,7 @@ pub fn Mixin(comptime ApiT: type) type {
         /// mock 完成支付：POST /api/v1/apps/{slug}/orders/{order_no}/complete
         /// 真实 v3 回调走 /api/pay/v3/notify（PaymentService → extra_order_hook）。
         pub fn completeOrder(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const order_no = ctx.paramStr("order_no") catch null orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少订单号");
@@ -191,7 +191,7 @@ pub fn Mixin(comptime ApiT: type) type {
 
         /// 取消一张 pending 的订阅订单（pending → closed）。
         pub fn closeOrder(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const order_no = ctx.paramStr("order_no") catch null orelse {
                 try ctx.sendErrorResponse(400, 400, "缺少订单号");
@@ -210,7 +210,7 @@ pub fn Mixin(comptime ApiT: type) type {
         }
 
         pub fn listOrders(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             const tid = tenantScope(ctx, self);
             const slug = slugOf(ctx) orelse return;
             const rows = self.svc.listOrders(tid, slug) catch |err| {

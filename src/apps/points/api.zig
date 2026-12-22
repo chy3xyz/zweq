@@ -83,7 +83,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listProducts(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_raw = ctx.queryParam("account_id") orelse {
@@ -111,7 +111,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn createProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -137,7 +137,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn getProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const id = ctx.paramInt(i64, "id") catch {
@@ -157,7 +157,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn updateProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -187,7 +187,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn deleteProduct(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -204,7 +204,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn redeem(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const req = ctx.bindJson(RedeemReq) catch {
@@ -227,7 +227,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn adjust(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const admin_id = ctx.userIdInt(i64) orelse return;
             const tid = tenantScope(ctx, self);
@@ -250,7 +250,7 @@ pub fn PointsApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn listOrders(ctx: *http.Context) !void {
-            const self: *Self = @ptrCast(@alignCast(ctx.user_data orelse return error.UnexpectedError));
+            const self = try ctx.state(Self);
             try setAuditActor(ctx, self);
             const tid = tenantScope(ctx, self);
             const account_raw = ctx.queryParam("account_id") orelse {
