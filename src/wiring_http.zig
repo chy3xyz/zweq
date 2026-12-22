@@ -14,7 +14,6 @@ const config_mod = @import("config.zig");
 const db_mod = @import("db.zig");
 const schema = @import("schema.zig");
 const access_log_mod = @import("middleware_access_log.zig");
-const sec_headers = @import("middleware_security_headers.zig");
 const metrics_mod = @import("middleware_metrics.zig");
 const real_ip_mod = @import("middleware_real_ip.zig");
 const request_log_mod = @import("middleware_request_log.zig");
@@ -133,6 +132,7 @@ pub const State = struct {
     ai_api: ai.api.AiApi(ai.service.AiService, user.service.UserService),
     system_api: system.api.SystemApi(cache_svc.CacheService, task.service.TaskService),
     server: zigmodu.http.Server,
+    pp_state: zigmodu.http.ProductionProfileState,
     origins: []const []const u8,
     access_log: access_log_mod.AccessLog,
     metrics: metrics_mod.Metrics,
@@ -269,14 +269,29 @@ pub const State = struct {
             .port = cfg.http_port,
             .name = "zweq",
             .max_body_size = cfg.upload_max_bytes + 64 * 1024,
+        });
+        errdefer self.server.deinit();
+
+        // zmodu productionProfile（harden `production-profile` 建议）：连接背压 + 超时预算。
+        // 本仓已有自己的 access-log / metrics / tracing / health 中间件 → 只取连接与超时；
+        // profile 的 http 三件套 / prometheus / health / tracing 全关。它无条件加的
+        // securityHeaders 与原来的 sec_headers.securityHeaders() 是同一个 middleware
+        // （下面那行已删，避免重复头）。
+        self.pp_state = zigmodu.http.ProductionProfileState.init(allocator);
+        errdefer self.pp_state.deinit(allocator);
+        try zigmodu.http.productionProfile(&self.server, .{
             // 连接背压：超限连接立即 503（.unavailable），防 accept 洪泛。
             .max_connections = cfg.http_max_connections,
             .over_limit_response = .unavailable,
             // 单请求总预算：connFiber 据此武装 ctx.deadline_ms（0 = 无界），
             // 经 request_budget 闸门 + db.zig 的桥（opt-in）传进 zent 存储层。
             .request_timeout_ms = cfg.http_request_timeout_ms,
-        });
-        errdefer self.server.deinit();
+            .http = .{ .security_basics = false, .access_log = false, .metrics = false },
+            .prometheus = false,
+            .health = false,
+            .dashboard = false,
+            .tracing = false,
+        }, &self.pp_state);
         // 传输层错误（400/408/413/431/503，路由前由框架写回）统一成 ruoyi 信封。
         zigmodu.http.setTransportErrorRenderer(envelope_mw.ruoyiTransportError);
 
@@ -324,7 +339,6 @@ pub const State = struct {
         try self.server.addMiddleware(real_ip_mod.realIp());
         try self.server.addMiddleware(request_log_mod.requestLog());
         try self.server.addMiddleware(self.metrics.middleware());
-        try self.server.addMiddleware(try sec_headers.securityHeaders());
         try self.server.addMiddleware(envelope_mw.ruoyiEnvelope());
         // 容量类 DB 错误 → 503（见 middleware/db_error.zig）；挂在预算闸门外面，
         // 让「预算耗尽 → 408」优先。
@@ -640,6 +654,7 @@ pub const State = struct {
         self.access_log.deinit();
         allocator.free(self.origins);
         self.server.deinit();
+        self.pp_state.deinit(allocator);
         self.fan_registry.deinit();
         self.apps_registry.deinit();
         self.shop_registry.deinit();
