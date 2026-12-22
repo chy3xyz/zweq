@@ -102,14 +102,15 @@ pub fn AppsApi(comptime Service: type) type {
             self.role_store = store;
         }
 
-        // ── 处理函数按资源组混入（正文见 api_<group>.zig）──────────
-        const h_shared = @import("../app_platform/kernel/api_shared.zig").Mixin(Self);
-        const h_apps = @import("../app_platform/apps/api_apps.zig").Mixin(Self);
-        const h_market = @import("../app_platform/market/api_market.zig").Mixin(Self);
-        const h_modules = @import("../app_platform/modules/api_modules.zig").Mixin(Self);
-        const h_plans = @import("../app_platform/plans/api_plans.zig").Mixin(Self);
+        // ── 处理函数按资源组混入（正文见 api_<group>.zig；app_platform 经组合门面 api.zig）──
+        const platform_api = @import("../app_platform/api.zig");
+        const h_shared = platform_api.shared.Mixin(Self);
+        const h_apps = platform_api.apps.Mixin(Self);
+        const h_market = platform_api.market.Mixin(Self);
+        const h_modules = platform_api.modules.Mixin(Self);
+        const h_plans = platform_api.plans.Mixin(Self);
         const h_runtime = @import("runtime/api_runtime.zig").Mixin(Self);
-        const h_orders = @import("../app_platform/orders/api_orders.zig").Mixin(Self);
+        const h_orders = platform_api.orders.Mixin(Self);
 
         pub const auditDo = h_shared.auditDo;
         pub const tenantScope = h_shared.tenantScope;

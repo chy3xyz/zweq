@@ -24,7 +24,7 @@
 | 文件大小 | `zig build lint-size` | 单文件 >1800 行（可读性与 review 成本） |
 | 分配器归属 | `zig build lint-alloc` + `python3 scripts/check_alloc_owner.py --selftest` | 「用 arena 释放长期分配器对象」这类 no-op 泄漏；selftest 保证 lint 自己没瞎 |
 | 模块依赖 | `zig build lint-deps` | `module.zig` 声明的依赖与真实 import 不一致（隐式耦合） |
-| 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.20 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public）、schema 归属、未登记目录；跨模块公开面体检 **0 findings**（baseline=0，回归即红） |
+| 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.21+ 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public）、schema 归属、未登记目录；跨模块公开面体检 **0 findings**（baseline=0，回归即红） |
 | 格式化 | `zig build lint-fmt` | 未 `zig fmt` 的文件 |
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |
@@ -37,7 +37,7 @@
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
 | zmodu harden | `zmodu harden .`（需本机有 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；剩 2 条 advisory（`production-profile`、`allocator`——不用 smp_allocator，否则 DB 饱和 gate 时序失效） |
-| zmodu audit | `zmodu audit .` | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 131，PASS；b4 已清零） |
+| zmodu audit | `zmodu audit .` | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 4，PASS：仅剩 `a5` 依赖数量建议；b4/b8/b10/b11/b19/b21/b22/b25 已清零） |
 
 ## 本地跑 PostgreSQL 版本
 

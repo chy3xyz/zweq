@@ -72,7 +72,7 @@ pub fn auditRefundBudget(self: *ShopService, order_id: i64, refund_id: i64, appr
     const flipped = self.store.trade.auditRefundOn(tx.client, refund_id, target, now_secs) catch |db_err| return db_mod.toServiceError(db_err);
     if (!flipped) {
         // 区分：退款单不存在 → NotFound；已终态 → 幂等返回（不重复回滚）。
-        const r_opt = self.store.trade.getRefundByIdOn(tx.client, refund_id) catch |db_err| return db_mod.toServiceError(db_err);
+        const r_opt = self.store.trade.getRefundByIdOn(tx.client, refund_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.trade.updateOrderStatusOn` 的同名捕获触发启发式
         const r = r_opt orelse return error.NotFound;
         defer r.free(self.allocator);
         if (r.status != 0) return; // 已被审核过（重复提交/双击）：幂等返回

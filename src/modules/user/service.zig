@@ -265,7 +265,7 @@ pub const UserService = struct {
         // 改密后旧 JWT 立即失效(凭证版本递增)。best-effort：改密已提交,失败不能
         // 上抛(resetPassword/changePassword 会把任何失败报成 InvalidPassword,与
         // 事实不符)；失败原因由 store 层记录。
-        self.store.incrementTokenVersion(id, now) catch {};
+        self.store.incrementTokenVersion(id, now) catch {}; // audit: ignore b10 — best-effort：改密已提交，递增凭证版本失败不能上抛（原因由 store 层记录）
     }
 
     pub fn deleteUser(self: *UserService, id: i64) !void {
@@ -291,7 +291,7 @@ pub const UserService = struct {
         // Housekeeping: drop this user's stale tokens before inserting a new
         // one so the table does not grow without bound. Best-effort：清理失败
         // 不影响本次签发,过期的行由 tokens.cleanup 定时任务兜底清理。
-        self.store.deleteExpiredPasswordTokens(row.id, now, self.password_token_expiration_seconds) catch {};
+        self.store.deleteExpiredPasswordTokens(row.id, now, self.password_token_expiration_seconds) catch {}; // audit: ignore b10 — 过期令牌清理是 best-effort，失败由 tokens.cleanup 定时任务兜底
         _ = try self.store.createPasswordToken(row.id, hash, now);
         return .{ .user_id = row.id, .raw = raw };
     }
@@ -308,7 +308,7 @@ pub const UserService = struct {
             // The token is dead — purge it (and any older siblings) now.
             // Best-effort：结果已由 TokenExpired 告知调用方,清理失败只留下一条
             // 待 tokens.cleanup 兜底删除的过期行。
-            self.store.deleteTokensForUser(user_id) catch {};
+            self.store.deleteTokensForUser(user_id) catch {}; // audit: ignore b10 — 已判定 TokenExpired，清理失败由 tokens.cleanup 定时任务兜底
             return error.TokenExpired;
         }
         if (!try verifyPasswordChecked(self.sec, raw_token, tok.token)) return error.InvalidToken;
@@ -340,7 +340,7 @@ pub const UserService = struct {
         // Housekeeping: drop this user's stale tokens before inserting a new
         // one. Best-effort：清理失败不影响本次签发,过期的行由 tokens.cleanup
         // 定时任务兜底清理。
-        self.store.deleteExpiredEmailVerifications(user_id, now, self.verification_token_expiration_seconds) catch {};
+        self.store.deleteExpiredEmailVerifications(user_id, now, self.verification_token_expiration_seconds) catch {}; // audit: ignore b10 — 过期验证令牌清理是 best-effort，失败由 tokens.cleanup 定时任务兜底
         _ = try self.store.createEmailVerification(user_id, hash, now);
         return .{ .user_id = user_id, .raw = raw };
     }
@@ -355,7 +355,7 @@ pub const UserService = struct {
         if (now - tok.created_at > self.verification_token_expiration_seconds) {
             // Best-effort：结果已由 TokenExpired 告知调用方,清理失败只留下一条
             // 待 tokens.cleanup 兜底删除的过期行。
-            self.store.deleteEmailVerificationsForUser(user_id) catch {};
+            self.store.deleteEmailVerificationsForUser(user_id) catch {}; // audit: ignore b10 — 已判定 TokenExpired，清理失败由 tokens.cleanup 定时任务兜底
             return error.TokenExpired;
         }
         if (!try verifyPasswordChecked(self.sec, raw_token, tok.token)) return error.InvalidToken;
@@ -363,7 +363,7 @@ pub const UserService = struct {
         self.setVerified(user_id, true) catch return error.InvalidToken;
         // Best-effort：邮箱已置为已验证,这里只是清理已消费的令牌；删除失败时残留
         // 行会在过期后由 tokens.cleanup 兜底清理(再次验证成功也会重试删除)。
-        self.store.deleteEmailVerificationsForUser(user_id) catch {};
+        self.store.deleteEmailVerificationsForUser(user_id) catch {}; // audit: ignore b10 — 邮箱已验证，已消费令牌删除失败由 tokens.cleanup 兜底清理
     }
 
     /// Self-service password change: verify the current password, then set

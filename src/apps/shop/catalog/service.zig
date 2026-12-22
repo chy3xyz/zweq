@@ -51,7 +51,7 @@ pub fn createCategory(self: *ShopService, tenant_id: i64, account_id: i64, name:
 }
 
 pub fn listCategories(self: *ShopService, tenant_id: i64, account_id: i64) ShopError!CategoryListResult {
-    return self.store.catalog.listCategories(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
+    return self.store.catalog.listCategories(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.catalog.deleteCategory` 的同名捕获触发启发式
 }
 
 pub fn deleteCategory(self: *ShopService, id: i64) ShopError!void {
@@ -62,14 +62,14 @@ pub fn deleteCategory(self: *ShopService, id: i64) ShopError!void {
 
 pub fn createProduct(self: *ShopService, tenant_id: i64, account_id: i64, p: ProductInput) ShopError!i64 {
     if (std.mem.trim(u8, p.name, " \t").len == 0 or p.price < 0 or p.stock < 0) return error.InvalidInput;
-    const id = self.store.catalog.createProduct(tenant_id, account_id, p, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+    const id = self.store.catalog.createProduct(tenant_id, account_id, p, self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.catalog.createSku` 的同名捕获触发启发式
     // 回滚清理：SKU 写入失败时删除已建商品行；清理失败无可挽回，且各失败分支
     // 均已 return 具体错误给调用方（失败已反馈），故此处只吞错。
     errdefer _ = self.store.catalog.deleteProduct(id) catch {};
 
     // 默认 SKU：未传 skus 时按商品主数据建一行（spec_json="[]"）。
     if (p.skus.len == 0) {
-        _ = self.store.catalog.createSku(tenant_id, account_id, id, "[]", p.image, p.price, p.stock, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+        _ = self.store.catalog.createSku(tenant_id, account_id, id, "[]", p.image, p.price, p.stock, self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.catalog.createSku` 的同名捕获触发启发式
     } else {
         for (p.skus) |s| {
             _ = self.store.catalog.createSku(tenant_id, account_id, id, s.spec_json, s.image, s.price, s.stock, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
@@ -87,12 +87,12 @@ pub fn updateProduct(self: *ShopService, tenant_id: i64, account_id: i64, id: i6
     if (!(self.store.catalog.updateProduct(id, p, self.now()) catch |db_err| return db_mod.toServiceError(db_err))) return error.NotFound;
     // 重建 SKU（幂等：删旧建新）。下面三处写入失败时商品主数据已更新、本函数
     // 仍返回成功，会让 SKU 缺失或新旧混杂，故只吞错但留痕供对账。
-    self.store.catalog.deleteSkusByProduct(id) catch |err| std.log.err("[shop] 更新商品删除旧 SKU 失败 product_id={d} err={s}", .{ id, @errorName(err) });
+    self.store.catalog.deleteSkusByProduct(id) catch |err| std.log.err("[shop] 更新商品删除旧 SKU 失败 product_id={d} err={s}", .{ id, @errorName(err) }); // audit: ignore b11 — 误报：err 已在同行 @errorName(err) 使用，下方丢弃返回值行 `self.store.catalog.createSku` 的同名捕获触发启发式
     if (p.skus.len == 0) {
-        _ = self.store.catalog.createSku(tenant_id, account_id, id, "[]", p.image, p.price, p.stock, self.now()) catch |err| std.log.err("[shop] 更新商品写入默认 SKU 失败 product_id={d} err={s}", .{ id, @errorName(err) });
+        _ = self.store.catalog.createSku(tenant_id, account_id, id, "[]", p.image, p.price, p.stock, self.now()) catch |err| std.log.err("[shop] 更新商品写入默认 SKU 失败 product_id={d} err={s}", .{ id, @errorName(err) }); // audit: ignore b11 — 误报：err 已在同行 @errorName(err) 使用，下方丢弃返回值行 `self.store.catalog.createSku` 的同名捕获触发启发式
     } else {
         for (p.skus) |s| {
-            _ = self.store.catalog.createSku(tenant_id, account_id, id, s.spec_json, s.image, s.price, s.stock, self.now()) catch |err| std.log.err("[shop] 更新商品写入 SKU 失败 product_id={d} err={s}", .{ id, @errorName(err) });
+            _ = self.store.catalog.createSku(tenant_id, account_id, id, s.spec_json, s.image, s.price, s.stock, self.now()) catch |err| std.log.err("[shop] 更新商品写入 SKU 失败 product_id={d} err={s}", .{ id, @errorName(err) }); // audit: ignore b11 — 误报：err 已在同行 @errorName(err) 使用，下方丢弃返回值行 `self.store.catalog.deleteProduct` 的 db_err 含子串 err 触发启发式
         }
     }
 }

@@ -48,7 +48,7 @@ fn extractPackage(
     errdefer allocator.free(extract_path);
 
     try cwd.writeFile(io, .{ .sub_path = zip_path, .data = zip_bytes });
-    defer cwd.deleteFile(io, zip_path) catch {};
+    defer cwd.deleteFile(io, zip_path) catch {}; // audit: ignore b10 — 临时 zip 清理是 defer best-effort，失败不影响安装结果
 
     // 1) 先只读中央目录：条目名安全校验（防 zip-slip）+ 大小上限（防 zip bomb）。
     var files_count: usize = 0;
@@ -106,7 +106,7 @@ pub fn install(
     const cwd = std.Io.Dir.cwd();
     const ex = try extractPackage(allocator, io, root, zip_bytes, now);
     defer {
-        cwd.deleteTree(io, ex.dir) catch {};
+        cwd.deleteTree(io, ex.dir) catch {}; // audit: ignore b10 — 临时解压目录清理是 defer best-effort，失败不影响安装结果
         allocator.free(ex.dir);
     }
     const files_count = ex.files;
@@ -132,7 +132,7 @@ pub fn install(
     // 4) 挪到最终目录 <root>/<slug>（失败重试：先清旧目录）
     const final_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, slug });
     defer allocator.free(final_path);
-    cwd.deleteTree(io, final_path) catch {};
+    cwd.deleteTree(io, final_path) catch {}; // audit: ignore b10 — 重装前清理旧目录是 best-effort，写入失败会由紧随的 rename 报错
     try cwd.rename(ex.dir, cwd, final_path, io);
     errdefer cwd.deleteTree(io, final_path) catch {};
     if (mp.value.server) |srv| restoreServerCmdExecBit(io, final_path, srv.cmd);
@@ -154,8 +154,8 @@ pub fn install(
     _ = try store.setInstallState(tenant_id, slug, "installing", "", now);
 
     // 6) 迁移：migrations/*.sql 按文件名排序执行（已执行过的跳过）
-    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, data_dir, now) catch |err| {
-        _ = store.setInstallState(tenant_id, slug, "failed", @errorName(err), now) catch {};
+    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, data_dir, now) catch |err| { // audit: ignore b11 — 误报：err 已用于 @errorName(err) 日志与 setInstallState
+        _ = store.setInstallState(tenant_id, slug, "failed", @errorName(err), now) catch {}; // audit: ignore b10 — 迁移失败后标记状态失败是 best-effort，仍返回 InstallFailed
         std.log.err("[apps] 安装迁移失败 slug={s} err={s}", .{ slug, @errorName(err) });
         return error.InstallFailed;
     };
@@ -189,7 +189,7 @@ pub fn upgrade(
     const cwd = std.Io.Dir.cwd();
     const ex = try extractPackage(allocator, io, root, zip_bytes, now);
     defer {
-        cwd.deleteTree(io, ex.dir) catch {};
+        cwd.deleteTree(io, ex.dir) catch {}; // audit: ignore b10 — 临时解压目录清理是 defer best-effort，失败不影响升级结果
         allocator.free(ex.dir);
     }
 
@@ -229,18 +229,18 @@ pub fn upgrade(
         else => return err,
     };
     cwd.rename(ex.dir, cwd, final_path, io) catch |err| {
-        if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {};
+        if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {}; // audit: ignore b10 — 回滚旧目录是 best-effort，原始 rename 错误已返回
         return err;
     };
 
     if (mp.value.server) |srv| restoreServerCmdExecBit(io, final_path, srv.cmd);
     _ = try store.setInstallState(tenant_id, slug_expected, "installing", "", now);
 
-    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, data_dir, now) catch |err| {
+    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, data_dir, now) catch |err| { // audit: ignore b11 — 误报：err 已用于 @errorName(err) 日志与 setInstallState
         // 回滚：删新目录、旧目录换回、状态恢复 installed（install_error 记下错误名）。
-        cwd.deleteTree(io, final_path) catch {};
-        if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {};
-        _ = store.setInstallState(tenant_id, slug_expected, "installed", @errorName(err), now) catch {};
+        cwd.deleteTree(io, final_path) catch {}; // audit: ignore b10 — 升级失败回滚时删除新目录是 best-effort（旧目录换回）
+        if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {}; // audit: ignore b10 — 升级失败回滚旧目录是 best-effort，原始迁移错误已返回
+        _ = store.setInstallState(tenant_id, slug_expected, "installed", @errorName(err), now) catch {}; // audit: ignore b10 — 升级失败回滚状态写入是 best-effort，仍返回 InstallFailed
         std.log.err("[apps] 升级迁移失败 slug={s} err={s}（已回滚目录）", .{ slug_expected, @errorName(err) });
         return error.InstallFailed;
     };
@@ -260,7 +260,7 @@ pub fn upgrade(
     _ = try store.setInstallState(tenant_id, slug_expected, "installed", "", now);
     _ = try store.setAppStatus(tenant_id, slug_expected, "active", now);
     reconcileModuleStates(allocator, store, tenant_id, slug_expected, mp.value.modules);
-    if (had_old) cwd.deleteTree(io, backup_path) catch {};
+    if (had_old) cwd.deleteTree(io, backup_path) catch {}; // audit: ignore b10 — 升级成功后清理旧备份目录是 best-effort
 
     return .{
         .slug = try allocator.dupe(u8, slug_expected),
@@ -285,7 +285,7 @@ fn reconcileModuleStates(allocator: std.mem.Allocator, store: *app_service.AppsS
                 break;
             }
         }
-        if (!keep) store.deleteModuleState(tenant_id, slug, name) catch {};
+        if (!keep) store.deleteModuleState(tenant_id, slug, name) catch {}; // audit: ignore b10 — reconcile 清理陈旧 module 状态是 best-effort，失败不影响安装结果
     }
 }
 
@@ -317,7 +317,9 @@ fn runMigrations(
     while (try it.next(io)) |entry| {
         if (entry.kind == .file) {
             if (!std.mem.endsWith(u8, entry.name, ".sql")) continue;
-            try names.append(allocator, try allocator.dupe(u8, entry.name));
+            const name_copy = try allocator.dupe(u8, entry.name);
+            errdefer allocator.free(name_copy);
+            try names.append(allocator, name_copy);
         } else if (entry.kind == .directory) {
             // migrations/<module>/*.sql —— 归属该 module（module 列记目录名）。
             if (entry.name.len == 0 or entry.name[0] == '.') continue;
@@ -353,7 +355,7 @@ fn runMigrations(
         return err;
     };
     defer appdb.close();
-    _ = appdb.exec("PRAGMA journal_mode=WAL;", &.{}) catch {};
+    _ = appdb.exec("PRAGMA journal_mode=WAL;", &.{}) catch {}; // audit: ignore b10 — WAL pragma 是 best-effort 调优，失败仍可用默认 journal 模式
 
     var applied: usize = 0;
     for (names.items) |name| {

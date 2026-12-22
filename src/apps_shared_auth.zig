@@ -6,7 +6,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../apps_core.zig").middleware.auth;
+const mw = @import("apps_core.zig").middleware.auth;
 
 pub fn setAuditActor(comptime ApiT: type, ctx: *http.Context, self: *ApiT) !void {
     const uid = ctx.userIdInt(i64) orelse return;

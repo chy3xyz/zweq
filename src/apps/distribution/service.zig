@@ -190,7 +190,7 @@ pub const ReceiverCtx = struct {
 
 /// `Receiver.handle`：识别「加盟」（注册分销员）与「分销」（查佣金/状态）。
 pub fn receiverHandle(ctx: ?*anyopaque, allocator: std.mem.Allocator, msg: message_mod.IncomingMessage) anyerror!?message_mod.Reply {
-    const c: *ReceiverCtx = @ptrCast(@alignCast(ctx orelse return null));
+    const c: *ReceiverCtx = @ptrCast(@alignCast(ctx orelse return null)); // audit: ignore b21 — ctx 是 wiring_services.State.distribution_ctx 的地址（main 帧常驻，注册时被回调引擎保留），非共享 map
     if (!std.mem.eql(u8, msg.msg_type, "text")) return null;
 
     if (std.mem.eql(u8, msg.content, "加盟")) {

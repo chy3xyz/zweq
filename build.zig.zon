@@ -15,8 +15,8 @@
         // zmodu v0.43.20：modulith 子域边界（Module.domains / allowed_dependencies / modulith.verify）。
         // tag + 提交 SHA 钉死（`python3 scripts/check_deps_pins.py` 核对）。
         .zmodu = .{
-            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.21#676c5af588d0cc1bc9e42e4bee3b41b8501154f2",
-            .hash = "zmodu-0.43.21-gBUSKwVjvAAzE4NtGk7oySi9xytJEYt2qc259bwG2BK_",
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.22#08443b5d3653ab6555e82cc397fec059e3141ad9",
+            .hash = "zmodu-0.43.22-gBUSK5KZvABYu1h5Zxamd0590-CBtQbkI81t5xEz8c_I",
         },
     },
     .paths = .{

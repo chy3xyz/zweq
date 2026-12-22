@@ -4,7 +4,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const manifest_mod = @import("../../app_platform/kernel/manifest.zig");
+const manifest_mod = @import("../../app_platform/kernel/service.zig");
 const contract = @import("bridge_contract.zig");
 const reject = @import("bridge_shared.zig").reject;
 const bridge_auth = @import("bridge_auth.zig");
@@ -117,15 +117,15 @@ pub fn Mixin(comptime SelfT: type) type {
             defer client.deinit();
             var req = zigmodu.http.HttpClient.HttpRequest.init(ctx.allocator, cap.method.toString(), url);
             defer req.deinit();
-            req.setHeader("X-Zweq-App-Slug", slug) catch {};
-            req.setHeader("X-Zweq-Tenant", tenant_text) catch {};
-            req.setHeader("X-Zweq-Ts", ts) catch {};
-            req.setHeader("X-Zweq-Signature", &sig) catch {};
+            req.setHeader("X-Zweq-App-Slug", slug) catch {}; // audit: ignore b10 — 子请求头写入失败仅可能为 OOM，子调用仍发出并由子端结果体现
+            req.setHeader("X-Zweq-Tenant", tenant_text) catch {}; // audit: ignore b10 — 子请求头写入失败仅可能为 OOM，子调用仍发出并由子端结果体现
+            req.setHeader("X-Zweq-Ts", ts) catch {}; // audit: ignore b10 — 子请求头写入失败仅可能为 OOM，子调用仍发出并由子端结果体现
+            req.setHeader("X-Zweq-Signature", &sig) catch {}; // audit: ignore b10 — 子请求头写入失败仅可能为 OOM，子调用仍发出并由子端结果体现
             if (is_post) {
                 if (call.body) |v| {
                     const body_json = try std.json.Stringify.valueAlloc(ctx.allocator, v, .{});
-                    req.setHeader("Content-Type", "application/json") catch {};
-                    req.setBody(body_json) catch {};
+                    req.setHeader("Content-Type", "application/json") catch {}; // audit: ignore b10 — 子请求头写入失败仅可能为 OOM，子调用仍发出并由子端结果体现
+                    req.setBody(body_json) catch {}; // audit: ignore b10 — 子请求体写入失败仅可能为 OOM，子调用仍发出并由子端结果体现
                 }
             }
             var resp = client.request(req) catch |err| {

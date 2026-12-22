@@ -173,7 +173,7 @@ pub const Dispatcher = struct {
             }
             // 节拍:std.Io.sleep 只可能返回 error.Canceled,睡眠失败不影响
             // 任务处理正确性,循环是否继续只由 running 标志决定,故直接吞掉。
-            std.Io.sleep(self.io, std.Io.Duration.fromMilliseconds(@intCast(self.tick_interval_ms)), .real) catch {};
+            std.Io.sleep(self.io, std.Io.Duration.fromMilliseconds(@intCast(self.tick_interval_ms)), .real) catch {}; // audit: ignore b10 — sleep 仅可能返回 Canceled，循环是否继续只由 running 标志决定（见上方注释）
         }
     }
 
@@ -230,7 +230,7 @@ pub const Dispatcher = struct {
     fn nextOwner(self: *Dispatcher, buf: []u8, worker_id: usize) []const u8 {
         const tag = self.ensureInstanceTag();
         const seq = self.claim_seq.fetchAdd(1, .monotonic);
-        return std.fmt.bufPrint(buf, "disp-{x}-w{d}-{d}", .{ tag, worker_id, seq }) catch unreachable;
+        return std.fmt.bufPrint(buf, "disp-{x}-w{d}-{d}", .{ tag, worker_id, seq }) catch unreachable; // audit: ignore b19 — 内部不变式：唯一调用方传入固定 80 字节 owner_buf，最大格式长度约 64 字节，bufPrint 不会溢出
     }
 
     fn runTask(self: *Dispatcher, task: TaskRow) void {

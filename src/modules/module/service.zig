@@ -84,7 +84,7 @@ pub const ModuleService = struct {
     /// `getModuleById` existence pre-check.
     pub fn updateModule(self: *ModuleService, tenant_id: i64, id: i64, title: []const u8, version: []const u8, status: []const u8) ModuleError!void {
         if (!validStatus(status)) return error.InvalidInput;
-        const row_opt = self.store.getModuleById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
+        const row_opt = self.store.getModuleById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已用于 db_mod.toServiceError(db_err)
         const row = row_opt orelse return error.NotFound;
         defer row.free(self.allocator);
         if (std.mem.eql(u8, status, "disabled") and isCoreModule(row.name)) return error.ModuleProtected;
@@ -104,11 +104,11 @@ pub const ModuleService = struct {
     /// 与 module gate 读的是同一张 module 表 → 单一事实来源（host_module key）。
     pub fn setEnabledByName(self: *ModuleService, tenant_id: i64, module: []const u8, enabled: bool) ModuleError!void {
         if (std.mem.trim(u8, module, " \t").len == 0) return error.InvalidName;
-        const row_opt = self.store.getModuleByName(tenant_id, module) catch |db_err| return db_mod.toServiceError(db_err);
+        const row_opt = self.store.getModuleByName(tenant_id, module) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已用于 db_mod.toServiceError(db_err)
         if (row_opt) |row| {
             defer row.free(self.allocator);
             if (!enabled and isCoreModule(row.name)) return error.ModuleProtected;
-            _ = self.store.updateModuleById(row.id, row.title, row.version, if (enabled) "active" else "disabled", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+            _ = self.store.updateModuleById(row.id, row.title, row.version, if (enabled) "active" else "disabled", self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已用于 db_mod.toServiceError(db_err)
             return;
         }
         _ = self.store.upsertModule(tenant_id, module, module, "1.0.0", if (enabled) "active" else "disabled", self.now()) catch |db_err| return db_mod.toServiceError(db_err);

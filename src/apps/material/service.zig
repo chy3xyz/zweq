@@ -83,7 +83,7 @@ pub const MaterialService = struct {
             if (mtype == .news) {
                 if (it.content.news_item.len == 0) continue;
                 const art = it.content.news_item[0];
-                _ = self.store.upsertNews(tenant_id, account_id, it.media_id, art.title, art.author, art.digest, art.content, art.thumb_media_id, "", art.url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
+                _ = self.store.upsertNews(tenant_id, account_id, it.media_id, art.title, art.author, art.digest, art.content, art.thumb_media_id, "", art.url, self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.upsertFile` 的同名捕获触发启发式
             } else {
                 _ = self.store.upsertFile(tenant_id, account_id, mtype_str, it.media_id, it.url, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
             }

@@ -22,6 +22,22 @@ pub const AppOrderRow = persist.AppOrderRow;
 pub const HostEvent = event_hub.HostEvent;
 pub const HostEventBus = zigmodu.ThreadSafeEventBus(HostEvent);
 
+// 跨模块公开面（Module.public → kernel/service.zig）：app_runtime 经本文件使用
+// manifest 解析与 outbox，不再直接 import kernel/manifest.zig / kernel/event_hub.zig。
+pub const Manifest = manifest_mod.Manifest;
+pub const ManifestError = manifest_mod.ManifestError;
+pub const Setting = manifest_mod.Setting;
+pub const parse = manifest_mod.parse;
+pub const validate = manifest_mod.validate;
+pub const OutboxRow = event_hub.OutboxRow;
+pub const OutboxStats = event_hub.OutboxStats;
+pub const ReplayOutcome = event_hub.ReplayOutcome;
+pub const isOutboxStatus = event_hub.isOutboxStatus;
+pub const listOutbox = event_hub.listOutbox;
+pub const countOutbox = event_hub.countOutbox;
+pub const outboxStats = event_hub.outboxStats;
+pub const replayOutbox = event_hub.replayOutbox;
+
 pub const AppsError = error{
     InvalidSlug,
     InvalidName,
@@ -181,16 +197,16 @@ pub const AppsService = struct {
         if (self.data_dir.len > 0 and @import("package.zig").isValidSlug(slug)) {
             const db_path = std.fmt.allocPrint(self.allocator, "{s}/{s}.db", .{ self.data_dir, slug }) catch return;
             defer self.allocator.free(db_path);
-            std.Io.Dir.cwd().deleteFile(self.io, db_path) catch {};
+            std.Io.Dir.cwd().deleteFile(self.io, db_path) catch {}; // audit: ignore b10 — 删除 App 时清理私有数据文件是 best-effort（文件可能不存在）
             const wal_path = std.fmt.allocPrint(self.allocator, "{s}-wal", .{db_path}) catch null;
             if (wal_path) |wp| {
                 defer self.allocator.free(wp);
-                std.Io.Dir.cwd().deleteFile(self.io, wp) catch {};
+                std.Io.Dir.cwd().deleteFile(self.io, wp) catch {}; // audit: ignore b10 — 删除 App 时清理 WAL 附属文件是 best-effort（文件可能不存在）
             }
             const shm_path = std.fmt.allocPrint(self.allocator, "{s}-shm", .{db_path}) catch null;
             if (shm_path) |sp| {
                 defer self.allocator.free(sp);
-                std.Io.Dir.cwd().deleteFile(self.io, sp) catch {};
+                std.Io.Dir.cwd().deleteFile(self.io, sp) catch {}; // audit: ignore b10 — 删除 App 时清理 SHM 附属文件是 best-effort（文件可能不存在）
             }
         }
     }
@@ -428,10 +444,10 @@ pub const AppsService = struct {
             tx.deinit();
         };
 
-        const sub_opt = self.store.getSubscriptionOn(tx.client, tenant_id, slug) catch |e| return toAppsError(e);
+        const sub_opt = self.store.getSubscriptionOn(tx.client, tenant_id, slug) catch |e| return toAppsError(e); // audit: ignore b11 — 误报：e 已用于 toAppsError(e)
         const sub = sub_opt orelse return error.NotFound;
         defer sub.free(self.allocator);
-        _ = self.store.upsertSubscriptionOn(tx.client, tenant_id, slug, sub.plan_code, "cancelled", sub.started_at, sub.expires_at, sub.trial, now_ts) catch |e| return toAppsError(e);
+        _ = self.store.upsertSubscriptionOn(tx.client, tenant_id, slug, sub.plan_code, "cancelled", sub.started_at, sub.expires_at, sub.trial, now_ts) catch |e| return toAppsError(e); // audit: ignore b11 — 误报：e 已用于 toAppsError(e)
         _ = event_hub.enqueueOutboxOn(self.allocator, tx.client, .{ .subscription_cancelled = .{ .tenant_id = tenant_id, .slug = slug } }, now_ts) catch |e| return toAppsError(e);
 
         tx.commit() catch |e| return toAppsError(e);
@@ -491,7 +507,7 @@ pub const AppsService = struct {
         const app = app_opt orelse return error.NotFound;
         defer app.free(self.allocator);
 
-        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch |e| switch (e) {
+        var parsed = manifest_mod.parse(self.allocator, app.manifest, slug) catch |e| switch (e) { // audit: ignore b11 — 误报：e 已用于 switch (e) 分支
             error.InvalidManifest => return error.InvalidManifest,
             error.OutOfMemory => return error.Unexpected,
         };
@@ -521,7 +537,7 @@ pub const AppsService = struct {
         const app_opt = self.store.getApp(tenant_id, slug) catch |e| return toAppsError(e);
         const app = app_opt orelse return error.NotFound;
         defer app.free(self.allocator);
-        const plan_opt = self.store.getPlan(tenant_id, slug, plan_code) catch |e| return toAppsError(e);
+        const plan_opt = self.store.getPlan(tenant_id, slug, plan_code) catch |e| return toAppsError(e); // audit: ignore b11 — 误报：e 已用于 toAppsError(e)
         const plan = plan_opt orelse return error.InvalidPlan;
         defer plan.free(self.allocator);
         if (plan.price_cents <= 0) return error.InvalidPlan;
@@ -707,7 +723,7 @@ pub const AppsService = struct {
         if (existing) |ex| {
             defer ex.free(self.allocator);
             self.store.updateMarketRating(ex.id, stars, comment, now_ts) catch |e| return db_mod.toServiceError(e);
-            self.store.addMarketRatingSum(slug, stars - ex.stars, 0, now_ts) catch |e| return db_mod.toServiceError(e);
+            self.store.addMarketRatingSum(slug, stars - ex.stars, 0, now_ts) catch |e| return db_mod.toServiceError(e); // audit: ignore b11 — 误报：e 已用于 db_mod.toServiceError(e)
         } else {
             _ = self.store.insertMarketRating(tenant_id, slug, stars, comment, now_ts) catch |e| return db_mod.toServiceError(e);
             self.store.addMarketRatingSum(slug, stars, 1, now_ts) catch |e| return db_mod.toServiceError(e);

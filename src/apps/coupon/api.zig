@@ -8,7 +8,7 @@ const audit_svc = @import("../../apps_core.zig").audit.service;
 
 const service = @import("service.zig");
 const db_error = @import("../../apps_core.zig").middleware.db_error;
-const shared_api_auth = @import("../shared/api_auth.zig");
+const shared_api_auth = @import("../../apps_shared_auth.zig");
 
 const CouponDto = struct {
     id: i64,

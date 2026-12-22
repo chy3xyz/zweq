@@ -8,6 +8,7 @@ pub const info = zigmodu.api.Module{
     .is_internal = false,
     // 公开面（module 级，给 app_runtime 等外部模块）：kernel/ 共享内核 + API mixin。
     .public = &.{
+        "api.zig",
         "kernel/service.zig",
         "kernel/model.zig",
         "kernel/manifest.zig",
@@ -25,14 +26,14 @@ pub const info = zigmodu.api.Module{
         .{
             .name = "kernel",
             .path = "kernel",
-            .public = &.{ "service.zig", "manifest.zig", "api_dto.zig", "market_dto.zig" },
+            .public = &.{ "service.zig", "manifest.zig", "api_dto.zig", "market_dto.zig", "api_shared.zig" },
             .owns = &.{ "App", "AppBridgeIdempotency", "AppConfig", "AppEventOutbox", "AppMarketItem", "AppMarketRating", "AppMigration", "AppModuleState", "AppOrder", "AppPlan", "AppReceipt", "AppSubscription" },
         },
-        .{ .name = "apps", .path = "apps", .allowed = &.{"kernel"} },
-        .{ .name = "market", .path = "market", .allowed = &.{"kernel"} },
-        .{ .name = "plans", .path = "plans", .allowed = &.{"kernel"} },
-        .{ .name = "orders", .path = "orders", .allowed = &.{"kernel"} },
-        .{ .name = "modules", .path = "modules", .allowed = &.{"kernel"} },
+        .{ .name = "apps", .path = "apps", .public = &.{"api_apps.zig"}, .allowed = &.{"kernel"} },
+        .{ .name = "market", .path = "market", .public = &.{"api_market.zig"}, .allowed = &.{"kernel"} },
+        .{ .name = "plans", .path = "plans", .public = &.{"api_plans.zig"}, .allowed = &.{"kernel"} },
+        .{ .name = "orders", .path = "orders", .public = &.{"api_orders.zig"}, .allowed = &.{"kernel"} },
+        .{ .name = "modules", .path = "modules", .public = &.{"api_modules.zig"}, .allowed = &.{"kernel"} },
     },
 };
 

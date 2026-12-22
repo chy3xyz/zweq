@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const manifest_mod = @import("../../app_platform/kernel/manifest.zig");
+const manifest_mod = @import("../../app_platform/kernel/service.zig");
 const bridge = @import("../bridge/bridge.zig");
 
 pub const Supervisor = struct {
@@ -201,7 +201,7 @@ pub const Supervisor = struct {
         const pid = e.pid.load(.monotonic);
         // sidecar 以进程组启动（pgid=0 → setpgid(0,0)），kill 负 pid = 杀整组（含子进程）。
         if (pid > 0) {
-            std.posix.kill(@intCast(-pid), std.posix.SIG.TERM) catch std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {};
+            std.posix.kill(@intCast(-pid), std.posix.SIG.TERM) catch std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {}; // audit: ignore b10 — best-effort 终止进程组，kill 失败（如进程已退出/无权限）忽略，收尾以 join 线程为准
         }
         if (e.thread) |t| t.join();
         e.thread = null;
@@ -271,7 +271,7 @@ fn rotateLogIfLarge(io: std.Io, path: []const u8, limit: u64) void {
     defer f.close(io);
     const st = f.stat(io) catch return;
     if (st.size > limit) {
-        f.setLength(io, 0) catch {};
+        f.setLength(io, 0) catch {}; // audit: ignore b10 — 日志截断失败最多让文件继续增长，不阻断 sidecar 启动
         std.log.info("[apps] sidecar 日志超过 {d} 字节，已截断: {s}", .{ limit, path });
     }
 }
@@ -291,7 +291,7 @@ fn monitorMain(entry: *Supervisor.Entry) void {
         var slept_ms: u32 = 0;
         while (slept_ms < sup.health_interval_ms) : (slept_ms += 500) {
             if (entry.stop.load(.monotonic) or sup.stopping.load(.monotonic)) return;
-            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(500), .real) catch {};
+            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(500), .real) catch {}; // audit: ignore b10 — sleep 仅可能返回 Canceled，探针循环由 stop/stopping 标志控制
         }
         if (entry.pid.load(.monotonic) <= 0) continue;
         if (probeHealth(sup, entry)) {
@@ -305,7 +305,7 @@ fn monitorMain(entry: *Supervisor.Entry) void {
             const pid = entry.pid.load(.monotonic);
             if (pid > 0) {
                 std.log.warn("[apps] sidecar 连续 3 次健康检查失败 → SIGTERM 重启 slug={s}", .{entry.slug});
-                std.posix.kill(@intCast(-pid), std.posix.SIG.TERM) catch std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {};
+                std.posix.kill(@intCast(-pid), std.posix.SIG.TERM) catch std.posix.kill(@intCast(pid), std.posix.SIG.TERM) catch {}; // audit: ignore b10 — best-effort 终止 sidecar，kill 失败（如进程已退出）由后续探针循环兜底
             }
         }
     }
@@ -332,7 +332,7 @@ fn threadMain(entry: *Supervisor.Entry) void {
         if (entry.stop.load(.monotonic) or sup.stopping.load(.monotonic)) break;
 
         // 日志：stdout/stderr 追加到 <log_dir>/<slug>.log（每次 spawn 重新 open，APPEND）。
-        std.Io.Dir.cwd().createDirPath(sup.io, sup.log_dir) catch {};
+        std.Io.Dir.cwd().createDirPath(sup.io, sup.log_dir) catch {}; // audit: ignore b10 — 建日志目录失败时 log_file 置空，子进程退化为继承 stdout/stderr
         const log_path = std.fmt.allocPrint(sup.allocator, "{s}/{s}.log", .{ sup.log_dir, entry.slug }) catch null;
         var log_file: ?std.Io.File = null;
         if (log_path) |p| {
@@ -356,11 +356,11 @@ fn threadMain(entry: *Supervisor.Entry) void {
                 }
                 if (std.fmt.allocPrint(sup.allocator, "{s}/{s}.db", .{ sup.data_dir, entry.slug })) |db_path| {
                     defer sup.allocator.free(db_path);
-                    envp.put("ZWEQ_APP_DB", db_path) catch {};
+                    envp.put("ZWEQ_APP_DB", db_path) catch {}; // audit: ignore b10 — 数据面 env 注入是 best-effort，写入失败（OOM）仅缺该变量
                 } else |_| {}
-                envp.put("ZWEQ_APP_SLUG", entry.slug) catch {};
-                if (entry.install_token.len > 0) envp.put("ZWEQ_APP_TOKEN", entry.install_token) catch {};
-                if (sup.host_base_url.len > 0) envp.put("ZWEQ_APP_HOST_BASE", sup.host_base_url) catch {};
+                envp.put("ZWEQ_APP_SLUG", entry.slug) catch {}; // audit: ignore b10 — 数据面 env 注入是 best-effort，写入失败（OOM）仅缺该变量
+                if (entry.install_token.len > 0) envp.put("ZWEQ_APP_TOKEN", entry.install_token) catch {}; // audit: ignore b10 — 数据面 env 注入是 best-effort，写入失败（OOM）仅缺该变量
+                if (sup.host_base_url.len > 0) envp.put("ZWEQ_APP_HOST_BASE", sup.host_base_url) catch {}; // audit: ignore b10 — 数据面 env 注入是 best-effort，写入失败（OOM）仅缺该变量
                 child_env = envp;
             } else |_| {}
         }
@@ -375,7 +375,7 @@ fn threadMain(entry: *Supervisor.Entry) void {
         }) catch |err| {
             if (log_file) |f| f.close(sup.io);
             std.log.err("[apps] sidecar spawn 失败 slug={s} err={s} → {d}ms 后重试", .{ entry.slug, @errorName(err), backoff_ms });
-            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(@intCast(backoff_ms)), .real) catch {};
+            std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(@intCast(backoff_ms)), .real) catch {}; // audit: ignore b10 — sleep 仅可能返回 Canceled，失败仍继续退避重试
             backoff_ms = @min(backoff_ms * 2, max_backoff_ms);
             continue;
         };
@@ -400,7 +400,7 @@ fn threadMain(entry: *Supervisor.Entry) void {
         backoff_ms = @min(backoff_ms * 2, max_backoff_ms);
         const n = entry.restarts.fetchAdd(1, .monotonic) + 1;
         std.log.warn("[apps] sidecar 退出 slug={s} term={s} ran={d}ms → {d}ms 后重启（第 {d} 次）", .{ entry.slug, @tagName(term), ran_ms, wait_ms, n });
-        std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(@intCast(wait_ms)), .real) catch {};
+        std.Io.sleep(sup.io, std.Io.Duration.fromMilliseconds(@intCast(wait_ms)), .real) catch {}; // audit: ignore b10 — sleep 仅可能返回 Canceled，失败仍继续退避重试
     }
     std.log.info("[apps] sidecar 线程结束 slug={s}", .{entry.slug});
 }

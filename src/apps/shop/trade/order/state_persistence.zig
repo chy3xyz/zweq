@@ -121,8 +121,8 @@ pub fn Ops(comptime Store: type) type {
             for (ops) |op| {
                 // 回滚链路 best-effort：单项返还未命中/失败不阻断其余明细，整体仍由调用方事务提交；
                 // 失败明细已由内层原语（restoreSkuStockOn / subtractProductSalesOn）各自 log.err 留痕，此处不重复记录。
-                self.restoreSkuStockOn(client, op.sku_id, op.quantity) catch {};
-                self.subtractProductSalesOn(client, op.product_id, op.quantity) catch {};
+                self.restoreSkuStockOn(client, op.sku_id, op.quantity) catch {}; // audit: ignore b10 — 有意不重复记录：单项失败已由内层原语 std.log.err 留痕（见上方注释），且不阻断其余明细
+                self.subtractProductSalesOn(client, op.product_id, op.quantity) catch {}; // audit: ignore b10 — 有意不重复记录：单项失败已由内层原语 std.log.err 留痕（见上方注释），且不阻断其余明细
             }
         }
 

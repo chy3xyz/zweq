@@ -90,7 +90,7 @@ pub const SeckillService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0 or stock <= 0) return error.InvalidInput;
         if (per_user <= 0) return error.InvalidInput;
         if (start_at > 0 and end_at > 0 and start_at >= end_at) return error.InvalidInput;
-        const a_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
+        const a_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.update` 的同名捕获触发启发式
         const a = a_opt orelse return error.NotFound;
         defer a.free(self.allocator);
         if (stock < a.sold) return error.InvalidInput;
@@ -211,7 +211,7 @@ pub const ReceiverCtx = struct {
 
 /// `Receiver.handle`：识别「秒杀」（列进行中活动）与「抢N」（抢购）。
 pub fn receiverHandle(ctx: ?*anyopaque, allocator: std.mem.Allocator, msg: message_mod.IncomingMessage) anyerror!?message_mod.Reply {
-    const c: *ReceiverCtx = @ptrCast(@alignCast(ctx orelse return null));
+    const c: *ReceiverCtx = @ptrCast(@alignCast(ctx orelse return null)); // audit: ignore b21 — ctx 是 wiring_services.State.seckill_ctx 的地址（main 帧常驻，注册时被回调引擎保留），非共享 map
     if (!std.mem.eql(u8, msg.msg_type, "text")) return null;
 
     if (std.mem.eql(u8, msg.content, "秒杀")) {

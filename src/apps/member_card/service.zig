@@ -77,7 +77,7 @@ pub const MemberCardService = struct {
     /// store 影响 0 行也视为成功（幂等）。
     pub fn updateLevel(self: *MemberCardService, tenant_id: i64, id: i64, name: []const u8, level: i64, discount: i64, points_ratio: i64, threshold: i64, status: i64) MemberCardError!void {
         if (std.mem.trim(u8, name, " \t").len == 0 or discount <= 0 or discount > 1000) return error.InvalidInput;
-        const l_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
+        const l_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.updateLevel` 的同名捕获触发启发式
         const l = l_opt orelse return error.NotFound;
         defer l.free(self.allocator);
         _ = self.store.updateLevel(id, name, level, discount, points_ratio, threshold, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
@@ -225,7 +225,7 @@ pub const ReceiverCtx = struct {
 
 /// `Receiver.handle`：识别「办卡」（开卡）与「查卡」（查积分/等级/折扣）。
 pub fn receiverHandle(ctx: ?*anyopaque, allocator: std.mem.Allocator, msg: message_mod.IncomingMessage) anyerror!?message_mod.Reply {
-    const c: *ReceiverCtx = @ptrCast(@alignCast(ctx orelse return null));
+    const c: *ReceiverCtx = @ptrCast(@alignCast(ctx orelse return null)); // audit: ignore b21 — ctx 是 wiring_services.State.member_card_ctx 的地址（main 帧常驻，注册时被回调引擎保留），非共享 map
     if (!std.mem.eql(u8, msg.msg_type, "text")) return null;
 
     if (std.mem.eql(u8, msg.content, "办卡")) {

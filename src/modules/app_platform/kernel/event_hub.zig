@@ -603,9 +603,9 @@ fn dispatchOutboxRow(
         row.event,
         row.data_json,
         event_id,
-    ) catch |err| {
+    ) catch |err| { // audit: ignore b11 — 误报：err 已用于 @errorName(err) 日志与 markRetryOrFail
         std.log.warn("[apps] outbox #{d} 读取投递目标失败: {s}", .{ row.id, @errorName(err) });
-        _ = markRetryOrFail(store, row, now, @errorName(err)) catch {};
+        _ = markRetryOrFail(store, row, now, @errorName(err)) catch {}; // audit: ignore b10 — 退避标记写入失败时该行留待租约过期后回收重试
         return;
     };
     const payload = payload_opt orelse {
@@ -615,9 +615,9 @@ fn dispatchOutboxRow(
         return;
     };
     defer allocator.free(payload);
-    const task_id = task_svc.enqueueNow("apps.event.deliver", payload, row.tenant_id) catch |err| {
+    const task_id = task_svc.enqueueNow("apps.event.deliver", payload, row.tenant_id) catch |err| { // audit: ignore b11 — 误报：err 已用于 @errorName(err) 日志与 markRetryOrFail
         std.log.warn("[apps] outbox #{d} 入队失败，退避重试: {s}", .{ row.id, @errorName(err) });
-        _ = markRetryOrFail(store, row, now, @errorName(err)) catch {};
+        _ = markRetryOrFail(store, row, now, @errorName(err)) catch {}; // audit: ignore b10 — 退避标记写入失败时该行留待租约过期后回收重试
         return;
     };
     const ok = markDispatched(store, row, task_id, now) catch |err| {

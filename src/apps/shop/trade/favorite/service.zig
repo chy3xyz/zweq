@@ -16,7 +16,7 @@ pub fn favorite(self: *ShopService, tenant_id: i64, account_id: i64, openid: []c
 }
 
 pub fn isFavorite(self: *ShopService, tenant_id: i64, openid: []const u8, product_id: i64) ShopError!bool {
-    return self.store.trade.isFavorite(tenant_id, openid, product_id) catch |db_err| return db_mod.toServiceError(db_err);
+    return self.store.trade.isFavorite(tenant_id, openid, product_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.trade.unfavorite` 的同名捕获触发启发式
 }
 
 pub fn unfavorite(self: *ShopService, id: i64) ShopError!void {

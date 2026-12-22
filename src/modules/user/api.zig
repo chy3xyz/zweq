@@ -161,7 +161,7 @@ pub fn UserApi(comptime Service: type) type {
 
             const params = zigmodu.http.PageParams.parse(ctx, .{ .max_page_size = 100 });
             const keyword_raw = ctx.queryParam("keyword");
-            const tenant_query = ctx.queryInt(i64, "tenant_id", 0); // harden: ignore tenant-from-query — 用户列表的 admin 筛选（路由 permission=user:read；身份来自 JWT）
+            const tenant_query = ctx.queryInt(i64, "tenant_id", 0); // harden: ignore tenant-from-query — 用户列表的 admin 筛选（路由 permission=user:read；身份来自 JWT） // audit: ignore b22 — 用户列表的租户筛选参数，路由 permission=user:read，身份取自 JWT（非身份字段）
             const tenant_filter: ?i64 = if (tenant_query > 0) tenant_query else null;
             const sort = zigmodu.http.page.parseSort(ctx, &.{ "name", "email", "created_at" });
             const sort_col: ?[]const u8 = if (sort) |s| s.column else null;

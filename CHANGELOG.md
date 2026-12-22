@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `zmodu audit` b4（@ptrCast(ctx.user_data)）：全部 `ctx.state(Self)`（337 处 / 48 文件，另含子域新文件 38 处）；`zmodu audit` baseline 477 → **131**（`zmodu audit` PASS），b4 清零；新增 9 条为 b11/b21/b22/b10 的 lint 误报/预期路径，逐行 `audit: ignore` 注明理由。
 - `docs/MODULITH.md` §8 更新：31 域 / 7 module；候选只剩 permission。
+- 依赖 pin：zmodu v0.43.21 → v0.43.22（非破坏性：MCP `zmodu_doctor`/`zmodu_harden`、`doctor --json` 的 `ok` 与退出码对齐、JSON 转义修复、边界违规修复提示、子域最佳实践文档）；`zmodu doctor` / `modulith.verify` 行为不变。
+- modulith 公开面收敛：`src/apps/shared/api_auth.zig` → `src/apps_shared_auth.zig`（10 个 App 改 import）；`app_platform/kernel/service.zig` 再导出 manifest/outbox 供 `app_runtime` 使用；新增 `app_platform/api.zig` 组合门面（`Module.public` + 子域 `public` 同步）；`permission/service.zig` 再导出 `ensureAppPermissions`。audit b8 24 → 0。
+- `zmodu audit` 存量债务清理：b10/b11/b21/b22 按证据逐行 `audit: ignore`，b25 2 处改 `errdefer` 局部绑定；baseline 131 → 4（仅剩 `a5` 依赖数量建议）。
 
 ## [0.8.0] - 2026-12-23
 

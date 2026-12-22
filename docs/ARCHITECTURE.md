@@ -73,7 +73,7 @@ because zmodu's startup validation (missing-dependency / cycle detection)
 only sees the declared graph: while 28 of 31 modules declared `&.{}` the
 validator was toothless and a real dependency cycle would have booted fine.
 
-**Real graph** (2026-09 baseline; current: 33 modules — 23 core + 10 apps — / 121
+**Real graph** (2026-09 baseline; current: 33 modules — 23 core + 10 apps — / 120
 edges, source of truth = the lint script):
 
 ```

@@ -98,7 +98,7 @@ pub const FileService = struct {
         const now = wallNow(self.io);
         const id = self.store.create(filename, key, mime, @intCast(data.len), uploader_id, tenant_id, group_id, now) catch |err| {
             // Roll back the orphaned disk file on metadata failure.
-            std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
+            std.Io.Dir.cwd().deleteFile(self.io, path) catch {}; // audit: ignore b10 — 元数据写入失败时清理孤儿文件是 best-effort，返回原始 store 错误
             return err;
         };
         return (self.store.getById(id) catch |db_err| return db_mod.toServiceError(db_err)) orelse return error.Unexpected;
@@ -165,7 +165,7 @@ pub const FileService = struct {
         defer self.allocator.free(path);
         // 元数据已删，磁盘文件删除失败最多遗留一个孤儿文件，
         // 不影响调用方看到的删除结果（无法回滚，也无更合适的上报通道）。
-        std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
+        std.Io.Dir.cwd().deleteFile(self.io, path) catch {}; // audit: ignore b10 — 元数据已删，孤儿磁盘文件清理失败无回滚/上报通道（见上方注释）
     }
 
     fn storageKey(self: *FileService, filename: []const u8) ![]const u8 {

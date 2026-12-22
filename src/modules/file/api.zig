@@ -129,7 +129,7 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
             const current_tenant = mw.authTenantIdOrDefault(ctx, self.default_tenant_id);
             const owner: ?i64 = if (actor.admin) null else actor.id;
             const tenant_filter: ?i64 = if (actor.admin) blk: {
-                const tid = ctx.queryInt(i64, "tenant_id", 0); // harden: ignore tenant-from-query — 仅 actor.admin 分支的跨租户筛选（身份取自 JWT）
+                const tid = ctx.queryInt(i64, "tenant_id", 0); // harden: ignore tenant-from-query — 仅 actor.admin 分支的跨租户筛选（身份取自 JWT） // audit: ignore b22 — 仅 actor.admin 分支的租户筛选参数，身份取自 JWT（非身份字段）
                 break :blk if (tid > 0) tid else null;
             } else current_tenant;
             const sort = zigmodu.http.page.parseSort(ctx, &.{ "name", "size_bytes", "created_at" });

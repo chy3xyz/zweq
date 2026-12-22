@@ -33,7 +33,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const manifest_mod = @import("../../app_platform/kernel/manifest.zig");
+const manifest_mod = @import("../../app_platform/kernel/service.zig");
 const contract = @import("bridge_contract.zig");
 const db_error = @import("../../../middleware_db_error.zig");
 
@@ -251,7 +251,7 @@ pub fn Bridge(comptime Self: type) type {
                     };
                     if (hit) |row| {
                         defer row.free(self.svc.store.allocator);
-                        ctx.setHeader("X-Idempotency-Replay", "1") catch {};
+                        ctx.setHeader("X-Idempotency-Replay", "1") catch {}; // audit: ignore b10 — 幂等回放标记头写入失败（OOM）不影响已写入的响应体
                         try ctx.ok(row.result_json);
                         return;
                     }

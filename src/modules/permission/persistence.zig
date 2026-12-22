@@ -378,7 +378,9 @@ pub const RoleStore = struct {
         for (codes.items) |c| {
             if (std.mem.eql(u8, c, code)) return;
         }
-        try codes.append(allocator, try allocator.dupe(u8, code));
+        const code_copy = try allocator.dupe(u8, code);
+        errdefer allocator.free(code_copy);
+        try codes.append(allocator, code_copy);
     }
 
     /// Effective permission codes for RBAC gate / frontend menu (CSV-ready).

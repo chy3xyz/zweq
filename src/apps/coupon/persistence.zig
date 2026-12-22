@@ -353,7 +353,7 @@ pub const CouponStore = struct {
             const issued = countIssuedOn(tx.client, coupon_id) catch |db_err| return db_mod.toServiceError(db_err);
             if (issued >= c.total) return error.OutOfStock;
         }
-        const held = countUserCouponsOn(tx.client, tenant_id, coupon_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
+        const held = countUserCouponsOn(tx.client, tenant_id, coupon_id, openid) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `createUserCouponOn` 的同名捕获触发启发式
         if (held >= c.per_user) return error.LimitReached;
 
         _ = createUserCouponOn(self.allocator, tx.client, tenant_id, account_id, openid, coupon_id, code, now_secs) catch |db_err| return db_mod.toServiceError(db_err);
