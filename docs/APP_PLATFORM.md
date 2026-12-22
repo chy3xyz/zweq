@@ -104,7 +104,7 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 - sidecar 的**进程托管**已接：`server.cmd` 起停 / 崩了重拉 / 停机清理（见 §8）。
   还缺：子进程 stdout 日志采集（当前 inherit 宿主 stdout）、重启退避上限。
 - 配置 / 健康探针 / 审计已接：见 §9。
-- manifest 已类型化并校验（`src/modules/app_platform/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
+- manifest 已类型化并校验（`src/modules/app_platform/kernel/manifest.zig`，见 §7）：register 时解析，坏 manifest → 400。
 - App 菜单已并入 `GET /api/v1/admin/nav`：只列「租户有有效订阅」的 App，按菜单 permission 过滤
   （admin 超级用户放行）；未订阅时菜单不出现。
 - 小程序：unimp 的 web-view 容器页还没加（页面是构建期生成，无法运行期加页面）。
@@ -112,7 +112,7 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 ## 7. manifest 字段（类型化 + 校验）
 
-`src/modules/app_platform/manifest.zig` 把 manifest JSON 解析成 `Manifest` 并在 register 时校验：
+`src/modules/app_platform/kernel/manifest.zig` 把 manifest JSON 解析成 `Manifest` 并在 register 时校验：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -652,7 +652,7 @@ zmodu 有的：
   多实例需要 lease 去重；event 带 `id` + `schema_version`，app 端幂等。
 - **不能**拿 event 替代 G2 的 bridge：事件是单向异步，拿不到 result（payment 要返回支付参数）。
 
-**已落地（minimal refactor）**：`src/modules/app_platform/event_hub.zig` 定义 typed
+**已落地（minimal refactor）**：`src/modules/app_platform/kernel/event_hub.zig` 定义 typed
 `HostEvent`（subscription_changed / subscription_cancelled / order_paid）；
 `main.zig` 在 `app.start()` 后 `app.eventBus(HostEvent)` 并 attach delivery
 listener，向 AppsService 注入 bus；旧 `emitEvent` 手写调用改成
@@ -773,7 +773,7 @@ outbox 行 id 是稳定 `event_id`：写进 task payload 并作为 `X-Zweq-Event
 
 ### event bus
 
-- `src/modules/app_platform/event_hub.zig`：typed `HostEvent`（subscription_changed /
+- `src/modules/app_platform/kernel/event_hub.zig`：typed `HostEvent`（subscription_changed /
   subscription_cancelled / order_paid）。
 - `main.zig` `app.start()` 后 `app.eventBus(HostEvent)` → attach listener → 注入 AppsService；
   旧 `emitEvent` 手写改成 `emitHostEvent` → `bus.publish(...)`（EventRegistry / ThreadSafeEventBus）。
@@ -1177,8 +1177,8 @@ core 模块仍住 `src/modules/`（22 个）。纯移动 + import 路径重构�
   `service.zig` / `model.zig` / `persistence.zig`；shop 仍保留 `{catalog,trade,marketing,content}/`）
   + `app.zig` = builtin App 描述符（原 `src/modules/apps/builtin/<slug>.zig`）。
 - `src/apps/types.zig`（原 `src/modules/apps/builtin/types.zig`）：`BuiltinApp` / `BuiltinModule`。
-- `src/apps_registry.zig`（原 `src/modules/app_platform/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
-- 兼容：`src/modules/app_platform/builtin.zig` 保留为 thin forwarder（再导出 `BuiltinApp` / `BuiltinModule` /
+- `src/apps_registry.zig`（原 `src/modules/app_platform/kernel/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
+- 兼容：`src/modules/app_platform/kernel/builtin.zig` 保留为 thin forwarder（再导出 `BuiltinApp` / `BuiltinModule` /
   `all` / `bySlug` / `byHostModule`），`apps.builtin.*` 的旧引用面（service.zig / app_subscription.zig /
   nav_admin.zig / middleware_metrics.zig / tests）不用改。
 
@@ -1319,7 +1319,7 @@ src/modules/app_runtime/
   lint-alloc 全过。
 ## 54. apps persistence.zig 按 concern 拆分（Ops(Store) 方法组）
 
-`src/modules/app_platform/persistence.zig` 1310 行 → 112 行 `AppsStore` 宿主 + 7 个同目录文件。每个
+`src/modules/app_platform/kernel/persistence.zig` 1310 行 → 112 行 `AppsStore` 宿主 + 7 个同目录文件。每个
 `persistence_<group>.zig` 导出 `pub fn Ops(comptime Store: type) type` 方法组（与 shop/trade 的 Ops
 模式一致）：方法里 `self: *Store`，方法体逐字搬运；宿主用 `const <group>_ops = @import(...).Ops(@This());`
 + 56 条同名 `pub const getApp = apps_ops.getApp;` 桥接，public 方法名与签名不变。
@@ -1367,12 +1367,12 @@ module 列表两者都注册。纯重构：HTTP 路由 / meta / handler / 响应
 读 manifest / service / event_hub / api_dto；app_platform 不 import app_runtime（`api_apps` / `api_market`
 只经 `self.supervisor` 字段访问注入的 supervisor 指针，宿主类型由 comptime `Mixin(Self)` 传入）。
 `event_hub.zig` 留在 app_platform：它定义 `HostEvent`，被 service（商业层）与 outbox_api（runtime，
-`@import("../app_platform/event_hub.zig")`）共用，outbox 行 SQL 也仍在 platform 的 persistence。
+`@import("../app_platform/kernel/event_hub.zig")`）共用，outbox 行 SQL 也仍在 platform 的 persistence。
 `module.zig` 的 `.dependencies`：
 
 - `app_platform` → `audit` `payment` `permission` `setting` `task`
 - `app_runtime` → `app_platform` `audit` `member` `payment` `permission` `setting` `task` `user`
-- `module` 的 `apps` → `app_platform`（它只 import `../app_platform/service.zig`）。
+- `module` 的 `apps` → `app_platform`（它只 import `../app_platform/kernel/service.zig`）。
 - `scripts/check_module_deps.py`：**33 个模块（23 core + 10 apps）/ 121 条真实依赖边**（拆分前 32 / 115：+1 模块 +6 边）。
 
 **路由挂载变更**：`AppsApi` 宿主（字段 / 41 条 `api_routes` / routes 拼接 / 47 个 handler 同名单别名）
