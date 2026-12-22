@@ -54,15 +54,15 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const fan_auth = @import("../../middleware_fan_auth.zig");
-const user_svc = @import("../user/service.zig");
-const checkin_svc = @import("../../apps/checkin/service.zig");
-const vote_svc = @import("../../apps/vote/service.zig");
-const seckill_svc = @import("../../apps/seckill/service.zig");
-const member_card_svc = @import("../../apps/member_card/service.zig");
-const distribution_svc = @import("../../apps/distribution/service.zig");
-const module_svc = @import("../module/service.zig");
-const db_error = @import("../../middleware_db_error.zig");
+const fan_auth = @import("../../../middleware_fan_auth.zig");
+const user_svc = @import("../../user/service.zig");
+const checkin_svc = @import("../../../apps/checkin/service.zig");
+const vote_svc = @import("../../../apps/vote/service.zig");
+const seckill_svc = @import("../../../apps/seckill/service.zig");
+const member_card_svc = @import("../../../apps/member_card/service.zig");
+const distribution_svc = @import("../../../apps/distribution/service.zig");
+const module_svc = @import("../../module/service.zig");
+const db_error = @import("../../../middleware_db_error.zig");
 
 const AccountReq = struct { account_id: i64 };
 const BallotReq = struct { account_id: i64, option_index: i64 };

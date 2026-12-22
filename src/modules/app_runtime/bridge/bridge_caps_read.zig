@@ -5,8 +5,8 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const manifest_mod = @import("../app_platform/manifest.zig");
-const db_error = @import("../../middleware_db_error.zig");
+const manifest_mod = @import("../../app_platform/manifest.zig");
+const db_error = @import("../../../middleware_db_error.zig");
 const types = @import("bridge_types.zig");
 const reject = @import("bridge_shared.zig").reject;
 

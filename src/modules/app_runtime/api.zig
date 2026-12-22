@@ -18,7 +18,7 @@ pub fn AppsApi(comptime Service: type) type {
         svc: *Service,
         default_tenant_id: i64,
         /// sidecar 进程托管（可选）：不注入 → start/stop/runtime 返回 503。
-        supervisor: ?*@import("supervisor.zig").Supervisor = null,
+        supervisor: ?*@import("supervisor/supervisor.zig").Supervisor = null,
         audit: ?*audit_svc.AuditService = null,
         payment: ?*payment_service.PaymentService = null,
         settings: ?*setting_store_mod.SettingStore = null,
@@ -76,12 +76,12 @@ pub fn AppsApi(comptime Service: type) type {
             .{ .method = .GET, .path = "app-webviews", .handler = http.wrapHandler(Self, webviewList), .meta = .{ .auth = .optional } },
             .{ .method = .GET, .path = "apps/{slug}/logs", .handler = http.wrapHandler(Self, logs), .meta = .{ .permission = "apps:read" } },
         };
-        pub const routes: []const http.RouteSpec(Self) = api_routes ++ @import("bridge.zig").Bridge(Self).routes ++ @import("outbox_api.zig").OutboxApi(Self).routes;
+        pub const routes: []const http.RouteSpec(Self) = api_routes ++ @import("bridge/bridge.zig").Bridge(Self).routes ++ @import("outbox/outbox_api.zig").OutboxApi(Self).routes;
         pub fn init(svc: *Service, default_tenant_id: i64) Self {
             return .{ .svc = svc, .default_tenant_id = default_tenant_id };
         }
 
-        pub fn withSupervisor(self: *Self, sup: *@import("supervisor.zig").Supervisor) void {
+        pub fn withSupervisor(self: *Self, sup: *@import("supervisor/supervisor.zig").Supervisor) void {
             self.supervisor = sup;
         }
 
@@ -108,7 +108,7 @@ pub fn AppsApi(comptime Service: type) type {
         const h_market = @import("../app_platform/api_market.zig").Mixin(Self);
         const h_modules = @import("../app_platform/api_modules.zig").Mixin(Self);
         const h_plans = @import("../app_platform/api_plans.zig").Mixin(Self);
-        const h_runtime = @import("api_runtime.zig").Mixin(Self);
+        const h_runtime = @import("runtime/api_runtime.zig").Mixin(Self);
         const h_orders = @import("../app_platform/api_orders.zig").Mixin(Self);
 
         pub const auditDo = h_shared.auditDo;

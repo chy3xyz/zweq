@@ -50,15 +50,15 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const fan_auth = @import("../../middleware_fan_auth.zig");
-const user_svc = @import("../user/service.zig");
-const member_persist = @import("../member/service.zig");
-const points_svc = @import("../../apps/points/service.zig");
-const coupon_svc = @import("../../apps/coupon/service.zig");
-const lucky_draw_svc = @import("../../apps/lucky_draw/service.zig");
-const module_svc = @import("../module/service.zig");
-const payment_service = @import("../payment/service.zig");
-const db_error = @import("../../middleware_db_error.zig");
+const fan_auth = @import("../../../middleware_fan_auth.zig");
+const user_svc = @import("../../user/service.zig");
+const member_persist = @import("../../member/service.zig");
+const points_svc = @import("../../../apps/points/service.zig");
+const coupon_svc = @import("../../../apps/coupon/service.zig");
+const lucky_draw_svc = @import("../../../apps/lucky_draw/service.zig");
+const module_svc = @import("../../module/service.zig");
+const payment_service = @import("../../payment/service.zig");
+const db_error = @import("../../../middleware_db_error.zig");
 
 const FanProfileDto = struct {
     openid: []const u8,

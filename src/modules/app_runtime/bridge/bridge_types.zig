@@ -7,9 +7,9 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const task_service_mod = @import("../task/service.zig");
-const user_service_mod = @import("../user/service.zig");
-const fan_store_mod = @import("../member/service.zig");
+const task_service_mod = @import("../../task/service.zig");
+const user_service_mod = @import("../../user/service.zig");
+const fan_store_mod = @import("../../member/service.zig");
 
 pub const MAX_TASK_PAYLOAD_BYTES: usize = 4096;
 pub const MAX_TASK_DELAY_SECONDS: i64 = 7 * 24 * 3600;
