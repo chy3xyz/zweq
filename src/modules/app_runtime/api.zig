@@ -10,7 +10,7 @@ const url_guard = @import("../../http/url_guard.zig");
 const payment_service = @import("../payment/service.zig");
 const setting_store_mod = @import("../setting/service.zig");
 const permission_persist = @import("../permission/service.zig");
-const service = @import("../app_platform/service.zig");
+const service = @import("../app_platform/kernel/service.zig");
 
 pub fn AppsApi(comptime Service: type) type {
     return struct {
@@ -103,13 +103,13 @@ pub fn AppsApi(comptime Service: type) type {
         }
 
         // ── 处理函数按资源组混入（正文见 api_<group>.zig）──────────
-        const h_shared = @import("../app_platform/api_shared.zig").Mixin(Self);
-        const h_apps = @import("../app_platform/api_apps.zig").Mixin(Self);
-        const h_market = @import("../app_platform/api_market.zig").Mixin(Self);
-        const h_modules = @import("../app_platform/api_modules.zig").Mixin(Self);
-        const h_plans = @import("../app_platform/api_plans.zig").Mixin(Self);
+        const h_shared = @import("../app_platform/kernel/api_shared.zig").Mixin(Self);
+        const h_apps = @import("../app_platform/apps/api_apps.zig").Mixin(Self);
+        const h_market = @import("../app_platform/market/api_market.zig").Mixin(Self);
+        const h_modules = @import("../app_platform/modules/api_modules.zig").Mixin(Self);
+        const h_plans = @import("../app_platform/plans/api_plans.zig").Mixin(Self);
         const h_runtime = @import("runtime/api_runtime.zig").Mixin(Self);
-        const h_orders = @import("../app_platform/api_orders.zig").Mixin(Self);
+        const h_orders = @import("../app_platform/orders/api_orders.zig").Mixin(Self);
 
         pub const auditDo = h_shared.auditDo;
         pub const tenantScope = h_shared.tenantScope;

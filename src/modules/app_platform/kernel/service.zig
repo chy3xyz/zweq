@@ -6,9 +6,9 @@ const zent = @import("zent");
 const persist = @import("persistence.zig");
 const manifest_mod = @import("manifest.zig");
 const builtin = @import("builtin.zig");
-const db_mod = @import("../../db.zig");
-const schema = @import("../../schema.zig");
-const task_service = @import("../task/service.zig");
+const db_mod = @import("../../../db.zig");
+const schema = @import("../../../schema.zig");
+const task_service = @import("../../task/service.zig");
 const installer = @import("installer.zig");
 const event_hub = @import("event_hub.zig");
 

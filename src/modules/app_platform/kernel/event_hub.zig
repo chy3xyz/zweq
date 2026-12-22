@@ -23,7 +23,7 @@ const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const manifest_mod = @import("manifest.zig");
 const app_service = @import("service.zig");
-const task_service = @import("../task/service.zig");
+const task_service = @import("../../task/service.zig");
 const crud = zent.crud_helpers;
 
 /// 宿主领域事件（typed 值类型，只带 id / 事实，不带数据库对象或指针）。

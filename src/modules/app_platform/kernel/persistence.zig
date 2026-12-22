@@ -7,7 +7,7 @@
 const std = @import("std");
 const zent = @import("zent");
 const model = @import("model.zig");
-const schema = @import("../../schema.zig");
+const schema = @import("../../../schema.zig");
 const rows = @import("persistence_rows.zig");
 
 const graph = zent.codegen.graph.buildGraph(&.{ model.App, model.AppPlan, model.AppSubscription, model.AppReceipt, model.AppConfig, model.AppOrder, model.AppMigration, model.AppMarketItem, model.AppMarketRating, model.AppModuleState, model.AppEventOutbox, model.AppBridgeIdempotency });

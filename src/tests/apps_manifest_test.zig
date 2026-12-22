@@ -43,7 +43,7 @@ test "apps: register 校验 manifest（坏 manifest → InvalidManifest）" {
 }
 
 test "apps: package 条目名安全校验 + SQL 迁移拆分" {
-    const pkg = @import("../modules/app_platform/package.zig");
+    const pkg = @import("../modules/app_platform/kernel/package.zig");
     try std.testing.expect(pkg.isSafeEntryName("manifest.json"));
     try std.testing.expect(pkg.isSafeEntryName("migrations/001_init.sql"));
     try std.testing.expect(!pkg.isSafeEntryName("../evil.txt"));
@@ -61,7 +61,7 @@ test "apps: package 条目名安全校验 + SQL 迁移拆分" {
 }
 
 test "apps: package.compareVersions" {
-    const pkg = @import("../modules/app_platform/package.zig");
+    const pkg = @import("../modules/app_platform/kernel/package.zig");
     try std.testing.expectEqual(@as(i32, 0), pkg.compareVersions("1.0.0", "1.0"));
     try std.testing.expectEqual(@as(i32, -1), pkg.compareVersions("1.0.0", "1.2.0"));
     try std.testing.expectEqual(@as(i32, 1), pkg.compareVersions("2.0.0", "1.9.9"));

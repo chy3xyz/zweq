@@ -34,7 +34,7 @@ const coupon_model = @import("apps/coupon/model.zig");
 const lucky_draw_model = @import("apps/lucky_draw/model.zig");
 const menu_model = @import("modules/menu/model.zig");
 const points_model = @import("apps/points/model.zig");
-const apps_model = @import("modules/app_platform/model.zig");
+const apps_model = @import("modules/app_platform/kernel/model.zig");
 
 // zent's `buildGraph` comptime edge-resolution has a per-call branch quota;
 // keeping the graph small avoids it, so the app schema and each domain

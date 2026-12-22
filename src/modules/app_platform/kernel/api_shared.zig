@@ -3,11 +3,11 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware_auth.zig");
-const audit_svc = @import("../audit/service.zig");
+const mw = @import("../../../middleware_auth.zig");
+const audit_svc = @import("../../audit/service.zig");
 const manifest_mod = @import("manifest.zig");
-const url_guard = @import("../../http/url_guard.zig");
-const payment_service = @import("../payment/service.zig");
+const url_guard = @import("../../../http/url_guard.zig");
+const payment_service = @import("../../payment/service.zig");
 const service = @import("service.zig");
 const market_dto = @import("market_dto.zig");
 const api_dto = @import("api_dto.zig");
@@ -40,7 +40,7 @@ pub fn Mixin(comptime ApiT: type) type {
                 error.AlreadySubscribed => try ctx.sendErrorResponse(409, 409, "已有有效订阅"),
                 error.NoTrial => try ctx.sendErrorResponse(400, 400, "该 App 未提供试用"),
                 else => {
-                    const db_error = @import("../../middleware_db_error.zig");
+                    const db_error = @import("../../../middleware_db_error.zig");
                     try db_error.sendDbError(ctx, err);
                 },
             }

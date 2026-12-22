@@ -33,7 +33,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const manifest_mod = @import("../../app_platform/manifest.zig");
+const manifest_mod = @import("../../app_platform/kernel/manifest.zig");
 const contract = @import("bridge_contract.zig");
 const db_error = @import("../../../middleware_db_error.zig");
 

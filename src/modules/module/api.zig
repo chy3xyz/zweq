@@ -8,7 +8,7 @@ const user_svc = @import("../user/service.zig");
 const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
-const apps_service = @import("../app_platform/service.zig");
+const apps_service = @import("../app_platform/kernel/service.zig");
 const admin_nav = @import("../../nav_admin.zig");
 const db_error = @import("../../middleware_db_error.zig");
 
