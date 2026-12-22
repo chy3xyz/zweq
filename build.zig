@@ -112,6 +112,12 @@ pub fn build(b: *std.Build) void {
     const lint_deps = b.step("lint-deps", "Fail if a module.zig dependencies field does not match real cross-module imports");
     lint_deps.dependOn(&deps_check.step);
 
+    // modulith 子域边界门禁：src/apps/<app>/domains.json 的 domains / public / allowed / schemas
+    // 声明必须与真实 import 图、Schema() 归属一致（shop 的 catalog/content/marketing/trade.*）。
+    const domains_check = b.addSystemCommand(&.{ "python3", "scripts/check_domain_deps.py", "src" });
+    const lint_domains = b.step("lint-domains", "Fail if src/apps/<app>/domains.json subdomain boundaries or schema ownership are violated");
+    lint_domains.dependOn(&domains_check.step);
+
     // 格式门禁：任一 src/**/*.zig 不符合 zig fmt 即失败（提交前先 `zig fmt src`）。
     const fmt_check = b.addSystemCommand(&.{ b.graph.zig_exe, "fmt", "--check", "src" });
     const lint_fmt = b.step("lint-fmt", "Fail if any src/**/*.zig is not zig-fmt clean");

@@ -24,6 +24,7 @@
 | 文件大小 | `zig build lint-size` | 单文件 >1800 行（可读性与 review 成本） |
 | 分配器归属 | `zig build lint-alloc` + `python3 scripts/check_alloc_owner.py --selftest` | 「用 arena 释放长期分配器对象」这类 no-op 泄漏；selftest 保证 lint 自己没瞎 |
 | 模块依赖 | `zig build lint-deps` | `module.zig` 声明的依赖与真实 import 不一致（隐式耦合） |
+| 子域边界（modulith） | `zig build lint-domains`（`scripts/check_domain_deps.py`） | `src/apps/shop/domains.json` 的子域边界：跨域 import 是否声明 + 只走 public 文件、allowed 环、schema 归属唯一、未登记目录 |
 | 格式化 | `zig build lint-fmt` | 未 `zig fmt` 的文件 |
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |

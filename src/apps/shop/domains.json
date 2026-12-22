@@ -1,0 +1,138 @@
+{
+  "app": "shop",
+  "schema_version": 1,
+  "about": "shop 子域边界（modulith）：子域 = 蕴含一个内聚业务能力的目录（catalog/content/marketing/trade.<sub>）。由 scripts/check_domain_deps.py 强制；语义与新增域流程见 docs/MODULITH.md。",
+  "aggregate_dirs": [
+    "",
+    "trade"
+  ],
+  "domains": [
+    {
+      "name": "catalog",
+      "path": "catalog",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopCategory",
+        "ShopProduct",
+        "ShopProductSku"
+      ]
+    },
+    {
+      "name": "content",
+      "path": "content",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopOutlet",
+        "ShopArticle",
+        "ShopWebhook"
+      ]
+    },
+    {
+      "name": "marketing",
+      "path": "marketing",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopBalancePlan",
+        "ShopGroupon",
+        "ShopGrouponTeam",
+        "ShopInviteGift",
+        "ShopInviteRecord"
+      ]
+    },
+    {
+      "name": "trade.cart",
+      "path": "trade/cart",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopCart"
+      ]
+    },
+    {
+      "name": "trade.address",
+      "path": "trade/address",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopAddress"
+      ]
+    },
+    {
+      "name": "trade.order",
+      "path": "trade/order",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopOrder",
+        "ShopOrderProduct",
+        "ShopPickupGuard"
+      ]
+    },
+    {
+      "name": "trade.refund",
+      "path": "trade/refund",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopRefund"
+      ]
+    },
+    {
+      "name": "trade.comment",
+      "path": "trade/comment",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopComment"
+      ]
+    },
+    {
+      "name": "trade.favorite",
+      "path": "trade/favorite",
+      "public": [
+        "service.zig",
+        "api.zig",
+        "model.zig"
+      ],
+      "allowed": [],
+      "schemas": [
+        "ShopFavorite"
+      ]
+    }
+  ]
+}
