@@ -35,7 +35,7 @@ test {
     _ = @import("tests/apps_manifest_test.zig");
     _ = @import("tests/apps_bridge_test.zig");
     _ = @import("tests/apps_events_test.zig");
-    _ = @import("middleware/metrics.zig");
+    _ = @import("middleware_metrics.zig");
     _ = @import("modules/user/api.zig");
     _ = @import("tests/modulith_test.zig");
 }

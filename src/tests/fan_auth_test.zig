@@ -25,8 +25,8 @@ const mw_rate = @import("common.zig").mw_rate;
 const all_infos = @import("common.zig").all_infos;
 const openMemory = @import("common.zig").openMemory;
 const app_bff = @import("../modules/app_bff/root.zig");
-const catalog_permissions = @import("../middleware/catalog_permissions.zig");
-const mw_auth = @import("../middleware/auth.zig");
+const catalog_permissions = @import("../middleware_catalog_permissions.zig");
+const mw_auth = @import("../middleware_auth.zig");
 
 test "fan 声明式鉴权：.jwt 401 / .optional 公开 / RBAC 不拦 fan / 限流按 openid" {
     const allocator = std.testing.allocator;

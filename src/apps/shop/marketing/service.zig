@@ -3,12 +3,12 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("../persistence.zig");
-const schema = @import("../../core.zig").schema;
+const schema = @import("../../../apps_core.zig").schema;
 const crud = zent.crud_helpers;
 const coupon_service = @import("../../coupon/service.zig");
-const member_persist = @import("../../core.zig").member.persistence;
-const task_service = @import("../../core.zig").task.service;
-const db_mod = @import("../../core.zig").db;
+const member_persist = @import("../../../apps_core.zig").member.persistence;
+const task_service = @import("../../../apps_core.zig").task.service;
+const db_mod = @import("../../../apps_core.zig").db;
 const host = @import("../service.zig");
 
 // 宿主符号沿用原名（方法正文逐字搬运、零改动）。
@@ -68,7 +68,7 @@ pub fn rechargePlan(self: *ShopService, tenant_id: i64, account_id: i64, openid:
             const fan_opt = fs.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
             const fan = fan_opt orelse return error.NotFound;
             defer fan.free(self.allocator);
-            const pay_mod = @import("../../core.zig").payment.service;
+            const pay_mod = @import("../../../apps_core.zig").payment.service;
             const psvc: *pay_mod.PaymentService = @ptrCast(@alignCast(ps));
             const now_secs = self.now();
             const amount = std.fmt.parseInt(i64, plan.amount, 10) catch |db_err| return db_mod.toServiceError(db_err);

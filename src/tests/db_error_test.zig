@@ -4,7 +4,7 @@
 const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
 const db_mod = @import("common.zig").db_mod;
-const db_error = @import("../middleware/db_error.zig");
+const db_error = @import("../middleware_db_error.zig");
 const http = zigmodu.http;
 
 test "db_error: 分类映射（zent 0.99.5 六类）" {

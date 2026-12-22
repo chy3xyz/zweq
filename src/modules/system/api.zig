@@ -3,13 +3,13 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware/auth.zig");
+const mw = @import("../../middleware_auth.zig");
 const user_svc = @import("../user/service.zig");
-const user_persist = @import("../user/persistence.zig");
-const task_persist = @import("../task/persistence.zig");
-const file_persist = @import("../file/persistence.zig");
-const notify_persist = @import("../notify/persistence.zig");
-const tenant_persist = @import("../tenant/persistence.zig");
+const user_persist = @import("../user/service.zig");
+const task_persist = @import("../task/service.zig");
+const file_persist = @import("../file/service.zig");
+const notify_persist = @import("../notify/service.zig");
+const tenant_persist = @import("../tenant/service.zig");
 
 pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
     return struct {

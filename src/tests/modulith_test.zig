@@ -4,16 +4,16 @@
 //!   - 子域类（domain-* / undeclared-domain-dir / schema-*）→ 必须为 0（本测试硬断言）；
 //!   - 其余（shared-private-file / module-private-file）是 zmodu 0.43.20 新增的
 //!     跨模块公开面体检，当前仓库存量登记在这里的 baseline（只允许往下走）：
-//!     见 docs/MODULITH.md §6。每修一条改小 baseline；不允许它变大。
+//!     zmodu 0.43.20 首次体检 197 条 → 本轮清理至 **0**（shared 111 + module-private 55）。
 //!
 //! `zig build test` 即运行本测试；CI 同跑。
 
 const std = @import("std");
 const zmodu = @import("zmodu");
 
-/// zmodu 0.43.20「跨模块公开面」体检的已知存量（shared/moudle private）。
-/// 2026-12-22 适配时：166（shared-private-file 111 + module-private-file 55）。
-const known_other_blocking: usize = 166;
+/// zmodu 0.43.20「跨模块公开面」体检的已知存量。
+/// 2026-12-22 清理完成：0（曾是 197 → 166 → 0）。不允许回归。
+const known_other_blocking: usize = 0;
 
 fn isSubdomainKind(kind: []const u8) bool {
     return std.mem.startsWith(u8, kind, "domain-") or
@@ -40,6 +40,6 @@ test "modulith: zmodu.modulith.verify — subdomain boundaries clean (native Mod
         }
     }
     try std.testing.expectEqual(@as(usize, 0), subdomain_findings);
-    try std.testing.expect(other_blocking <= known_other_blocking);
+    try std.testing.expectEqual(known_other_blocking, other_blocking);
     std.debug.print("modulith: {d} modules, subdomain findings=0, known other blocking={d}\n", .{ report.modules.len, other_blocking });
 }

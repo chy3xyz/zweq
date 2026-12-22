@@ -6,7 +6,7 @@ const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
-const app_subscription = @import("../middleware/app_subscription.zig");
+const app_subscription = @import("../middleware_app_subscription.zig");
 
 var reached = false;
 

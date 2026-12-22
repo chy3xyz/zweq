@@ -3,9 +3,9 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware/auth.zig");
+const mw = @import("../../middleware_auth.zig");
 const service = @import("service.zig");
-const db_error = @import("../../middleware/db_error.zig");
+const db_error = @import("../../middleware_db_error.zig");
 
 const TemplateDto = struct {
     code: []const u8,

@@ -52,7 +52,7 @@ apps/
     └── …            # same five-file shape as modules/<domain>/
 ```
 
-App code reaches core only through `apps/core.zig` (module roots `user`/`audit`/`member`/… plus
+App code reaches core only through `apps_core.zig` (module roots `user`/`audit`/`member`/… plus
 `db`, `schema`, `middleware`, `http`, `services`); App → sibling App stays a relative import
 (`../coupon/service.zig`). `scripts/check_module_deps.py` scans both roots and resolves facade
 imports into module dependencies. `src/apps/README.md` has the full rules.

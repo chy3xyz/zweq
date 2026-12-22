@@ -7,9 +7,9 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
-const message_mod = @import("../core.zig").message.service;
-const module_mod = @import("../core.zig").module.service;
-const db_mod = @import("../core.zig").db;
+const message_mod = @import("../../apps_core.zig").message.service;
+const module_mod = @import("../../apps_core.zig").module.service;
+const db_mod = @import("../../apps_core.zig").db;
 
 pub const CheckinRecordRow = persist.CheckinRecordRow;
 pub const CheckinListResult = persist.CheckinListResult;

@@ -4,9 +4,9 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
-const wechat_log = @import("../core.zig").services.wechat_log;
-const account_mod = @import("../core.zig").account.service;
-const db_mod = @import("../core.zig").db;
+const wechat_log = @import("../../apps_core.zig").services.wechat_log;
+const account_mod = @import("../../apps_core.zig").account.service;
+const db_mod = @import("../../apps_core.zig").db;
 
 pub const MaterialNewsRow = persist.MaterialNewsRow;
 pub const MaterialNewsListResult = persist.MaterialNewsListResult;

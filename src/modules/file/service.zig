@@ -3,6 +3,10 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+
+/// 跨模块公开面（zmodu Module.public）：其他模块只借用 Store 的**类型**（DI 字段），
+/// 不直接调 persistence；查询/写仍走本模块的 service 方法。
+pub const FileStore = persist.FileStore;
 const db_mod = @import("../../db.zig");
 
 pub const FileRow = persist.FileRow;

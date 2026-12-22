@@ -3,7 +3,7 @@
 const std = @import("std");
 const zent = @import("zent");
 const model = @import("model.zig");
-const schema = @import("../core.zig").schema;
+const schema = @import("../../apps_core.zig").schema;
 
 const graph = zent.codegen.graph.buildGraph(&.{ model.MaterialNews, model.MaterialFile });
 pub const infos = graph.types;

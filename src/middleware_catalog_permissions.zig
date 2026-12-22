@@ -6,9 +6,9 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const permission = @import("../modules/permission/root.zig");
-const db_mod = @import("../db.zig");
-const permission_cache = @import("permission_cache.zig");
+const permission = @import("modules/permission/root.zig");
+const db_mod = @import("db.zig");
+const permission_cache = @import("middleware_permission_cache.zig");
 
 var g_store: ?*permission.persistence.RoleStore = null;
 

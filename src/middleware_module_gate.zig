@@ -14,8 +14,8 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const module_root = @import("../modules/module/root.zig");
-const auth_mw = @import("auth.zig");
+const module_root = @import("modules/module/root.zig");
+const auth_mw = @import("middleware_auth.zig");
 
 const State = struct {
     var slot: ?*zigmodu.http.CatalogSlot = null;

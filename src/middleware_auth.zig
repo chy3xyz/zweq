@@ -8,7 +8,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const user_persist = @import("../modules/user/persistence.zig");
+const user_persist = @import("modules/user/persistence.zig");
 
 /// Context attribute names set by zigmodu's built-in JWT middleware
 /// (`verifyJwtLoadPermsAndNext` in `api/Middleware.zig`).

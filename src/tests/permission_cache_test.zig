@@ -3,8 +3,8 @@
 const std = @import("common.zig").std;
 const permission = @import("common.zig").permission;
 const openMemory = @import("common.zig").openMemory;
-const catalog_permissions = @import("../middleware/catalog_permissions.zig");
-const permission_cache = @import("../middleware/permission_cache.zig");
+const catalog_permissions = @import("../middleware_catalog_permissions.zig");
+const permission_cache = @import("../middleware_permission_cache.zig");
 
 test "permission cache: hit per user, invalidated on role change" {
     const allocator = std.testing.allocator;

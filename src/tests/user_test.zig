@@ -222,7 +222,7 @@ test "session revocation: token_version bump invalidates old JWTs" {
     defer router.deinit();
     var v1 = router.scope("/api/v1");
     var guarded = try v1.use(zigmodu.http.http_middleware.jwtAuthWithSecurity(&sec.module));
-    guarded = try guarded.use(@import("../middleware/auth.zig").tokenVersionGuard(&sec, &store));
+    guarded = try guarded.use(@import("../middleware_auth.zig").tokenVersionGuard(&sec, &store));
     try guarded.get("whoami", Whoami.h, null);
 
     var uid_buf: [32]u8 = undefined;

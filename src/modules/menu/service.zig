@@ -10,7 +10,7 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
-const wechat_log = @import("../../services/wechat_log.zig");
+const wechat_log = @import("../../services_wechat_log.zig");
 const account_mod = @import("../account/service.zig");
 const db_mod = @import("../../db.zig");
 

@@ -26,7 +26,7 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
    详见 docs/APP_PLATFORM.md §56；`python3 scripts/new_app.py --selftest` 可自测脚手架（含 anchor canary）。
 1. **代码**：`src/apps/<slug>/`（zmodu module；`module.zig` info.name + `api.zig` routes 的
    `.module`/`module_name` = 上面约定的 host_module）。多 app-module 的按子域分目录（见 shop）。
-   App → core 引用走门面 `src/apps/core.zig`：`@import("../core.zig").user.service`（域内深一级文件
+   App → core 引用走门面 `src/apps_core.zig`：`@import("../core.zig").user.service`（域内深一级文件
    用 `../../core.zig`）；App → 兄弟 App 仍相对路径（`../coupon/service.zig`）。详见 `src/apps/README.md`。
    鉴权/审计辅助统一用 `src/apps/shared/api_auth.zig`（`setAuditActor` / `requireAdmin` / `tenantScope` /
    `cOpenid` 的 comptime 泛型版）：`@import("../shared/api_auth.zig")` 并在 `api.zig` 保留同名薄包裹
@@ -46,7 +46,7 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
    };
    ```
 
-   然后在 `src/apps/registry.zig` 的 `all` 里加上 `coupon.app`。
+   然后在 `src/apps_registry.zig` 的 `all` 里加上 `coupon.app`。
 4. **不变量**：`zig build test`（builtin 里 uniqueness 检查）+ `python3 scripts/check_builtin_apps.py`
    （route catalog ↔ registry；CI 也跑）。它会检查 slug==目录名、host_module 唯一、
    host_module 能在 `api.zig` 路由里找到、api.zig 的 `.module` 字面量都有主人。
@@ -67,6 +67,6 @@ zweq 的平台内置 App 是「**编译进宿主的 zmodu module + App 描述符
 shop(content,catalog,trade,marketing) · coupon · member_card · seckill · lucky_draw · checkin ·
 vote · points · distribution · material
 
-订阅 gate: `src/middleware/app_subscription.zig`（402 = 未订阅；403 = 当前套餐未包含该模块，plan.modules 授权）；
+订阅 gate: `src/middleware_app_subscription.zig`（402 = 未订阅；403 = 当前套餐未包含该模块，plan.modules 授权）；
 module 启停: module gate（`module` 服务的 module 表，key = host_module）。
 访问日志：`request_log.zig` 的 JSON 行带 `app` 字段（gate 里 setAttr）。

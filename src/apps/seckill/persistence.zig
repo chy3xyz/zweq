@@ -4,7 +4,7 @@ const std = @import("std");
 const zent = @import("zent");
 const crud = zent.crud_helpers;
 const model = @import("model.zig");
-const schema = @import("../core.zig").schema;
+const schema = @import("../../apps_core.zig").schema;
 
 const graph = zent.codegen.graph.buildGraph(&.{ model.SeckillActivity, model.SeckillOrder });
 pub const infos = graph.types;

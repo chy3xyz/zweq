@@ -1,7 +1,7 @@
 //! 交易域 · 商品评价子域服务：评价 / 已评价明细 / 按商品列表。
 
 const std = @import("std");
-const db_mod = @import("../../../core.zig").db;
+const db_mod = @import("../../../../apps_core.zig").db;
 const host = @import("../../service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;

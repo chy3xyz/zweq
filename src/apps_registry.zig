@@ -10,17 +10,17 @@
 //! 合法性由 `test` 与 `scripts/check_builtin_apps.py`（route catalog ↔ registry）守住。
 
 const std = @import("std");
-const types = @import("types.zig");
-const shop = @import("shop/app.zig");
-const coupon = @import("coupon/app.zig");
-const member_card = @import("member_card/app.zig");
-const seckill = @import("seckill/app.zig");
-const lucky_draw = @import("lucky_draw/app.zig");
-const checkin = @import("checkin/app.zig");
-const vote = @import("vote/app.zig");
-const points = @import("points/app.zig");
-const distribution = @import("distribution/app.zig");
-const material = @import("material/app.zig");
+const types = @import("apps/types.zig");
+const shop = @import("apps/shop/app.zig");
+const coupon = @import("apps/coupon/app.zig");
+const member_card = @import("apps/member_card/app.zig");
+const seckill = @import("apps/seckill/app.zig");
+const lucky_draw = @import("apps/lucky_draw/app.zig");
+const checkin = @import("apps/checkin/app.zig");
+const vote = @import("apps/vote/app.zig");
+const points = @import("apps/points/app.zig");
+const distribution = @import("apps/distribution/app.zig");
+const material = @import("apps/material/app.zig");
 
 pub const BuiltinApp = types.BuiltinApp;
 pub const BuiltinModule = types.BuiltinModule;

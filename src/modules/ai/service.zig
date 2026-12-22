@@ -10,10 +10,10 @@ const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
 
 const ai = zigmodu.ai;
-const user_persist = @import("../user/persistence.zig");
-const task_persist = @import("../task/persistence.zig");
-const audit_persist = @import("../audit/persistence.zig");
-const tenant_persist = @import("../tenant/persistence.zig");
+const user_persist = @import("../user/service.zig");
+const task_persist = @import("../task/service.zig");
+const audit_persist = @import("../audit/service.zig");
+const tenant_persist = @import("../tenant/service.zig");
 const notify_svc_mod = @import("../notify/service.zig");
 
 pub const ProviderRow = persist.ProviderRow;

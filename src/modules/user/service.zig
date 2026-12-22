@@ -4,6 +4,10 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
+
+/// 跨模块公开面（zmodu Module.public）：其他模块只借用 Store 的**类型**（DI 字段），
+/// 不直接调 persistence；查询/写仍走本模块的 service 方法。
+pub const UserStore = persist.UserStore;
 const db_mod = @import("../../db.zig");
 
 pub const UserRow = persist.UserRow;
@@ -249,7 +253,7 @@ pub const UserService = struct {
         const now = zigmodu.time.wallClockSeconds(self.io);
         try self.store.setAdmin(id, admin, now);
         // admin 会在 collectPermissionCodes 里折算成 "admin" 权限码 → 清权限缓存。
-        @import("../../middleware/permission_cache.zig").invalidate();
+        @import("../../middleware_permission_cache.zig").invalidate();
     }
 
     pub fn setPassword(self: *UserService, id: i64, password: []const u8) !void {

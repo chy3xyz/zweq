@@ -1,7 +1,7 @@
 //! 交易域 · 订单子域读服务：订单 / 明细 / 汇总 / 概览 / 统计。
 
 const std = @import("std");
-const db_mod = @import("../../../core.zig").db;
+const db_mod = @import("../../../../apps_core.zig").db;
 const host = @import("../../service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;

@@ -8,12 +8,12 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const scheduled = @import("../scheduled.zig");
-const user = @import("../modules/user/root.zig");
-const notify = @import("../modules/notify/root.zig");
-const audit = @import("../modules/audit/root.zig");
-const app_platform = @import("../modules/app_platform/root.zig");
-const app_runtime = @import("../modules/app_runtime/root.zig");
+const scheduled = @import("scheduled.zig");
+const user = @import("modules/user/root.zig");
+const notify = @import("modules/notify/root.zig");
+const audit = @import("modules/audit/root.zig");
+const app_platform = @import("modules/app_platform/root.zig");
+const app_runtime = @import("modules/app_runtime/root.zig");
 
 /// Shared state for scheduled housekeeping jobs (single background thread —
 /// zent's SQLite driver is a single connection).

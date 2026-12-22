@@ -5,7 +5,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const db = @import("../db.zig");
+const db = @import("db.zig");
 
 pub fn leaseScope() http.Middleware {
     return .{ .func = leaseScopeFn };

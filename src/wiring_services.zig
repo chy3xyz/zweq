@@ -10,42 +10,42 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
-const mw = @import("../middleware/auth.zig");
-const catalog_permissions = @import("../middleware/catalog_permissions.zig");
-const permission_seed = @import("../modules/permission/seed.zig");
-const mail = @import("../services/mail.zig");
-const cache_svc = @import("../services/cache.zig");
-const services = @import("../services/wire.zig");
-const user = @import("../modules/user/root.zig");
-const task = @import("../modules/task/root.zig");
-const file = @import("../modules/file/root.zig");
-const notify = @import("../modules/notify/root.zig");
-const tenant = @import("../modules/tenant/root.zig");
-const account = @import("../modules/account/root.zig");
-const permission = @import("../modules/permission/root.zig");
-const setting = @import("../modules/setting/root.zig");
-const rule = @import("../modules/rule/root.zig");
-const member = @import("../modules/member/root.zig");
-const message = @import("../modules/message/root.zig");
-const appmod = @import("../modules/module/root.zig");
-const payment = @import("../modules/payment/root.zig");
-const cloud = @import("../modules/cloud/root.zig");
-const material = @import("../apps/material/root.zig");
-const checkin = @import("../apps/checkin/root.zig");
-const lucky_draw = @import("../apps/lucky_draw/root.zig");
-const coupon = @import("../apps/coupon/root.zig");
-const vote = @import("../apps/vote/root.zig");
-const seckill = @import("../apps/seckill/root.zig");
-const member_card = @import("../apps/member_card/root.zig");
-const distribution = @import("../apps/distribution/root.zig");
-const shop = @import("../apps/shop/root.zig");
-const menu = @import("../modules/menu/root.zig");
-const points = @import("../apps/points/root.zig");
-const audit = @import("../modules/audit/root.zig");
-const mail_template = @import("../modules/mail_template/root.zig");
-const ai = @import("../modules/ai/root.zig");
-const app_platform = @import("../modules/app_platform/root.zig");
-const app_runtime = @import("../modules/app_runtime/root.zig");
+const mw = @import("middleware_auth.zig");
+const catalog_permissions = @import("middleware_catalog_permissions.zig");
+const permission_seed = @import("modules/permission/seed.zig");
+const mail = @import("services_mail.zig");
+const cache_svc = @import("services_cache.zig");
+const services = @import("services_wire.zig");
+const user = @import("modules/user/root.zig");
+const task = @import("modules/task/root.zig");
+const file = @import("modules/file/root.zig");
+const notify = @import("modules/notify/root.zig");
+const tenant = @import("modules/tenant/root.zig");
+const account = @import("modules/account/root.zig");
+const permission = @import("modules/permission/root.zig");
+const setting = @import("modules/setting/root.zig");
+const rule = @import("modules/rule/root.zig");
+const member = @import("modules/member/root.zig");
+const message = @import("modules/message/root.zig");
+const appmod = @import("modules/module/root.zig");
+const payment = @import("modules/payment/root.zig");
+const cloud = @import("modules/cloud/root.zig");
+const material = @import("apps/material/root.zig");
+const checkin = @import("apps/checkin/root.zig");
+const lucky_draw = @import("apps/lucky_draw/root.zig");
+const coupon = @import("apps/coupon/root.zig");
+const vote = @import("apps/vote/root.zig");
+const seckill = @import("apps/seckill/root.zig");
+const member_card = @import("apps/member_card/root.zig");
+const distribution = @import("apps/distribution/root.zig");
+const shop = @import("apps/shop/root.zig");
+const menu = @import("modules/menu/root.zig");
+const points = @import("apps/points/root.zig");
+const audit = @import("modules/audit/root.zig");
+const mail_template = @import("modules/mail_template/root.zig");
+const ai = @import("modules/ai/root.zig");
+const app_platform = @import("modules/app_platform/root.zig");
+const app_runtime = @import("modules/app_runtime/root.zig");
 
 pub const State = struct {
     store: user.persistence.UserStore,
@@ -187,7 +187,7 @@ pub const State = struct {
         self.account_svc = account.service.AccountService.init(allocator, io, &self.account_store);
         self.role_store = permission.persistence.RoleStore.init(allocator, deps.store_env.client);
         catalog_permissions.init(&self.role_store);
-        @import("../middleware/permission_cache.zig").enable(io);
+        @import("middleware_permission_cache.zig").enable(io);
         self.role_svc = permission.service.RoleService.init(allocator, io, &self.role_store);
         try permission_seed.seedDefaults(allocator, io, &self.role_store, self.default_tenant_id);
         self.setting_store = setting.persistence.SettingStore.init(allocator, deps.store_env.client);
@@ -364,7 +364,7 @@ pub const State = struct {
                     const pay_amount_cents = std.fmt.parseInt(i64, o.pay_amount, 10) catch 0;
                     // 分销三级分佣。
                     if (s.dist_svc) |ds| {
-                        const dist_mod = @import("../apps/distribution/service.zig");
+                        const dist_mod = @import("apps/distribution/service.zig");
                         const dsvc: *dist_mod.DistributionService = @ptrCast(@alignCast(ds));
                         _ = dsvc.distribute(e.tenant_id, e.account_id, o.openid, pay_amount_cents) catch |err| {
                             std.log.err("[distribution] order.paid 分佣失败 order_id={d} err={s}", .{ e.order_id, @errorName(err) });
@@ -372,7 +372,7 @@ pub const State = struct {
                     }
                     // 会员积分累计（1 元 = 1 积分）。
                     if (s.member_svc) |ms| {
-                        const mc_mod = @import("../apps/member_card/service.zig");
+                        const mc_mod = @import("apps/member_card/service.zig");
                         const msvc: *mc_mod.MemberCardService = @ptrCast(@alignCast(ms));
                         _ = msvc.adjust(e.tenant_id, e.account_id, o.openid, @divTrunc(pay_amount_cents, 100)) catch |err| {
                             std.log.err("[member_card] order.paid 积分累计失败 order_id={d} err={s}", .{ e.order_id, @errorName(err) });

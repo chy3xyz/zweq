@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const db_error = @import("../middleware/db_error.zig");
+const db_error = @import("middleware_db_error.zig");
 
 /// 注册静态托管中间件（仅在配置了 static_dir 时）。调用点仍在路由注册之后。
 pub fn install(server: *zigmodu.http.Server, static_dir: []const u8, upload_dir: []const u8) !void {

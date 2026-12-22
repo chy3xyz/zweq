@@ -30,12 +30,12 @@
   - **不建议全仓改 `ZWEQ_` 前缀 / 目录名**：`config.zig`、脚本、文档到处是，收益小、风险大。
 - [ ] **3) 裁掉不要的内置 App**（先 `zig build test` 全绿再裁）
   - 一个 App = `src/apps/<slug>/` 一个目录。删除时要同时摘 7 处接线：
-    1. `src/apps/registry.zig`（import + `all` 里的 `<slug>.app`）
+    1. `src/apps_registry.zig`（import + `all` 里的 `<slug>.app`）
     2. `src/schema.zig`（`const <slug>_model` + `buildGraph` + `types` 拼接）
     3. `src/main.zig`（`const <slug> = @import("apps/<slug>/root.zig")` + `migrate` 列表里的 `<slug>.persistence.infos` + `module` 列表里的 `<slug>.module`）
-    4. `src/wiring/services.zig`（import + `State` 字段 + `init` 构造）
-    5. `src/wiring/http.zig`（import + `HttpState` 字段 + `init` 构造 + `v1_scope.mount`）
-    6. `src/modules/permission/catalog.zig`（`{slug}:read` / `write`）+ `src/nav/catalog.zig`（菜单，可选）
+    4. `src/wiring_services.zig`（import + `State` 字段 + `init` 构造）
+    5. `src/wiring_http.zig`（import + `HttpState` 字段 + `init` 构造 + `v1_scope.mount`）
+    6. `src/modules/permission/catalog.zig`（`{slug}:read` / `write`）+ `src/nav_catalog.zig`（菜单，可选）
     7. `scripts/gate/` 里对应断言 / `scripts/check_app_platform.sh` 相关块
   - 每裁一个跑 `zig build test`、`python3 scripts/check_builtin_apps.py`、`python3 scripts/check_module_deps.py`。
   - **只想关掉、不想删代码**：给默认 plan 配 `plan.modules`（`legacy` 默认全开），或用 module registry / `apps/{slug}/modules/{module}` 停用——两者都是运行时的，不动代码。
@@ -55,7 +55,7 @@
 ## 3. 怎么改动才不跟上游打架
 
 - 新业务优先放进 **`src/apps/<your_app>/`**（或 sidecar）——只动 `registry/schema/main/wiring/permission/nav` 的**追加**行，上游合并冲突小。
-- 尽量 **不改 core**（`src/modules/*`）：要复用就走 `src/apps/core.zig` 门面；跨 App 走 `services/wire.zig` 的依赖注入或事件总线。
+- 尽量 **不改 core**（`src/modules/*`）：要复用就走 `src/apps_core.zig` 门面；跨 App 走 `services_wire.zig` 的依赖注入或事件总线。
 - 别改 `zig-pkg/`（vendored 依赖快照）和生成文件；依赖升级走 `build.zig.zon` + `scripts/check_deps_pins.py`。
 - 每加一个 App，照 [NEW_APP.md](NEW_APP.md)：`python3 scripts/new_app.py <slug> "名字" --wire` 一键生成 + 接线（registry/schema/main/wiring/permission，删 `.scaffold`）→ 自己补 nav/gate/docs → 跑闸门。
 - 自己有 fork 专属改造，尽量集中在 `src/apps/<your_app>` + 一个小 `docs/`，方便 `git diff upstream/main`。

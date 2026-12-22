@@ -34,7 +34,7 @@ GET  /api/v1/apps/{slug}/plans | /subscription | /receipts
 ANY /api/v1/apps/{slug}/x/{rest}  →  {base_url}/{rest}
 ```
 
-宿主用一个**全局中间件**（`src/middleware/app_proxy.zig`）兜住这条「任意尾巴」：
+宿主用一个**全局中间件**（`src/middleware_app_proxy.zig`）兜住这条「任意尾巴」：
 ComptimeRouter 的 `{param}` 只匹配单段，无法表达尾路径，而未匹配路由同样会跑全局
 中间件链。
 
@@ -89,7 +89,7 @@ HTTPServer(("127.0.0.1", 3500), H).serve_forever()
 
 ## 5. 与 module gate 的关系
 
-本轮另补了**租户级 module gate**（`src/middleware/module_gate.zig`）：
+本轮另补了**租户级 module gate**（`src/middleware_module_gate.zig`）：
 
 - 路由目录 `RouteCatalog.moduleFor(ctx.path)` 给出 module 名（`RouteMeta.module` 或
   `module_name` 默认值）；
@@ -909,7 +909,7 @@ sidecar 不必每次请求都算 HMAC：宿主 spawn sidecar 时注入 `ZWEQ_APP
 App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门。
 
 ### builtin 注册表
-- 新文件 `src/apps/registry.zig`：`BuiltinModule{ name, host_module, title }`、
+- 新文件 `src/apps_registry.zig`：`BuiltinModule{ name, host_module, title }`、
   `BuiltinApp{ slug, name, version, description, modules, default_plan = "legacy" }`。
 - `builtin.all` 试点只有 `shop`（name 商城 / 1.0.0）：content → `shop.content`（title 内容）、
   catalog → `shop.catalog`（title 商品）。`shop.trade` / `shop.marketing` 不在注册表 → 不走订阅 gate。
@@ -924,7 +924,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
   `POST /api/v1/apps/shop/subscribe {"plan_code":"legacy"}` 后才放行。
 - 已有 App 行不覆写；ensure 是 best-effort（失败只 warn）。
 
-### 订阅闸门中间件 `src/middleware/app_subscription.zig`
+### 订阅闸门中间件 `src/middleware_app_subscription.zig`
 - `builtinSubscriptionGate(slot, svc, default_tenant_id)`：`cat.moduleFor(ctx.path)` →
   `builtin.byHostModule` 命中才生效；tid = JWT tenant（`authTenantId`）否则 default_tenant_id。
 - `ensureBuiltinApp` → `svc.isActive(tid, slug)`；读库失败 fail-open（warn）；未订阅 →
@@ -952,7 +952,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 41. Caddy 式 builtin App 全量 10 个（订阅 gate 全覆盖）
 
-`src/apps/registry.zig` 的 builtin registry 从 1 个试点扩到 **10 个平台内置 App**：
+`src/apps_registry.zig` 的 builtin registry 从 1 个试点扩到 **10 个平台内置 App**：
 
 | slug | modules → host_module |
 |---|---|
@@ -981,7 +981,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 42. builtin 订阅：套餐按 module 授权（plan.modules）+ subscribe 重试
 
-- `middleware/app_subscription.zig` 在 isActive 通过后补上 `plan.modules` 检查（与 app_proxy 同语义）：
+- `middleware_app_subscription.zig` 在 isActive 通过后补上 `plan.modules` 检查（与 app_proxy 同语义）：
   `plan.modules` 逗号分隔、空 = 全部；不在列表 → **403「当前套餐未包含该模块」**。
   比较用的是 builtin 的 manifest module 名（`BuiltinModule.name`：content / catalog / trade / marketing），
   host_module（RouteMeta.module，如 shop.catalog）只用于反查 App。
@@ -997,7 +997,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 43. builtin App 的维护结构：一 App 一描述符 + 不变量检查 + app 日志字段
 
-- `src/apps/registry.zig` 拆成聚合器（`all` / `bySlug` / `byHostModule`）+
+- `src/apps_registry.zig` 拆成聚合器（`all` / `bySlug` / `byHostModule`）+
   `src/apps/<slug>/app.zig` 每个 App 一个描述符文件（`src/apps/types.zig` 放类型）：
   shop / coupon / member_card / seckill / lucky_draw / checkin / vote / points / distribution / material。
   加新 App = 新建描述符 + 加入 `all`，不再改一坨大表。
@@ -1032,7 +1032,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 45. builtin App 维度指标：zweq_builtin_app_requests_total{app="..."}
 
-- `middleware/metrics.zig`：`builtin_app_requests: [builtin.all.len]atomic.Value(u64)`
+- `middleware_metrics.zig`：`builtin_app_requests: [builtin.all.len]atomic.Value(u64)`
   （`@splat(init(0))`）；metrics 中间件在请求结束（含 error 路径）读 `ctx.getAttr("app")` →
   按 slug 索引 +1（app_subscription gate 设的 attr）。
 - `/metrics` 导出 `zweq_builtin_app_requests_total{app="shop"} N` … 10 个 App 各一条
@@ -1044,7 +1044,7 @@ App 只提供商业层（AppPlan / AppSubscription / AppReceipt）+ 订阅闸门
 
 ## 46. builtin App 的菜单 / 导航接入（admin nav 按订阅过滤）
 
-- `src/nav/admin.zig` `buildAdminNav`：catalog 里的静态菜单项如果 `item.module` 是 builtin App slug
+- `src/nav_admin.zig` `buildAdminNav`：catalog 里的静态菜单项如果 `item.module` 是 builtin App slug
   （`apps_builtin.bySlug(item.module)`：shop / coupon / …）→ 先查 `apps_svc.isActive(tenant_id, slug)`，
   未订阅 / 过期 → 跳过该菜单；非 builtin 的 module → 原样（不变）。
   builtin manifest 不合成 menus（静态 nav catalog 已有菜单），只是把它们按订阅过滤。
@@ -1177,12 +1177,12 @@ core 模块仍住 `src/modules/`（22 个）。纯移动 + import 路径重构�
   `service.zig` / `model.zig` / `persistence.zig`；shop 仍保留 `{catalog,trade,marketing,content}/`）
   + `app.zig` = builtin App 描述符（原 `src/modules/apps/builtin/<slug>.zig`）。
 - `src/apps/types.zig`（原 `src/modules/apps/builtin/types.zig`）：`BuiltinApp` / `BuiltinModule`。
-- `src/apps/registry.zig`（原 `src/modules/app_platform/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
+- `src/apps_registry.zig`（原 `src/modules/app_platform/builtin.zig`）：`all` / `bySlug` / `byHostModule` + 不变量测试。
 - 兼容：`src/modules/app_platform/builtin.zig` 保留为 thin forwarder（再导出 `BuiltinApp` / `BuiltinModule` /
   `all` / `bySlug` / `byHostModule`），`apps.builtin.*` 的旧引用面（service.zig / app_subscription.zig /
-  nav/admin.zig / middleware/metrics.zig / tests）不用改。
+  nav_admin.zig / middleware_metrics.zig / tests）不用改。
 
-### App → core 引用门面 `src/apps/core.zig`
+### App → core 引用门面 `src/apps_core.zig`
 App 代码不再写 `../modules/<name>/…` 深路径，改为门面命名空间：
 
 ```zig
@@ -1198,7 +1198,7 @@ const db = @import("../core.zig").db;
 - App → 兄弟 App 仍走相对路径（`../coupon/service.zig`；两边都在 src/apps 下，相对关系不变），
   App 自有模块 coupon / member_card / distribution **不进门面**。
 - App 内部本地相对路径不变（`../model.zig` 等）。
-- 顶级引用同步：`src/main.zig`、`src/schema.zig`、`src/services/wire.zig`、`src/tests/common.zig` 的
+- 顶级引用同步：`src/main.zig`、`src/schema.zig`、`src/services_wire.zig`、`src/tests/common.zig` 的
   `modules/<app>` → `apps/<app>`；`src/modules/app_bff/fan_*_api.zig` 的 `../<app>/` → `../../apps/<app>/`。
 
 ### 门禁脚本
@@ -1388,7 +1388,7 @@ module 列表两者都注册。纯重构：HTTP 路由 / meta / handler / 响应
   persistence / service / event_hub / api_dto / market_dto / module）；`app_runtime/root.zig` 导出 api /
   api_runtime / bridge / bridge_contract / supervisor / outbox_api / module。
 - 外部 import 更新：`main.zig`（`app_platform.*` + `app_runtime.*` 两个 `@import`，~32 处引用）、
-  `middleware/{app_proxy,app_subscription,metrics}.zig`、`nav/admin.zig`、`schema.zig`、
+  `middleware/{app_proxy,app_subscription,metrics}.zig`、`nav_admin.zig`、`schema.zig`、
   `src/tests/common.zig`（原 `apps` 导出指向 app_platform，新增 `app_runtime` 导出）与 `src/tests/*`
   （`apps_bridge_test.zig` 用 `app_runtime.bridge*`）。`src/apps/**` 未改。
 - §1–§54 中残留的 `src/modules/apps/...` 旧路径是拆分前记录，按上表映射；§51 / §53 / §54 的目录块已改名。
@@ -1404,13 +1404,13 @@ python3 scripts/new_app.py <slug> "<显示名>" --force   # 只覆盖仍带 .sca
 python3 scripts/new_app.py --selftest
 ```
 
-`--wire`：生成后自动接线（registry.zig / schema.zig / main.zig / wiring/services.zig / wiring/http.zig / permission/catalog.zig）并删 `.scaffold`；任一 anchor 不匹配 → 不改任何宿主文件（退出码 3）。`--dry-run --wire` 只校验 anchor。
+`--wire`：生成后自动接线（registry.zig / schema.zig / main.zig / wiring_services.zig / wiring_http.zig / permission/catalog.zig）并删 `.scaffold`；任一 anchor 不匹配 → 不改任何宿主文件（退出码 3）。`--dry-run --wire` 只校验 anchor。
 
 生成 `src/apps/<slug>/` 7 个文件 + `.scaffold` 草稿标记：
 
 - `app.zig`：`BuiltinApp` 描述符 —— 1 个 module（`name` / `host_module` = `<slug>`，`title` = name）。
 - `module.zig`：zmodu `Module.info`（`name = <slug>`；`dependencies = &.{ "audit", "user" }`，
-  与 `api.zig` 经 `src/apps/core.zig` 门面的 `user` / `audit` import 对齐，`check_module_deps.py` 通过）。
+  与 `api.zig` 经 `src/apps_core.zig` 门面的 `user` / `audit` import 对齐，`check_module_deps.py` 通过）。
 - `root.zig`：barrel。
 - `model.zig`：zent schema `<Pascal>Record`（tenant_id/account_id/title + TimeMixin）。
 - `persistence.zig`：`<Pascal>Store`（list / create，按 checkin 的 zent 写法）。
@@ -1452,10 +1452,10 @@ SIGINT/SIGTERM 主循环 + 优雅关闭）。
 
 | 新文件 | 行数 | 内容 |
 |---|---:|---|
-| `src/wiring/services.zig` | 408 | `State`（~80 个 store/service）+ `init`（Domain services 块原顺序：`setModuleStateOps`、payment `extra_order_hook`、`order_paid_bus` heap bus、WeChat `ReceiverCtx`、`services.WireServices`）+ `deinit`（原 defer 逆序） |
-| `src/wiring/scheduled.zig` | 185 | `CleanupCtx` / `AppsSupervisorCtx` / `EventOutboxCtx`、6 个 job 回调、`State.jobs: [6]scheduled.ScheduledJob`（名称 / 间隔 / `lock_ttl_seconds` / 数组顺序不变） |
-| `src/wiring/http.zig` | 665 | 限流 registry/limiter、全部 `*Api` state、`Server`、全局中间件链（同序）、`Router` scope 与全部 mount（同序）、OpenAPI/docs/health/metrics/pay-notify、`fan_econ_rules`、`parseCorsOrigins` |
-| `src/wiring/static.zig` | 172 | `StaticCtx` / `uploads_dir`、`staticContentType` / `serveStaticFile` / `staticMiddleware` / `uploadsStaticMiddleware`、`install`（仅 `cfg.static_dir` 非空时注册） |
+| `src/wiring_services.zig` | 408 | `State`（~80 个 store/service）+ `init`（Domain services 块原顺序：`setModuleStateOps`、payment `extra_order_hook`、`order_paid_bus` heap bus、WeChat `ReceiverCtx`、`services.WireServices`）+ `deinit`（原 defer 逆序） |
+| `src/wiring_scheduled.zig` | 185 | `CleanupCtx` / `AppsSupervisorCtx` / `EventOutboxCtx`、6 个 job 回调、`State.jobs: [6]scheduled.ScheduledJob`（名称 / 间隔 / `lock_ttl_seconds` / 数组顺序不变） |
+| `src/wiring_http.zig` | 665 | 限流 registry/limiter、全部 `*Api` state、`Server`、全局中间件链（同序）、`Router` scope 与全部 mount（同序）、OpenAPI/docs/health/metrics/pay-notify、`fan_econ_rules`、`parseCorsOrigins` |
+| `src/wiring_static.zig` | 172 | `StaticCtx` / `uploads_dir`、`staticContentType` / `serveStaticFile` / `staticMiddleware` / `uploadsStaticMiddleware`、`install`（仅 `cfg.static_dir` 非空时注册） |
 
 - **生命周期**：`wiring_services.State` / `wiring_http.State` / `wiring_scheduled.State` 都是 `main()` 的栈上值，
   `init` 用 `*State` 原地填字段（不可按值拷贝：mounted `*Api` state、middleware 持有的 `&slot`、
@@ -1474,7 +1474,7 @@ SIGINT/SIGTERM 主循环 + 优雅关闭）。
 - **shop**：原 HTTP block 中段的 `shop_store` / `shop_svc` 构造并入 `wiring_services.State`（提前到
   `WireServices` 之后初始化）；字段布线、`OrderPaidBus` 订阅与 heap bus 逐句搬运，停机时 main 仍按原样
   释放 `order_paid_bus`。
-- **fan 阈值表** `fan_econ_rules` 与 `parseCorsOrigins` 移入 `wiring/http.zig`。
+- **fan 阈值表** `fan_econ_rules` 与 `parseCorsOrigins` 移入 `wiring_http.zig`。
 
 验证：`zig build`；`zig build test --summary all` 214/214；`zig fmt --check src`；lint-size / lint-deps /
 lint-alloc / check_builtin_apps 全过；`scripts/check_app_platform.sh` 274 PASS。

@@ -2,10 +2,10 @@
 
 const std = @import("std");
 const zent = @import("zent");
-const schema = @import("../../../core.zig").schema;
+const schema = @import("../../../../apps_core.zig").schema;
 const crud = zent.crud_helpers;
 const coupon_service = @import("../../../coupon/service.zig");
-const db_mod = @import("../../../core.zig").db;
+const db_mod = @import("../../../../apps_core.zig").db;
 const host = @import("../../service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;
@@ -250,7 +250,7 @@ pub fn createOrderBudget(self: *ShopService, tenant_id: i64, account_id: i64, op
                 const fan_opt = fs.getByOpenid(tenant_id, account_id, openid) catch |db_err| return db_mod.toServiceError(db_err);
                 const fan = fan_opt orelse return error.NotFound;
                 defer fan.free(self.allocator);
-                const pay_mod = @import("../../../core.zig").payment.service;
+                const pay_mod = @import("../../../../apps_core.zig").payment.service;
                 const psvc: *pay_mod.PaymentService = @ptrCast(@alignCast(ps));
                 const ok = psvc.payWithBalance(tenant_id, account_id, fan.id, pay_amount) catch false;
                 if (!ok) {

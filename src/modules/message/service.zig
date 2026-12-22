@@ -13,11 +13,11 @@ const persist = @import("persistence.zig");
 const account_mod = @import("../account/service.zig");
 const rule_mod = @import("../rule/service.zig");
 const member_mod = @import("../member/service.zig");
-const setting_store_mod = @import("../setting/persistence.zig");
+const setting_store_mod = @import("../setting/service.zig");
 const ai_mod = @import("../ai/service.zig");
 const module_mod = @import("../module/service.zig");
-const cache_svc = @import("../../services/cache.zig");
-const wechat_log = @import("../../services/wechat_log.zig");
+const cache_svc = @import("../../services_cache.zig");
+const wechat_log = @import("../../services_wechat_log.zig");
 
 pub const MessageLogRow = persist.MessageLogRow;
 

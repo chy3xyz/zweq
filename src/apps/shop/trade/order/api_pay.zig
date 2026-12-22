@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const http = @import("zmodu").http;
-const payment_service = @import("../../../core.zig").payment.service;
-const db_error = @import("../../../core.zig").middleware.db_error;
+const payment_service = @import("../../../../apps_core.zig").payment.service;
+const db_error = @import("../../../../apps_core.zig").middleware.db_error;
 
 pub fn Mixin(comptime ApiT: type) type {
     return struct {

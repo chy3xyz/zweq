@@ -4,17 +4,13 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware/auth.zig");
+const mw = @import("../../middleware_auth.zig");
 const audit_svc = @import("../audit/service.zig");
-const manifest_mod = @import("../app_platform/manifest.zig");
 const url_guard = @import("../../http/url_guard.zig");
 const payment_service = @import("../payment/service.zig");
-const setting_store_mod = @import("../setting/persistence.zig");
-const permission_seed = @import("../permission/seed.zig");
-const permission_persist = @import("../permission/persistence.zig");
+const setting_store_mod = @import("../setting/service.zig");
+const permission_persist = @import("../permission/service.zig");
 const service = @import("../app_platform/service.zig");
-const market_dto = @import("../app_platform/market_dto.zig");
-const api_dto = @import("../app_platform/api_dto.zig");
 
 pub fn AppsApi(comptime Service: type) type {
     return struct {

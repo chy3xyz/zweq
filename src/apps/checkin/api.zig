@@ -3,12 +3,12 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../core.zig").middleware.auth;
-const user_svc = @import("../core.zig").user.service;
-const audit_svc = @import("../core.zig").audit.service;
+const mw = @import("../../apps_core.zig").middleware.auth;
+const user_svc = @import("../../apps_core.zig").user.service;
+const audit_svc = @import("../../apps_core.zig").audit.service;
 
 const service = @import("service.zig");
-const db_error = @import("../core.zig").middleware.db_error;
+const db_error = @import("../../apps_core.zig").middleware.db_error;
 const shared_api_auth = @import("../shared/api_auth.zig");
 
 const RecordDto = struct {

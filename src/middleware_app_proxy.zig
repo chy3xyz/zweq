@@ -12,10 +12,10 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const apps = @import("../modules/app_platform/root.zig");
-const auth_mw = @import("auth.zig");
-const mw_rate = @import("rate_limit.zig");
-const url_guard = @import("../http/url_guard.zig");
+const apps = @import("modules/app_platform/root.zig");
+const auth_mw = @import("middleware_auth.zig");
+const mw_rate = @import("middleware_rate_limit.zig");
+const url_guard = @import("http/url_guard.zig");
 
 const PREFIX = "/api/v1/apps/";
 
@@ -89,7 +89,7 @@ fn legacyAliasLookup(allocator: std.mem.Allocator, svc: *apps.service.AppsServic
     for (legacy_cache.items) |e| {
         if (!std.mem.startsWith(u8, path, e.prefix)) continue;
         if (path.len == e.prefix.len or path[e.prefix.len] != '/') continue;
-        const old_mod = @import("module_gate.zig").catalogModuleFor(path) orelse {
+        const old_mod = @import("middleware_module_gate.zig").catalogModuleFor(path) orelse {
             continue;
         };
         const dot = std.mem.lastIndexOfScalar(u8, old_mod, '.') orelse continue;
@@ -310,7 +310,7 @@ fn proxyFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!vo
         slug = hit.slug;
         tail = hit.tail;
         // 旧路由若 .auth = .public 则 jwt 中间件没验身份（ctx 无权限）→ 按 public 处理。
-        if (@import("module_gate.zig").catalogAuthIsPublic(ctx.method, ctx.path)) legacy_public = true;
+        if (@import("middleware_module_gate.zig").catalogAuthIsPublic(ctx.method, ctx.path)) legacy_public = true;
     }
 
     const now_ms = zigmodu.time.monotonicNowMilliseconds();

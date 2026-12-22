@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const mail = @import("services/mail.zig");
+const mail = @import("services_mail.zig");
 const task_svc = @import("modules/task/service.zig");
 const wt = @import("http/webhook_transport.zig");
 

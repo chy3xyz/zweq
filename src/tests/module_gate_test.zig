@@ -5,7 +5,7 @@ const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
 const appmod = @import("common.zig").appmod;
 const openMemory = @import("common.zig").openMemory;
-const module_gate = @import("../middleware/module_gate.zig");
+const module_gate = @import("../middleware_module_gate.zig");
 
 var reached = false;
 

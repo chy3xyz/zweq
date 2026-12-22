@@ -1,7 +1,7 @@
 //! 交易域 · 收货地址子域服务：新增 / 列表 / 修改 / 删除 / 设默认。
 
 const std = @import("std");
-const db_mod = @import("../../../core.zig").db;
+const db_mod = @import("../../../../apps_core.zig").db;
 const host = @import("../../service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;

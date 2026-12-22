@@ -24,7 +24,7 @@
 | 文件大小 | `zig build lint-size` | 单文件 >1800 行（可读性与 review 成本） |
 | 分配器归属 | `zig build lint-alloc` + `python3 scripts/check_alloc_owner.py --selftest` | 「用 arena 释放长期分配器对象」这类 no-op 泄漏；selftest 保证 lint 自己没瞎 |
 | 模块依赖 | `zig build lint-deps` | `module.zig` 声明的依赖与真实 import 不一致（隐式耦合） |
-| 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.20 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public）、schema 归属、未登记目录；跨模块公开面体检存量 baseline（166，只降不升） |
+| 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.20 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public）、schema 归属、未登记目录；跨模块公开面体检 **0 findings**（baseline=0，回归即红） |
 | 格式化 | `zig build lint-fmt` | 未 `zig fmt` 的文件 |
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |

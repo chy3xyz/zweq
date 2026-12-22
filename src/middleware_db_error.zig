@@ -25,7 +25,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const db_mod = @import("../db.zig");
+const db_mod = @import("db.zig");
 
 /// 分类 → HTTP 状态 + 文案（BEST_PRACTICES「From an error to a status code」）。
 pub const Http = struct { status: u16, message: []const u8 };

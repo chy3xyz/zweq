@@ -6,7 +6,7 @@
 const std = @import("std");
 const zent = @import("zent");
 const zigmodu = @import("zmodu");
-const db_mod = @import("./db.zig");
+const db_mod = @import("db.zig");
 
 pub const DriverKind = enum {
     sqlite,

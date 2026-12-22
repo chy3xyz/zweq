@@ -4,7 +4,6 @@ const std = @import("std");
 const zent = @import("zent");
 const crud = zent.crud_helpers;
 const model = @import("model.zig");
-const user_persist = @import("../user/persistence.zig");
 const schema = @import("../../schema.zig");
 const catalog = @import("catalog.zig");
 

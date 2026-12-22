@@ -11,7 +11,7 @@
      （两处都只认带 module.zig 的模块目录）；
   2. 相对路径按文件位置归一化后落入 `src/modules/<other>/` 或 `src/apps/<other>/`
      （other != mod）→ 记一条真实依赖；
-  3. App → core 的引用走 `src/apps/core.zig` 门面：
+  3. App → core 的引用走 core 门面（zmodu 0.43.20 后在 `src/apps_core.zig`；旧 `src/apps/core.zig` 兼容）：
      `@import("...core.zig").<namespace>` 记成对门面导出 `<namespace>` 的模块依赖
      （namespace → 模块名 的映射从 core.zig 的
       `pub const <namespace> = @import("../modules/<mod>/root.zig");` 解析）；
@@ -75,13 +75,18 @@ def module_of_path(root: str, path: str, module_names: set):
 def facade_namespaces(root: str, module_names: set):
     """解析 src/apps/core.zig：导出字段 → 模块名（只收模块根，db/schema 等不在内）。"""
     core = os.path.join(root, "apps", "core.zig")
+    if not os.path.isfile(core):
+        # zmodu 0.43.20 适配：core 门面搬到 composition root（src/apps_core.zig），
+        # 旧路径保留 fallback。
+        core = os.path.join(root, "apps_core.zig")
     mapping = {}
     if not os.path.isfile(core):
         return core, mapping
     with open(core, encoding="utf-8") as f:
         text = f.read()
     for field, target in FACADE_EXPORT_RE.findall(text):
-        if not target.startswith("."):
+        # 搬迁后 core 在 src/ 顶层，导出目标写作 "modules/..."（无 ./ 前缀）；dot 形式保留兼容。
+        if not (target.startswith(".") or target.startswith("modules/") or target.startswith("apps/")):
             continue
         resolved = os.path.normpath(os.path.join(os.path.dirname(core), target))
         name = module_of_path(root, resolved, module_names)

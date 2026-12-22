@@ -3,8 +3,8 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const persist = @import("persistence.zig");
-const member_persist = @import("../core.zig").member.persistence;
-const db_mod = @import("../core.zig").db;
+const member_persist = @import("../../apps_core.zig").member.persistence;
+const db_mod = @import("../../apps_core.zig").db;
 
 pub const PointsProductRow = persist.PointsProductRow;
 pub const ProductListResult = persist.ProductListResult;

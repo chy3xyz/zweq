@@ -38,10 +38,10 @@ pub const menu = @import("../modules/menu/root.zig");
 pub const points = @import("../apps/points/root.zig");
 pub const apps = @import("../modules/app_platform/root.zig");
 pub const app_runtime = @import("../modules/app_runtime/root.zig");
-pub const cache_svc = @import("../services/cache.zig");
-pub const mail = @import("../services/mail.zig");
-pub const mw_rate = @import("../middleware/rate_limit.zig");
-pub const mw_auth = @import("../middleware/auth.zig");
+pub const cache_svc = @import("../services_cache.zig");
+pub const mail = @import("../services_mail.zig");
+pub const mw_rate = @import("../middleware_rate_limit.zig");
+pub const mw_auth = @import("../middleware_auth.zig");
 
 /// 全部 schema group（openMemory / openPostgres 共用）。
 /// 注意：tuple 顺序即迁移顺序，新增模块时保持追加在末尾附近原有节奏。

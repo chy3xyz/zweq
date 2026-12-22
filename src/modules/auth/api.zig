@@ -6,16 +6,16 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware/auth.zig");
-const mw_rate = @import("../../middleware/rate_limit.zig");
+const mw = @import("../../middleware_auth.zig");
+const mw_rate = @import("../../middleware_rate_limit.zig");
 const user_service = @import("../user/service.zig");
 const task_service = @import("../task/service.zig");
 const notify_service = @import("../notify/service.zig");
-const mail = @import("../../services/mail.zig");
+const mail = @import("../../services_mail.zig");
 const audit_svc = @import("../audit/service.zig");
 const mail_template_svc = @import("../mail_template/service.zig");
-const catalog_permissions = @import("../../middleware/catalog_permissions.zig");
-const db_error = @import("../../middleware/db_error.zig");
+const catalog_permissions = @import("../../middleware_catalog_permissions.zig");
+const db_error = @import("../../middleware_db_error.zig");
 
 const RegisterReq = struct {
     name: []const u8,

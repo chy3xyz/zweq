@@ -8,7 +8,7 @@ const schema = @import("common.zig").schema;
 const all_infos = @import("common.zig").all_infos;
 const user = @import("common.zig").user;
 const openMemory = @import("common.zig").openMemory;
-const metrics_mod = @import("../middleware/metrics.zig");
+const metrics_mod = @import("../middleware_metrics.zig");
 
 const Env = db_mod.StoreEnv(schema.infos, all_infos);
 

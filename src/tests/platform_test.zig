@@ -359,7 +359,7 @@ test "permission: role_permission binding + effective codes" {
     try std.testing.expect(std.mem.indexOf(u8, csv, "operator") != null);
     try std.testing.expect(std.mem.indexOf(u8, csv, "shop:read") != null);
 
-    const catalog_permissions = @import("../middleware/catalog_permissions.zig");
+    const catalog_permissions = @import("../middleware_catalog_permissions.zig");
     catalog_permissions.init(&r_store);
     const codes = try catalog_permissions.listCodes(allocator, 42);
     defer {

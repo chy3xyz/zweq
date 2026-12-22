@@ -16,21 +16,21 @@ const std = @import("std");
 const zwechat = @import("zwechat");
 const zent = @import("zent");
 
-const cache = @import("cache.zig");
-const account = @import("../modules/account/root.zig");
-const member = @import("../modules/member/root.zig");
-const setting = @import("../modules/setting/root.zig");
-const appmod = @import("../modules/module/root.zig");
-const cloud = @import("../modules/cloud/root.zig");
-const message = @import("../modules/message/root.zig");
-const ai = @import("../modules/ai/root.zig");
-const checkin = @import("../apps/checkin/root.zig");
-const lucky_draw = @import("../apps/lucky_draw/root.zig");
-const coupon = @import("../apps/coupon/root.zig");
-const vote = @import("../apps/vote/root.zig");
-const seckill = @import("../apps/seckill/root.zig");
-const member_card = @import("../apps/member_card/root.zig");
-const distribution = @import("../apps/distribution/root.zig");
+const cache = @import("services_cache.zig");
+const account = @import("modules/account/root.zig");
+const member = @import("modules/member/root.zig");
+const setting = @import("modules/setting/root.zig");
+const appmod = @import("modules/module/root.zig");
+const cloud = @import("modules/cloud/root.zig");
+const message = @import("modules/message/root.zig");
+const ai = @import("modules/ai/root.zig");
+const checkin = @import("apps/checkin/root.zig");
+const lucky_draw = @import("apps/lucky_draw/root.zig");
+const coupon = @import("apps/coupon/root.zig");
+const vote = @import("apps/vote/root.zig");
+const seckill = @import("apps/seckill/root.zig");
+const member_card = @import("apps/member_card/root.zig");
+const distribution = @import("apps/distribution/root.zig");
 
 /// Aggregated pointer params for [`WireServices`]. Deliberately holds pointers
 /// (and small value params) — never owned store/service values — so main()

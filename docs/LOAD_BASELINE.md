@@ -58,7 +58,7 @@
 
 ## 这套门禁抓到并修掉的两个真问题
 
-**① 数据库故障被当成「未登录」（401）** — `src/middleware/auth.zig` 的 token-version
+**① 数据库故障被当成「未登录」（401）** — `src/middleware_auth.zig` 的 token-version
 守卫把 `getUserById` 的任何失败（含池等待超时）都判成 401「未登录或登录已过期」。
 后果是客户端丢 token、用户被迫重新登录，而真正的原因是自己的库。现在让错误上抛，
 由 `db_error.dbErrorGate` 按分类回 503/409。实测修复前 17/1000 请求 401。
@@ -105,9 +105,9 @@
 
 jwtAuthFromCatalogWithPermissions 对每个非 public 请求调用一次 catalog_permissions.load()；
 collectPermissionCodes 每次要查 user / user_role / role_permission / permission 数张表。
-新增 `src/middleware/permission_cache.zig`（per user_id 的 CSV，5s TTL，上限 4096 条）：
+新增 `src/middleware_permission_cache.zig`（per user_id 的 CSV，5s TTL，上限 4096 条）：
 
-- wiring (`src/wiring/services.zig`) 在 `catalog_permissions.init` 后调 `permission_cache.enable(io)` 启用；
+- wiring (`src/wiring_services.zig`) 在 `catalog_permissions.init` 后调 `permission_cache.enable(io)` 启用；
   单测默认不启用（行为不变）。
 - 任何 RBAC 写操作立即调 `invalidate()` 清空：RoleService.create/update/delete/grant/revoke/
   assignRole/bindPermission/unbindPermission、permission/seed.zig 的 seedDefaults / ensureAppPermissions /
@@ -153,7 +153,7 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 ## 2026-12-21（续 4）：请求级 DB lease（zent 0.99.5 pool.lease()）
 
 - `src/db.zig`：`LeaseScope`（threadlocal，per request）+ `LeaseRouter` 代理 driver（StoreEnv 给 zent client 装的就是它）。
-- `src/middleware/db_lease.zig` 挂在 `dbErrorGate` 之后：懒借（第一次 DB 操作才 borrow，`borrowCtx` 带请求 deadline），请求结束 release；无 DB 的请求不占连接。
+- `src/middleware_db_lease.zig` 挂在 `dbErrorGate` 之后：懒借（第一次 DB 操作才 borrow，`borrowCtx` 带请求 deadline），请求结束 release；无 DB 的请求不占连接。
 - `ZWEQ_DB_LEASE=0` 可关（回到每语句借还）。`statement_timeout` 等仍由驱动按连接跟踪。
 - 实测（同机 ReleaseSmall、`/api/v1/users`、procs 4；无 lease 列是同一轮测的对照）：
 

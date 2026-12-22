@@ -7,8 +7,8 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const persist = @import("persistence.zig");
-const message_mod = @import("../core.zig").message.service;
-const db_mod = @import("../core.zig").db;
+const message_mod = @import("../../apps_core.zig").message.service;
+const db_mod = @import("../../apps_core.zig").db;
 
 pub const MemberCardLevelRow = persist.MemberCardLevelRow;
 pub const MemberAccountRow = persist.MemberAccountRow;

@@ -17,11 +17,11 @@ const zigmodu = @import("zmodu");
 const config_mod = @import("config.zig");
 const db_mod = @import("db.zig");
 const schema = @import("schema.zig");
-const mw_rate = @import("middleware/rate_limit.zig");
+const mw_rate = @import("middleware_rate_limit.zig");
 const jobs = @import("jobs.zig");
-const wiring_services = @import("wiring/services.zig");
-const wiring_http = @import("wiring/http.zig");
-const wiring_scheduled = @import("wiring/scheduled.zig");
+const wiring_services = @import("wiring_services.zig");
+const wiring_http = @import("wiring_http.zig");
+const wiring_scheduled = @import("wiring_scheduled.zig");
 const scheduled = @import("scheduled.zig");
 const user = @import("modules/user/root.zig");
 const auth = @import("modules/auth/root.zig");
@@ -56,7 +56,7 @@ const menu = @import("modules/menu/root.zig");
 const points = @import("apps/points/root.zig");
 const app_platform = @import("modules/app_platform/root.zig");
 const app_runtime = @import("modules/app_runtime/root.zig");
-const panic_hook = @import("middleware/panic_hook.zig");
+const panic_hook = @import("middleware_panic_hook.zig");
 
 /// 请求上下文感知的 panic 钩子：panic 前先把当事请求(METHOD /path)打到
 /// stderr，再交回默认 panic。语义同 zigmodu api/PanicHook.zig，因上游该

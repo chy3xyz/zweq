@@ -4,7 +4,11 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
 const persist = @import("persistence.zig");
-const wechat_log = @import("../../services/wechat_log.zig");
+
+/// 跨模块公开面（zmodu Module.public）：其他模块只借用 Store 的**类型**（DI 字段），
+/// 不直接调 persistence；查询/写仍走本模块的 service 方法。
+pub const FanStore = persist.FanStore;
+const wechat_log = @import("../../services_wechat_log.zig");
 const account_mod = @import("../account/service.zig");
 const db_mod = @import("../../db.zig");
 

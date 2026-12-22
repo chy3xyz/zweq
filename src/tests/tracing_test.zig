@@ -4,7 +4,7 @@
 
 const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
-const tracing = @import("../middleware/tracing.zig");
+const tracing = @import("../middleware_tracing.zig");
 const http = zigmodu.http;
 
 fn okNext(ctx: *http.Context) anyerror!void {

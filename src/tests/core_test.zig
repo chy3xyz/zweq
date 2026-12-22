@@ -344,7 +344,7 @@ test "rate limit: registry max_keys bounds per-key memory growth" {
 
 test "rate limit: per-IP isolation via realIp + perIpRateLimit" {
     const allocator = std.testing.allocator;
-    const real_ip = @import("../middleware/real_ip.zig");
+    const real_ip = @import("../middleware_real_ip.zig");
     var registry = zigmodu.RateLimiterRegistry.init(allocator, 2, 1);
     defer registry.deinit();
     var limiter = mw_rate.PerIpLimiter{

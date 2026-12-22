@@ -9,7 +9,7 @@ const payment = @import("common.zig").payment;
 const member = @import("common.zig").member;
 const points = @import("common.zig").points;
 const openMemory = @import("common.zig").openMemory;
-const request_budget = @import("../middleware/request_budget.zig");
+const request_budget = @import("../middleware_request_budget.zig");
 const http = zigmodu.http;
 
 fn monoMs() i64 {

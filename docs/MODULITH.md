@@ -29,6 +29,7 @@ src/apps/shop/
 ```
 
 - 子域四件套：`model`（schema + Row + DTO）、`persistence`（Store，私有）、`service`（业务，公开面）、`api`（HTTP handler，公开面）。
+- 周边共享编排（`wiring_*.zig` / `middleware_*.zig` / `services_*.zig` / `nav_*.zig` / `apps_core.zig` / `apps_registry.zig`）在 `src/` 顶层（zmodu 的 composition root）；
 - **聚合层 = module 根的文件**（`api.zig / service.zig / persistence.zig / model.zig / trade_*`）：组合根，可 import 任意子域。
 - zmodu 的子域规则要求：`domains` 一声明，`src/apps/shop/**/*.zig` 要么在某个 `domain.path` 下，要么在 module 根的聚合文件里
   （带子目录但没登记 → `undeclared-domain-dir`）。所以 trade 聚合文件从 `trade/` 搬到了 module 根（`trade_api.zig` 等）。
@@ -108,28 +109,23 @@ CI `build-test` job 跑 `zig build test`（所以 verify 在 CI 里）。
 - 强一致、同事务：`service` 公开方法（`dependencies` 要登记）；副作用：HostEvent + durable outbox。
 - 直接 import 兄弟 App 的 `service.zig` 仍允许（zmodu 新规则要 `dependencies` 里列它 — `check_module_deps.py` 双向校验）。
 
-## 6. 已知存量：166 条「跨模块公开面」体检（不是 0）
+## 6. 体检清零记录（2026-12-22）
 
-zmodu 0.43.20 首次把 function-level 的「跨模块公开面」变成 blocking（需要跑 `zmodu doctor` 才看得到；之前只有 `check_module_deps.py` 管「依赖声明」）。
-首次对本仓跑：**197 条** → 本轮适配修掉 31 条 → **166** 条（在 `modulith_test.zig` 的 `known_other_blocking` 登记，只许降不许升）：
+zmodu 0.43.20 首次把 function-level 的「跨模块公开面」变成 blocking。首次对本仓跑：**197** 条 blocking；
+第一次适配（`642885f`）修到 166；接着本轮清理到 **0**（`src/tests/modulith_test.zig` 的 baseline 归 0：`expectEqual(0, other_blocking)`，回归即红）。
 
-| kind | 数量 | 现状（典型） |
+| 类别 | 首跑 | 处理 |
 | --- | ---: | --- |
-| `shared-private-file` | 111 | `src/wiring/http.zig`（34）、`src/wiring/services.zig`（31）、`src/services/wire.zig`（14）、`src/apps/registry.zig`（10）、`src/apps/core.zig`（9）… 通过 `root.zig` / `app.zig` 等非公开文件 import 别的模块（默认公开面是 `service/api/model/events`） |
-| `module-private-file` | 55 | `app_runtime` → `app_platform` 的 `persistence.zig / manifest.zig` 等（`persistence.zig` 30 条）；`system` → `app_platform`；`ai` → `app_runtime` 等 |
+| `shared-private-file` | 111 | **共享编排文件扁平化到 `src/` 顶层**（zmodu composition root）：`src/wiring/*` → `src/wiring_*.zig`、`src/middleware/*` → `src/middleware_*.zig`、`src/services/*` → `src/services_*.zig`、`src/nav/*` → `src/nav_*.zig`、`src/apps/core.zig` → `src/apps_core.zig`、`src/apps/registry.zig` → `src/apps_registry.zig`（32 个文件，import 路径脚本化重写） |
+| `module-private-file` | 55 | ① 26 条是**未使用的跨界 import** → 删；② `app_platform` 把 `manifest.zig` / `event_hub.zig` / `api_*.zig` 混入层列进 `Module.public`，`permission` 把 `seed.zig` 列进 `public`；③ 只借 Store **类型**的（system / ai / payment / message / app_runtime 等）→ 目标模块 `service.zig` 导出 `pub const XStore = persist.XStore;`（UserStore / TaskStore / FileStore / NotificationStore / TenantStore / AuditStore / SettingStore / FanStore / RoleStore），改从对方 `service.zig` import；④ `app_platform` 不再直接 import setting → `.dependencies` 去掉 `setting`（33 modules / **120** edges，原 121） |
+| `internal-dependency` | 29 | `audit` / `mail_template` 标 `is_internal=false`（共享基础设施） |
+| `layer-persistence-import` | 9 | `app_platform` 导出 `pub const AppsStore` 类型别名；`TradeStore` 并进 `shop/persistence.zig` |
 
-**本轮已修（197 → 166）**：
-- `internal-dependency` 29 条：`audit` / `mail_template` 被 29 个模块依赖却标 `is_internal = true` → 改 `false`（它们是共享基础设施）。
-- `layer-persistence-import` 9 条：`app_platform/event_hub.zig`、`installer.zig` 直接 import `persistence.zig` → `service.zig` 导出 `pub const AppsStore` 类型别名；
-  trade 聚合的 `TradeStore` 合进 `shop/persistence.zig`（合法的 persistence 层文件），不再有 `trade_persistence.zig` 的层违规。
+现在：`zmodu doctor` 退出 0；`zmodu.modulith.verify` 33 modules → **0 blocking**；`zig build test` 218/218。
+`scripts/check_module_deps.py` 已适配 `src/apps_core.zig` 新门面路径（旧 `src/apps/core.zig` 兼容），33 modules / 120 edges。
 
-**下一步（按性价比）**：
-1. `src/wiring/*`、`src/services/wire.zig`、`src/apps/{core,registry}.zig`、`src/middleware/*` 与 `src/nav/admin.zig` → 移到 `src/*.zig`（zmodu 定义的 composition root）或改走各家 `public` 面（`root.zig → service/api/model`）。
-2. 给 `app_platform` / `app_runtime` 的 `Module.public` 增加真正对外的那几个文件（`manifest.zig` / `event_hub.zig` / `*_dto.zig` …）；`persistence.zig` 型 30 条要改走 `service.zig` 方法或把类型搬进 `model.zig`。
-3. `publishes` / `listens` 事件声明：等上面清完再开（非空就会被核对）。
-4. `Subdomain.interfaces` / `allowed_dependencies`：有真实跨域边时再用。
-
-> baseline 只是「不增加」的护栏，不是「已达标」；对外说明时别把 166 说成 0。
+> 说明：`shared-private-file` 归零靠的是「移到 composition root」（zmodu 允许 `src/*.zig` 自由组合），不是把它们变成了 public 面；
+> `wiring_*` / `middleware_*` 等仍是模块内部结构的直接消费者（组合根的本职）。跨模块调用只通过对方 `service` 公开面（本轮加的 store 类型别名只暴露**类型**，不暴露查询/写）。
 
 ## 7. 参考
 

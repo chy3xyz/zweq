@@ -4,8 +4,8 @@ const std = @import("std");
 const zent = @import("zent");
 const crud = zent.crud_helpers;
 const model = @import("model.zig");
-const schema = @import("../core.zig").schema;
-const db_mod = @import("../core.zig").db;
+const schema = @import("../../apps_core.zig").schema;
+const db_mod = @import("../../apps_core.zig").db;
 
 const graph = zent.codegen.graph.buildGraph(&.{ model.Coupon, model.CouponUser });
 pub const infos = graph.types;
