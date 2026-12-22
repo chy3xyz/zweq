@@ -75,7 +75,7 @@ description: Use when adding, extending, or reviewing a builtin App in the zweq 
 1. `python3 scripts/new_app.py <slug> "<显示名>" --wire` 自动改 6 个文件：
    `src/apps/registry.zig`（import + `all`）· `src/schema.zig`（model import + `buildGraph` + `infos`）·
    `src/main.zig`（import + migrate `infos` + module 列表）· `src/wiring/services.zig`（`State` 字段 + init）·
-   `src/wiring/http.zig`（`HttpState` 字段 + init + `v1_scope.mount`）· `src/modules/permission/catalog.zig`（read/write）·
+   `src/wiring/http.zig`（`HttpState` 字段 + init + `v1_scope.mount`）· `src/modules/permission/catalog/catalog.zig`（read/write）·
    并删 `.scaffold`。anchor 不匹配（如上游改了 `points` 锚点）→ 退出码 3、不改任何文件，按脚本 checklist 手动补。
 2. 手动补 `src/nav/catalog.zig`（可选菜单项，permission = `<slug>:read`）。
 3. gate：`scripts/gate/` 加一块（未订阅 402 → `subscribe {"plan_code":"legacy"}` 200 → 200）；`scripts/run_e2e.sh` 的

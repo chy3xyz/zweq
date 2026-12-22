@@ -9,11 +9,10 @@ const persist = @import("persistence.zig");
 /// 不直接调 persistence；查询/写仍走本模块的 service 方法。
 pub const RoleStore = persist.RoleStore;
 
-/// 公开面：app manifest 权限码补种（原 seed.zig 仅供模块内部与 app_platform 调用；
-/// 经 service.zig 统一暴露，外部模块不直接 import seed.zig）。
-pub const ensureAppPermissions = @import("seed.zig").ensureAppPermissions;
-const db_mod = @import("../../db.zig");
-const permission_cache = @import("../../middleware_permission_cache.zig");
+/// app manifest 权限码补种在 seed 子域（seed/service.zig.ensureAppPermissions）；
+/// 外部调用方（app_platform）直接 import permission/seed 的公开面，避免 rbac ↔ seed 环。
+const db_mod = @import("../../../db.zig");
+const permission_cache = @import("../../../middleware_permission_cache.zig");
 
 pub const RoleRow = persist.RoleRow;
 pub const PermissionRow = persist.PermissionRow;

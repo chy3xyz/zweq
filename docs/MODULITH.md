@@ -1,7 +1,7 @@
 # Modulith 边界指南（模块 → 子域 → 公开面）
 
 > **zmodu 0.43.21+**（当前 pin v0.43.22）原生支持子域边界 + 聚合目录（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains` / `info.aggregate`。
-> 本仓：31 个子域 / 7 个 module（shop 9、app_platform 6、app_runtime 4、app_bff 2、ai 5、payment 3、cloud 2）；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删。候选评估见 §8。
+> 本仓：34 个子域 / 8 个 module（shop 9、app_platform 6、app_runtime 4、app_bff 2、ai 5、payment 3、cloud 2、permission 3）；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删。候选已清空（§8）。
 > 相关：[ARCHITECTURE.md](ARCHITECTURE.md)、[APP_PLATFORM.md](APP_PLATFORM.md) `48、[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（原始提案）。
 
 ## 1. 两层边界 + 两道体检
@@ -9,7 +9,7 @@
 | 层 | 单位 | 声明 | 谁执行 |
 | --- | --- | --- | --- |
 | **Module（App）** | `src/modules/<x>`、`src/apps/<x>`（33 个） | `module.zig` 的 `.dependencies`（+ 可选 `.allowed_dependencies` / `.public` / `.publishes` / `.listens`） | `scripts/check_module_deps.py`（声明 == 真实 import）· zmodu 启动校验（missing/self/cycle）· `zmodu.doctor` |
-| **子域（domain）** | `src/apps/shop/<domain>/`、`src/modules/{app_runtime,app_bff,app_platform,ai,payment,cloud}/<domain>/`（31 个 / 7 module） | `module.zig` 的 `.domains`（`Subdomain{ name, path, public, allowed, owns }`） | **zmodu 原生**：`zmodu.modulith.verify`（`src/tests/modulith_test.zig` 里，`zig build test` 即跑）+ `zmodu.doctor` |
+| **子域（domain）** | `src/apps/shop/<domain>/`、`src/modules/{app_runtime,app_bff,app_platform,ai,payment,cloud,permission}/<domain>/`（34 个 / 8 module） | `module.zig` 的 `.domains`（`Subdomain{ name, path, public, allowed, owns }`） | **zmodu 原生**：`zmodu.modulith.verify`（`src/tests/modulith_test.zig` 里，`zig build test` 即跑）+ `zmodu.doctor` |
 
 两层都查 **源码事实**：
 - `zmodu.modulith.verify(io, allocator, .{ .root = "." })` → 返回 `Report`（modules + findings）；
@@ -144,7 +144,7 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 
 **判定标准**（最佳实践）：模块 ≥ ~1,000 行、内部已有 2+ 个可命名能力（文件边界对得上），且彼此无 import 或只有单向 `allowed` 边；共享内核（service 类型 / schema graph）不放在子域里——module 根（composition）或 `src/` 顶层 kernel；每个子域有可枚举的 `public` 面。标准 6 件套（model/persistence/service/api/root/module）、单一能力且 < ~1,100 行的模块不建议拆。
 
-### 在用（31 域 / 7 模块）
+### 在用（34 域 / 8 模块）
 
 | module | 子域 | 说明 |
 | --- | --- | --- |
@@ -155,16 +155,15 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 | ai | providers, skills, chat, workflow, approvals（5） | 新增（2026-12-23）：共享内核 `src/ai_service.zig` + `src/ai_persistence.zig`；每域 service/api(/model/persistence)；`allowed` 全空；owns：providers→AiProvider、chat→AiSession/AiMessage、approvals→AiApproval/AiRun；`ai/api.zig` 只剩 AiApi 宿主 + routes + 混入 |
 | payment | wallet, recharge, withdraw（3） | 新增：内核 `src/payment_service.zig` + `src/payment_persistence.zig`；owns：Wallet / RechargeOrder / Withdraw；`allowed` 全空 |
 | cloud | license, market（2） | 新增：内核 `src/cloud_service.zig` + `src/cloud_persistence.zig`；owns：License / MarketPackage / DynamicTable；`allowed` 全空 |
+| permission | rbac, catalog, seed（3） | 新增（2026-12-23）：`rbac` 角色/权限/绑定 + schema（api/persistence/service/model；owns Role / Permission / UserRole / RolePermission；`allowed = ["catalog"]`），`catalog` 权限码目录（`catalog.zig`），`seed` 默认种子与 App 权限补种（`service.zig`，`allowed = ["rbac", "catalog"]`）；`ensureAppPermissions` 经 `seed/service.zig` 公开面导出，`RoleStore` 类型别名从 `rbac/service.zig` 取 |
 
-### 还能用（候选，按性价比）
+### 还能用（候选）
 
-| 候选 | 规模 | 天然边界 | 还差什么（先做） |
-| --- | ---: | --- | --- |
-| **permission** | 1342 行 / 8 | `catalog.zig`（权限码目录）、`seed.zig`（默认角色种子）可作 1 个小域 | 收益小，优先级低 |
+已清空：原有候选 ai / payment / cloud / permission 都已落地（31→34 域）。
 
 ### 不建议拆
 
-- 其余 19 个 modules（user / message / rule / task / file / module / member / account / auth / menu / audit / notify / setting / tenant / mail_template / system …）与 9 个 apps（material / coupon / …）都是标准 6 件套单一能力、最多 ~1,100 行，拆出来只会是 1 个域或纯搬运。
+- 其余 16 个 modules（user / message / rule / task / file / module / member / account / auth / menu / audit / notify / setting / tenant / mail_template / system）与 9 个 apps（material / coupon / …）都是标准 6 件套单一能力、最多 ~1,100 行，拆出来只会是 1 个域或纯搬运。
 - 判定时看：一个域若没有独立 public 面 / 彼此 import 成环，就不是子域，而是「同一个域的两半」。
 
 ### 新增子域（同 §5）
@@ -180,7 +179,7 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 - **公开面再导出**（消除 14 条 b8，依赖图不变）：
   - `app_platform/kernel/service.zig` 再导出 manifest 解析与 outbox 函数（`Manifest` / `Setting` / `parse` / `validate` / `isOutboxStatus` / `listOutbox` / `countOutbox` / `outboxStats` / `replayOutbox` 等），`app_runtime` 经它使用；
   - 新增 `app_platform/api.zig`（组合层门面）汇总 6 个子域 API `Mixin`，`Module.public` 增加 `api.zig`，子域 `public` 列出各自 `api_*.zig`；`app_runtime/api.zig` 只 import 门面；
-  - `permission/service.zig` 再导出 `ensureAppPermissions`，`app_platform` 的 API 组改从 `permission/service.zig` 调用（不直接 import `seed.zig`）。
+  - ~~`permission/service.zig` 再导出 `ensureAppPermissions`~~（后改：permission 子域化后 `rbac` 不再 re-export 以免 allowed 环；`app_platform` 两处改 import `permission/seed/service.zig`，`Module.public` 含 `seed/service.zig`；audit b8 只认 `service.zig` 等公开文件名）。
 - **audit 存量债务清零（b10/b11/b21/b22/b25/b19）**：2 处 b25 改为 `errdefer` 绑定局部值；其余按证据补同行 `// audit: ignore <rule> — <缘由>`（b11 为 zmodu audit 启发式误报；b10/b21/b22 为有意 best-effort / 稳定指针来源 / admin 筛选参数）。`zmodu audit` baseline **131 → 4**（只剩 4 条 `a5` 依赖数量建议：app_bff 13 / app_runtime 8 / message 8 / shop 9，属模块固有聚合面）。
 - 验证：`zig build`、`zig build test`（33 modules / verify 0）、`zmodu doctor` 0、`zmodu harden` blocking 0、`zmodu audit` PASS（4 suppressed）、`zig fmt` / `check_module_deps` / `check_file_size` / `check_alloc_owner` / `check_deps_pins` / `check_builtin_apps` OK。
 

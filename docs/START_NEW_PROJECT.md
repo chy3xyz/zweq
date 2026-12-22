@@ -35,7 +35,7 @@
     3. `src/main.zig`（`const <slug> = @import("apps/<slug>/root.zig")` + `migrate` 列表里的 `<slug>.persistence.infos` + `module` 列表里的 `<slug>.module`）
     4. `src/wiring_services.zig`（import + `State` 字段 + `init` 构造）
     5. `src/wiring_http.zig`（import + `HttpState` 字段 + `init` 构造 + `v1_scope.mount`）
-    6. `src/modules/permission/catalog.zig`（`{slug}:read` / `write`）+ `src/nav_catalog.zig`（菜单，可选）
+    6. `src/modules/permission/catalog/catalog.zig`（`{slug}:read` / `write`）+ `src/nav_catalog.zig`（菜单，可选）
     7. `scripts/gate/` 里对应断言 / `scripts/check_app_platform.sh` 相关块
   - 每裁一个跑 `zig build test`、`python3 scripts/check_builtin_apps.py`、`python3 scripts/check_module_deps.py`。
   - **只想关掉、不想删代码**：给默认 plan 配 `plan.modules`（`legacy` 默认全开），或用 module registry / `apps/{slug}/modules/{module}` 停用——两者都是运行时的，不动代码。

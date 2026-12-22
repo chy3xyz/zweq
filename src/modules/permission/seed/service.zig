@@ -1,12 +1,12 @@
 //! Idempotent seed: default roles + catalog permissions + admin role bindings.
 
 const std = @import("std");
-const catalog = @import("catalog.zig");
-const permission = @import("root.zig");
+const catalog = @import("../catalog/catalog.zig");
+const rbac_service = @import("../rbac/service.zig");
 
-pub fn seedDefaults(allocator: std.mem.Allocator, io: std.Io, store: *permission.persistence.RoleStore, tenant_id: i64) !void {
+pub fn seedDefaults(allocator: std.mem.Allocator, io: std.Io, store: *rbac_service.RoleStore, tenant_id: i64) !void {
     const now = @import("zmodu").time.wallClockSeconds(io);
-    var svc = permission.service.RoleService.init(allocator, io, store);
+    var svc = rbac_service.RoleService.init(allocator, io, store);
 
     // ── Permissions (module:action) ───────────────────────────────
     var perm_ids = std.ArrayList(i64).empty;
@@ -41,10 +41,10 @@ pub fn seedDefaults(allocator: std.mem.Allocator, io: std.Io, store: *permission
     }
 
     std.log.info("[permission] catalog seeded ({d} permissions, roles founder/admin/operator)", .{perm_ids.items.len});
-    @import("../../middleware_permission_cache.zig").invalidate();
+    @import("../../../middleware_permission_cache.zig").invalidate();
 }
 
-fn findPermission(store: *permission.persistence.RoleStore, tenant_id: i64, module: []const u8, action: []const u8) !?i64 {
+fn findPermission(store: *rbac_service.RoleStore, tenant_id: i64, module: []const u8, action: []const u8) !?i64 {
     var list = try store.listPermissions(1, 500, tenant_id, null);
     defer list.free(store.allocator);
     for (list.items) |p| {
@@ -56,7 +56,7 @@ fn findPermission(store: *permission.persistence.RoleStore, tenant_id: i64, modu
 }
 
 fn ensureRole(
-    svc: *permission.service.RoleService,
+    svc: *rbac_service.RoleService,
     allocator: std.mem.Allocator,
     tenant_id: i64,
     name: []const u8,
@@ -88,12 +88,12 @@ fn ensureRole(
 pub fn ensureAppPermissions(
     allocator: std.mem.Allocator,
     io: std.Io,
-    store: *permission.persistence.RoleStore,
+    store: *rbac_service.RoleStore,
     tenant_id: i64,
     codes: []const []const u8,
 ) !usize {
     const now = @import("zmodu").time.wallClockSeconds(io);
-    var svc = permission.service.RoleService.init(allocator, io, store);
+    var svc = rbac_service.RoleService.init(allocator, io, store);
     const founder_id = try ensureRole(&svc, allocator, tenant_id, "创始人", "founder", "站点创始人，拥有全部权限");
     const admin_id = try ensureRole(&svc, allocator, tenant_id, "管理员", "admin", "管理员，拥有全部权限");
     var added: usize = 0;
@@ -126,12 +126,12 @@ pub fn ensureAppPermissions(
         if (old_pid == new_pid) continue;
         try copyLegacyGrants(store, tenant_id, old_pid, new_pid, now);
     }
-    @import("../../middleware_permission_cache.zig").invalidate();
+    @import("../../../middleware_permission_cache.zig").invalidate();
     return added;
 }
 
 /// 把「有 old_pid 角色」的授权复制到 new_pid（幂等）。
-fn copyLegacyGrants(store: *permission.persistence.RoleStore, tenant_id: i64, old_pid: i64, new_pid: i64, now: i64) !void {
+fn copyLegacyGrants(store: *rbac_service.RoleStore, tenant_id: i64, old_pid: i64, new_pid: i64, now: i64) !void {
     var page: usize = 1;
     while (true) : (page += 1) {
         var roles = try store.listRoles(page, 200, tenant_id);
@@ -153,5 +153,5 @@ fn copyLegacyGrants(store: *permission.persistence.RoleStore, tenant_id: i64, ol
         }
         if (roles.items.len < 200) break;
     }
-    @import("../../middleware_permission_cache.zig").invalidate();
+    @import("../../../middleware_permission_cache.zig").invalidate();
 }

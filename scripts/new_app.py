@@ -18,7 +18,7 @@
 **默认（不带 --wire）**：不自动接线，并在目录里留一个 .scaffold 草稿标记（check_builtin_apps.py 会跳过），
 刚生成完 zig build test 与各 lint 仍是绿的；照最后打印的 checklist 手动接线后删 .scaffold。
 **带 --wire**：自动接线 registry.zig / schema.zig / main.zig / wiring/services.zig / wiring/http.zig /
-permission/catalog.zig（nav 可选不动）并删 .scaffold；任何 anchor 不匹配 → 不改任何宿主文件。
+permission/catalog/catalog.zig（nav 可选不动）并删 .scaffold；任何 anchor 不匹配 → 不改任何宿主文件。
 接线点以 docs/NEW_APP.md 与现有 App（checkin / vote）的写法为准。
 
 退出码：0 成功；2 校验失败（slug/name 非法、重名、保留名、目录已存在等）；3 wire anchor 不匹配。
@@ -559,7 +559,7 @@ def print_checklist(slug: str) -> None:
     init 里构造 %s.persistence.%sStore.init(...) 与 %s.service.%sService.init(...)。
  5. src/wiring/http.zig：照 checkin / vote 的写法 —— HttpState 加 %s_api 字段并构造，
     再 try v1_scope.mount(%s.api.%sApi(...), &self.%s_api);。
- 6. src/modules/permission/catalog.zig：加 {{ .module = "%s", .action = "read" }} 与 "write"
+ 6. src/modules/permission/catalog/catalog.zig：加 {{ .module = "%s", .action = "read" }} 与 "write"
     （与 api.zig 的 permission 对齐）。
  7. 可选 src/nav/catalog.zig：加一条 permission = "%s:read" 的导航项。
  8. 订阅 gate：按 host_module="%s" 自动生效（app_subscription.byHostModule，无需改 core）；
@@ -616,13 +616,13 @@ def wire(root: pathlib.Path, slug: str, dry_run: bool = False) -> list[str]:
     """把 src/apps/<slug>/ 接进宿主 6 个文件；返回 errors（空 = 成功）。
 
     全部 anchor 命中才会写盘（避免半接线状态）：registry.zig / schema.zig /
-    main.zig / wiring/services.zig / wiring/http.zig / permission/catalog.zig。
+    main.zig / wiring/services.zig / wiring/http.zig / permission/catalog/catalog.zig。
     成功后删除 .scaffold（check_builtin_apps.py 才会把它算进去）。
     """
     p = pascal_case(slug)
     rels = ['src/apps/registry.zig', 'src/schema.zig', 'src/main.zig',
             'src/wiring/services.zig', 'src/wiring/http.zig',
-            'src/modules/permission/catalog.zig']
+            'src/modules/permission/catalog/catalog.zig']
     texts = {}
     for rel in rels:
         fp = root / rel
@@ -696,7 +696,7 @@ def wire(root: pathlib.Path, slug: str, dry_run: bool = False) -> list[str]:
          % (slug, p, slug, slug), 'v1 mount')
 
     # 6) permission catalog —— read + write
-    edit('src/modules/permission/catalog.zig', '    .{ .module = "points", .action = "write" },',
+    edit('src/modules/permission/catalog/catalog.zig', '    .{ .module = "points", .action = "write" },',
          '    .{ .module = "%s", .action = "read" },\n    .{ .module = "%s", .action = "write" },\n'
          % (slug, slug), 'permission entries')
 

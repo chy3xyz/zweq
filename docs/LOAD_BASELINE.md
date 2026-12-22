@@ -110,7 +110,7 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 - wiring (`src/wiring_services.zig`) 在 `catalog_permissions.init` 后调 `permission_cache.enable(io)` 启用；
   单测默认不启用（行为不变）。
 - 任何 RBAC 写操作立即调 `invalidate()` 清空：RoleService.create/update/delete/grant/revoke/
-  assignRole/bindPermission/unbindPermission、permission/seed.zig 的 seedDefaults / ensureAppPermissions /
+  assignRole/bindPermission/unbindPermission、permission/seed/service.zig 的 seedDefaults / ensureAppPermissions /
   copyLegacyGrants、UserService.setAdmin（admin → "admin" 权限码）。
 - 命中时 0 SQL；miss 走原 collectPermissionCodes 并回填。新测试 `permission cache: hit per user,
   invalidated on role change`（216 tests）。

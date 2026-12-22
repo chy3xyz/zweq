@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-12-23
+
+### Added
+- **permission 子域**（最后一个小域）：`rbac`（api/persistence/service/model，owns Role/Permission/UserRole/RolePermission，`allowed = ["catalog"]`）/ `catalog`（catalog.zig）/ `seed`（seed.zig，`allowed = ["rbac","catalog"]`）→ **34 子域 / 8 module**（候选已清空）。`ensureAppPermissions` 不再经 service 再导出（消除 rbac↔seed allowed 环），app_platform 改 import `permission/seed/seed.zig`；`RoleStore` 类型别名来自 `rbac/service.zig`；`scripts/new_app.py --wire` 等引用路径同步更新。
+
+### Changed
+- 依赖 pin：zmodu v0.43.21 → v0.43.22（非破坏性：MCP `zmodu_doctor`/`zmodu_harden`、`doctor --json` 的 `ok` 与退出码对齐、JSON 转义修复、边界违规修复提示、子域最佳实践文档）；`zmodu doctor` / `modulith.verify` 行为不变。
+- modulith 公开面收敛：`src/apps/shared/api_auth.zig` → `src/apps_shared_auth.zig`（10 个 App 改 import）；`app_platform/kernel/service.zig` 再导出 manifest/outbox 供 `app_runtime` 使用；新增 `app_platform/api.zig` 组合门面（`Module.public` + 子域 `public` 同步）；`permission` 的 `ensureAppPermissions` 经公开面导出（拆分后位于 `permission/seed/service.zig`）。audit b8 24 → 0。
+- `zmodu harden` `production-profile` advisory：接入 `http.productionProfile`（连接背压/超时统一；本仓自有 access-log/metrics/tracing/health → profile 的 http 三件套/prometheus/health/tracing 全关；securityHeaders 由 profile 统一加、删掉重复 middleware）→ harden findings 2 → 1（仅剩 `allocator`）。
+- `zmodu audit` 存量债务清理：b10/b11/b21/b22 按证据逐行 `audit: ignore`，b25 2 处改 `errdefer` 局部绑定；baseline 131 → 4（仅剩 `a5` 依赖数量建议）。
+
 ## [0.8.1] - 2026-12-23
 
 ### Added
@@ -12,10 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `zmodu audit` b4（@ptrCast(ctx.user_data)）：全部 `ctx.state(Self)`（337 处 / 48 文件，另含子域新文件 38 处）；`zmodu audit` baseline 477 → **131**（`zmodu audit` PASS），b4 清零；新增 9 条为 b11/b21/b22/b10 的 lint 误报/预期路径，逐行 `audit: ignore` 注明理由。
-- `docs/MODULITH.md` §8 更新：31 域 / 7 module；候选只剩 permission。
-- 依赖 pin：zmodu v0.43.21 → v0.43.22（非破坏性：MCP `zmodu_doctor`/`zmodu_harden`、`doctor --json` 的 `ok` 与退出码对齐、JSON 转义修复、边界违规修复提示、子域最佳实践文档）；`zmodu doctor` / `modulith.verify` 行为不变。
-- modulith 公开面收敛：`src/apps/shared/api_auth.zig` → `src/apps_shared_auth.zig`（10 个 App 改 import）；`app_platform/kernel/service.zig` 再导出 manifest/outbox 供 `app_runtime` 使用；新增 `app_platform/api.zig` 组合门面（`Module.public` + 子域 `public` 同步）；`permission/service.zig` 再导出 `ensureAppPermissions`。audit b8 24 → 0。
-- `zmodu audit` 存量债务清理：b10/b11/b21/b22 按证据逐行 `audit: ignore`，b25 2 处改 `errdefer` 局部绑定；baseline 131 → 4（仅剩 `a5` 依赖数量建议）。
 
 ## [0.8.0] - 2026-12-23
 

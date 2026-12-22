@@ -6,8 +6,30 @@ pub const info = zigmodu.api.Module{
     .description = "RBAC: roles, permission grants, user-role bindings",
     .dependencies = &.{ "audit", "user" },
     .is_internal = false,
-    // 公开面：默认 3 个 + seed.zig（app_platform 装 App 时 ensureAppPermissions）。
-    .public = &.{ "service.zig", "api.zig", "model.zig", "seed.zig" },
+    // 公开面（module 级）：rbac 三件套 + seed（app_platform 装 App 时 ensureAppPermissions）。
+    .public = &.{ "rbac/service.zig", "rbac/api.zig", "rbac/model.zig", "seed/service.zig" },
+    // 子域（zmodu 0.43.21）：rbac（角色/权限/绑定 + schema）/ catalog（权限码目录）/ seed（默认种子）。
+    // rbac → catalog（persistence 读 catalog）；seed → rbac + catalog；rbac 不回引 seed（无环）。
+    .domains = &.{
+        .{
+            .name = "rbac",
+            .path = "rbac",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .allowed = &.{"catalog"},
+            .owns = &.{ "Role", "Permission", "UserRole", "RolePermission" },
+        },
+        .{
+            .name = "catalog",
+            .path = "catalog",
+            .public = &.{"catalog.zig"},
+        },
+        .{
+            .name = "seed",
+            .path = "seed",
+            .public = &.{"service.zig"},
+            .allowed = &.{ "rbac", "catalog" },
+        },
+    },
 };
 
 pub fn init() !void {}

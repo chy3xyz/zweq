@@ -9,7 +9,7 @@ const audit_svc = @import("../audit/service.zig");
 const url_guard = @import("../../http/url_guard.zig");
 const payment_service = @import("../payment/service.zig");
 const setting_store_mod = @import("../setting/service.zig");
-const permission_persist = @import("../permission/service.zig");
+const permission_persist = @import("../permission/rbac/service.zig");
 const service = @import("../app_platform/kernel/service.zig");
 
 pub fn AppsApi(comptime Service: type) type {

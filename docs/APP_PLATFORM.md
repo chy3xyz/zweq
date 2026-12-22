@@ -223,7 +223,7 @@ apps 的写操作（register / plan / subscribe / trial / cancel / set_status / 
 | secret 配置掩码 | `GET /api/v1/apps/{slug}/config` 对 `type:"secret"` 的 settings 只返回占位符 `********`（不回明文）；`PUT` 传回 `********` = 不修改（否则照常写入）。AppConfig 仍为明文存库 |
 | base_url SSRF 基线 | `POST/PUT /api/v1/apps` 校验 `base_url`：必须 http(s) 且默认拒绝字面内网/回环地址（复用 `http/url_guard.zig`）。本机 sidecar 场景需设 `ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=true`（此时只校验 http(s) 形状）。`app_proxy` 转发前复核一次（防存量数据绕过） |
 | app proxy 限流 | `app_proxy` 是全局中间件、不走 v1 scope 的 limiter → 现在自带 per-IP 限流：**120 次/分**（registry 令牌桶 refill 2/s；Redis 后端时固定窗口）。超限 429，内部错误 fail-open |
-| manifest.permissions → RBAC | 注册 App 时把 manifest 里声明的权限码（`module:action`，如 `sanyuan:session:read`）写入 `permission` 表并绑给 founder/admin 角色（`permission/seed.ensureAppPermissions`，幂等）。否则非 admin 的 App 菜单永远不显示（`hasCode` 恒 false） |
+| manifest.permissions → RBAC | 注册 App 时把 manifest 里声明的权限码（`module:action`，如 `sanyuan:session:read`）写入 `permission` 表并绑给 founder/admin 角色（`permission/seed/service.zig` 的 `ensureAppPermissions`，幂等）。否则非 admin 的 App 菜单永远不显示（`hasCode` 恒 false） |
 | AppOrder 过期 / 取消 | 订单带 `expires_at`（创建时 = now + 2h，与微信 JSAPI 默认有效期一致）；过期后 `complete` → **410**；`POST /api/v1/apps/{slug}/orders/{order_no}/close`（pending → closed，CAS；已处理 → 409）。closed 订单 complete → 409 |
 
 环境变量：`ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL`（默认 false）。
@@ -1404,7 +1404,7 @@ python3 scripts/new_app.py <slug> "<显示名>" --force   # 只覆盖仍带 .sca
 python3 scripts/new_app.py --selftest
 ```
 
-`--wire`：生成后自动接线（registry.zig / schema.zig / main.zig / wiring_services.zig / wiring_http.zig / permission/catalog.zig）并删 `.scaffold`；任一 anchor 不匹配 → 不改任何宿主文件（退出码 3）。`--dry-run --wire` 只校验 anchor。
+`--wire`：生成后自动接线（registry.zig / schema.zig / main.zig / wiring_services.zig / wiring_http.zig / permission/catalog/catalog.zig）并删 `.scaffold`；任一 anchor 不匹配 → 不改任何宿主文件（退出码 3）。`--dry-run --wire` 只校验 anchor。
 
 生成 `src/apps/<slug>/` 7 个文件 + `.scaffold` 草稿标记：
 
