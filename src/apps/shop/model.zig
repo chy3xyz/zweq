@@ -5,7 +5,7 @@
 //! shop_graph 与 persistence.zig 的 graph 都按这个顺序建图）。
 
 const catalog_model = @import("catalog/model.zig");
-const trade_model = @import("trade/model.zig");
+const trade_model = @import("trade_model.zig");
 const content_model = @import("content/model.zig");
 const marketing_model = @import("marketing/model.zig");
 

@@ -1,107 +1,139 @@
 # Modulith 边界指南（模块 → 子域 → 公开面）
 
-> 适用范围：zweq 的 modular monolith 结构 —— **顶层 module（33 个）** 与 **复杂 App 内的子域**（shop → catalog / content / marketing / trade.*）。
-> 相关：[ARCHITECTURE.md](ARCHITECTURE.md)、[APP_PLATFORM.md](APP_PLATFORM.md) `48（shop 按域拆分）、[ZMODU_MODULITH_PROPOSAL.md](proposals/zmodu-modulith-subdomains.md)（给 zmodu 的提案）。
+> **zmodu 0.43.20 原生支持子域边界**（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains`。
+> 本仓已适配（本文）：`src/apps/shop/module.zig` 声明 9 个子域；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删除。
+> 相关：[ARCHITECTURE.md](ARCHITECTURE.md)、[APP_PLATFORM.md](APP_PLATFORM.md) `48、[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（原始提案）。
 
-## 1. 两层边界，两种执行方式
+## 1. 两层边界 + 两道体检
 
 | 层 | 单位 | 声明 | 谁执行 |
 | --- | --- | --- | --- |
-| **Module（App）** | `src/modules/<x>`、`src/apps/<x>` | `module.zig` 的 `.dependencies` | `scripts/check_module_deps.py`（声明必须 == 真实 import 图）+ zmodu 启动校验（missing / cycle） |
-| **子域（domain）** | `src/apps/shop/<domain>/`（`trade/<sub>/` 等） | `src/apps/<app>/domains.json` | `scripts/check_domain_deps.py`（本指南第 3 节）；`zig build lint-domains` / CI 同跑 |
+| **Module（App）** | `src/modules/<x>`、`src/apps/<x>`（33 个） | `module.zig` 的 `.dependencies`（+ 可选 `.allowed_dependencies` / `.public` / `.publishes` / `.listens`） | `scripts/check_module_deps.py`（声明 == 真实 import）· zmodu 启动校验（missing/self/cycle）· `zmodu.doctor` |
+| **子域（domain）** | `src/apps/shop/<domain>/`（9 个） | `module.zig` 的 `.domains`（`Subdomain{ name, path, public, allowed, owns }`） | **zmodu 原生**：`zmodu.modulith.verify`（`src/tests/modulith_test.zig` 里，`zig build test` 即跑）+ `zmodu.doctor` |
 
-**为什么要有子域边界**：shop 是一个 App（1 个 module.zig / 1 个 BuiltinApp），但内部有 19 张表、66 条路由、9 个子域。
-只靠 module 级边界，子域之间可以任意 import（Zig 的 lazy analysis 连循环 import 都能编过）→ 半年后又长回大泥球。
-所以把 shop 的边界下沉一级：**子域有名字、有公开面、有 allowed 边、有 schema 归属，且被 lint 强制**。
+两层都查 **源码事实**：
+- `zmodu.modulith.verify(io, allocator, .{ .root = "." })` → 返回 `Report`（modules + findings）；
+- `zmodu doctor`（CLI，外部工具）跑同一套扫描，违规退出 1，`--json` 输出 `boundaries`。
 
-> 来源：Spring Modulith（ApplicationModules.verify()、named interfaces、allowedDependencies）、Simon Brown / Kamil Grzybek 的 modular monolith 实践 ——「按业务域（bounded context）垂直切，模块只暴露公开 API，跨模块用接口/事件，数据归模块所有」。
-
-## 2. 结构（以 shop 为例）
+## 2. 结构（shop）
 
 ```
 src/apps/shop/
-  domains.json             ← 子域边界清单（本指南 `3）
-  module.zig  app.zig  root.zig          ← module 级（zmodu / BuiltinApp）
-  api.zig  service.zig  persistence.zig  model.zig   ← 聚合层（aggregate_dirs: ""、trade）
-  catalog/     {model,persistence,service,api}.zig
-  content/     ...
-  marketing/   ...
+  module.zig               ← info.domains 声明（唯一事实来源）
+  api.zig service.zig persistence.zig model.zig      ← module 根：组合根（可 import 任意子域）
+  trade_api.zig trade_service.zig trade_model.zig    ← trade 聚合（原 trade/{api,service,model}.zig；搬到根）
+  persistence.zig                                    ← 含原 TradeStore（原 trade/persistence.zig 合并）
+  catalog/  content/  marketing/                     ← 子域四件套 {model,persistence,service,api}.zig
   trade/
-    api.zig service.zig persistence.zig model.zig   ← 聚合层（trade）
-    cart/  address/  order/  refund/  comment/  favorite/   ← 子域四件套
+    cart/  address/  order/  refund/  comment/  favorite/   ← 子域四件套（trade.order 等）
 ```
 
-- 每个子域四件套：`model.zig`（schema + Row + DTO）、`persistence.zig`（Store，**私有**）、`service.zig`（业务方法，**公开面**）、`api.zig`（HTTP handler，**公开面**）。
-- **聚合层**（`src/apps/shop/*.zig`、`src/apps/shop/trade/*.zig`）是组合根：把各域的 service/api/model 汇总到对外的 `ShopService` / `ShopApi` / `ShopStore` / `ShopModel`。它**可以** import 任何域；域不能 import 别的域（除非 allowed）。
-- 当前实际：**9 个域，44 个域文件，11 个聚合层文件，19 个 schema 各有唯一 owner；跨域 import 边 = 0**（全部经聚合层 / core 门面 / 事件）。
+- 子域四件套：`model`（schema + Row + DTO）、`persistence`（Store，私有）、`service`（业务，公开面）、`api`（HTTP handler，公开面）。
+- **聚合层 = module 根的文件**（`api.zig / service.zig / persistence.zig / model.zig / trade_*`）：组合根，可 import 任意子域。
+- zmodu 的子域规则要求：`domains` 一声明，`src/apps/shop/**/*.zig` 要么在某个 `domain.path` 下，要么在 module 根的聚合文件里
+  （带子目录但没登记 → `undeclared-domain-dir`）。所以 trade 聚合文件从 `trade/` 搬到了 module 根（`trade_api.zig` 等）。
+- 现在：**9 域 / 19 schema 各有唯一 owner / 跨域 import 边 = 0**（全部经聚合层 / core 门面 / 事件）。
 
+## 3. `info.domains` 声明（`src/apps/shop/module.zig`）
 
-## 3. `domains.json` 声明
-
-`src/apps/shop/domains.json`（机器读的单一事实来源）：
+```zig
+pub const info = zigmodu.api.Module{
+    .name = "shop",
+    .dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "task", "user" },
+    .domains = &.{
+        .{ .name = "catalog", .path = "catalog",
+           .public = &.{ "service.zig", "api.zig", "model.zig" },
+           .owns = &.{ "ShopCategory", "ShopProduct", "ShopProductSku" } },
+        // content / marketing / trade.cart / trade.address / trade.order / trade.refund / trade.comment / trade.favorite …
+    },
+};
+```
 
 | 字段 | 含义 |
 | --- | --- |
-| `aggregate_dirs` | 聚合层目录（相对 app 根；`""` = 顶层文件）。这些目录里的文件可 import 任意域 |
-| `domains[].name` | 域名（唯一）：`catalog` … `trade.order` |
-| `domains[].path` | 相对 app 根的目录（唯一） |
-| `domains[].public` | **公开面文件**（相对域目录）：目前统一 `service.zig` / `api.zig` / `model.zig`；`persistence.zig` 不在其中 → 私有 |
-| `domains[].allowed` | 允许跨域依赖的目标域名（白名单；当前全空） |
-| `domains[].schemas` | 该域**拥有**的 zent `Schema("Name")`（数据归属；当前 19 个，无重叠无遗漏） |
+| `name` | 子域名（唯一；用 `.` 分层，如 `trade.order`） |
+| `path` | 相对 module 根的目录（唯一） |
+| `public` | 其他子域可 import 的文件（相对域目录）：`service.zig` / `api.zig` / `model.zig`（`persistence.zig` 永远私有） |
+| `allowed` | 允许跨域依赖的目标子域名（白名单；当前全空） |
+| `owns` | 该域拥有的 zent `Schema("Name")`（数据归属；zmodu 报 `schema-unowned` / `schema-owner-conflict`） |
 
-## 4. 规则（`scripts/check_domain_deps.py` 强制）
+`allowed_dependencies`（module 级白名单）当前未填（空 = 现状的 `dependencies` 校验）。
 
-1. **未登记目录** → 报错：`src/apps/shop/**/*.zig` 必须落在某个 `domain.path` 或 `aggregate_dirs` 里。
-2. **跨域 import 必须声明**：域 A 的文件 import 域 B 的文件，必须 `A.allowed` 里有 `B`。
-   - 未声明 → `cross-domain import not allowed: a/x.zig -> b (b/y.zig)`。
-3. **跨域只能走公开面**：即使 allowed，也只能 import B 的 `public` 文件（`service.zig` / `api.zig` / `model.zig`）；
-   摸 `persistence.zig` 等私有文件 → `cross-domain import must use b public surface, got private file persistence.zig`。
-4. **allowed 图必须无环**（DAG）：`allowed-dependency cycle: a -> b -> a`。
-5. **数据归属唯一**：域内 `Schema("Name")` 集合必须 == `schemas`；跨域重复 / 无主表 → 报错。
-6. 同域 import、聚合层 import、`src/apps/core.zig` 门面、`src/apps/shared/*`、其它 App（`src/apps/<other>/*`）不在本 lint 范围：
-   前两者是设计内；后两者由 `check_module_deps.py`（app 级 `module.zig` 依赖声明）管。
+## 4. 规则（zmodu 0.43.20 体检项）
 
-**执行**：
+### 子域级（必须 0 条；`modulith_test.zig` 硬断言）
+| kind | 含义 |
+| --- | --- |
+| `domain-decl-unreadable` | 声明本身有问题（空名/空路径、重名重路径、allowed 自己或未知目标） |
+| `domain-cycle` | `allowed` 图有环（启动校验也拦） |
+| `domain-import-not-allowed` | 子域 A import 子域 B 的文件，但 A 的 `allowed` 没有 B |
+| `domain-private-file` | 已 allowed，但 import 的不是 B 的 `public` 文件（如 `persistence.zig`） |
+| `undeclared-domain-dir` | `src/apps/shop/**/*.zig` 不在任何声明域下，也不在 module 根 |
+| `schema-unowned` / `schema-owner-conflict` | `owns` 与 `Schema("…")` 不一致 / 同一 schema 被两个域拥有 |
 
+### module / shared 级（zmodu 0.43.20 收紧的「公开面」体检）
+- 跨模块 import 只能落在对方的 `public` 面（默认 `service.zig / api.zig / model.zig / events.zig`；`root.zig` 是组合根 barrel，不给别人用）；
+  且目标 module 要写在 `dependencies` 里 → `module-private-file` / `undeclared-module-import` / `public-reexport-private`。
+- 共享文件（`src/` 下但不是 module、也不是组合根 `src/*.zig` 或 `src/tests/`）也同规则 → `shared-private-file`。
+- `api.zig` / `model.zig` 不得 import 同模块 `persistence.zig`；其他层（除 service/persistence/module/root/test/tests）也不行 → `layer-persistence-import`。
+- `is_internal = true` 的 module 不能出现在别人的 `dependencies`（→ `internal-dependency`）。
+- 这些在 `modulith_test.zig` 里以 **baseline 166** 登记（只允许往下，不允许变大）；存量与计划见 `6。
+
+### 执行
 ```bash
-zig build lint-domains                                 # = python3 scripts/check_domain_deps.py src
-python3 scripts/check_domain_deps.py --selftest        # lint 自己的正反例（8 条）
+zig build test                      # 含 src/tests/modulith_test.zig → zmodu.modulith.verify（33 modules）
+zmodu doctor                        # 同一套扫描的 CLI（外部工具；--json 出 boundaries）
 ```
 
-CI `build-test` job 里 `check_domain_deps.py` 与它的 selftest 都跑；`docs/TESTING.md` 闸门表有登记。
-
+CI `build-test` job 跑 `zig build test`（所以 verify 在 CI 里）。
 
 ## 5. 常用操作
 
-### 新增一个子域（例如 trade.pickup）
-1. 建 `src/apps/shop/trade/pickup/{model,persistence,service,api}.zig`（照现有域四件套）。
-2. `domains.json` 加一条 `{ name: "trade.pickup", path: "trade/pickup", public: [...], allowed: [], schemas: [...] }`。
-3. 在 `trade/service.zig`（聚合）里 delegate；`trade/api.zig` 里挂 `Mixin`；`trade/model.zig` re-export；`persistence` 的 `TradeStore` 挂域 Store。
-4. `zig build lint-domains` + `zig build test`。忘了 `domains.json` → `undeclared directory` 报错。
+### 新增子域（例如 trade.pickup）
+1. 建 `src/apps/shop/trade/pickup/{model,persistence,service,api}.zig`。
+2. `shop/module.zig` 的 `.domains` 加一条 `.{ .name = "trade.pickup", .path = "trade/pickup", .public = &.{ "service.zig", "api.zig", "model.zig" }, .owns = &.{ "ShopPickup"} }`。
+3. 聚合层（module 根）挂接：`trade_service.zig` delegate、`trade_api.zig` `Mixin`、`trade_model.zig` re-export、`persistence.zig` `TradeStore` 挂域 Store。
+4. `zig build test`（verify 会报 `undeclared-domain-dir` / `schema-unowned` 直到全对）。
 
-### 允许 A → B 的跨域依赖
-1. `domains.json`：`A.allowed` 加 `"B"`（并确认无环）。
-2. 只在 A 里 import `B/service.zig`（或 `api.zig` / `model.zig` 里的公开名），不要 import `B/persistence.zig`。
-3. `zig build lint-domains`。
-> 先想一下：能不能用事件（HostEvent + outbox）或让组合根（聚合层）来做？跨域直调是最后手段。
+### 允许 A → B 跨域依赖
+1. `module.zig`：`A.allowed` 加 `"B"`（确认 `allowed` 图无环）。
+2. A 里只 import `B/service.zig` / `api.zig` / `model.zig`（`B` 的 `public`）；`persistence.zig` 永远不行。
+3. `zig build test` 过 `modulith_test`。先考虑：事件（HostEvent + outbox）或聚合层是否更合适。
 
 ### 什么时候拆子域
-- 一个域 `model+persistence+service+api` 开始超过 ~1,000 行（或单文件接近 1800 行 lint 上限）且能按业务能力再分 → 拆（trade 的 `cart/order/...` 就是这么来的，最大文件 373 行）。
-- 拆分必须是「按能力」而不是「按层」；拆分后 `domains.json` + 聚合层桥接名保持兼容。
+一个域四件套开始 >~1,000 行（或单文件接近 1800 行 lint 上限）且能按业务能力再分 → 拆（trade 的 cart/order/… 就是这么来的）。
+拆完 `domains` + 聚合层桥接名保持兼容（参考本次 trade 聚合搬根：`trade_api.zig / trade_service.zig / trade_model.zig`，TradeStore 合进 `persistence.zig`）。
 
-### 跨 App / 跨 module 怎么通信
-- 强一致、同事务：走 `service` 公开方法或 `persistence.Tx`（app 级 `module.zig` 依赖声明）。
-- 副作用解耦：`HostEvent` + `app.eventBus(T)` → durable `AppEventOutbox` → `apps.event.deliver` 任务（见 APP_PLATFORM.md）。
-- App 间直接 import 兄弟 App 的 `service.zig` 是允许的（`check_module_deps` 会算进依赖）；尽量少、并写进 `module.zig` 的 `dependencies`。
+### 跨 App / 跨 module
+- 强一致、同事务：`service` 公开方法（`dependencies` 要登记）；副作用：HostEvent + durable outbox。
+- 直接 import 兄弟 App 的 `service.zig` 仍允许（zmodu 新规则要 `dependencies` 里列它 — `check_module_deps.py` 双向校验）。
 
-## 6. 什么还没被强制（roadmap）
+## 6. 已知存量：166 条「跨模块公开面」体检（不是 0）
 
-| 缺口 | 现状 | 计划 |
-| --- | --- | --- |
-| 层内违规（api 里写 SQL、service 直接用 `http.Context`） | 约定 + review；`docs/ARCHITECTURE.md` 的 layer 表 | 可再加静态 lint |
-| 跨 App 直接 import 兄弟 `service.zig` | 合法（app 级依赖），没有「只能走 interface」的约束 | 给 zmodu 提案 named interface |
-| 表级读写归属 | 只校验 `Schema()` 归属；SQL 具体访问哪张表不查 | 若要更强：分析 zent 查询引用 |
-| `domains.json` 与实际 public 面的编译期检查 | Python lint 扫描（CI 强制）；不是编译器报错 | 提案 zmodu 内建 `zmodu.modulith.verify()` |
+zmodu 0.43.20 首次把 function-level 的「跨模块公开面」变成 blocking（需要跑 `zmodu doctor` 才看得到；之前只有 `check_module_deps.py` 管「依赖声明」）。
+首次对本仓跑：**197 条** → 本轮适配修掉 31 条 → **166** 条（在 `modulith_test.zig` 的 `known_other_blocking` 登记，只许降不许升）：
 
-给 zmodu 的正式提案（让其原生支持 subdomain / allowed-dependencies / public-surface / verify）：
-[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)。
+| kind | 数量 | 现状（典型） |
+| --- | ---: | --- |
+| `shared-private-file` | 111 | `src/wiring/http.zig`（34）、`src/wiring/services.zig`（31）、`src/services/wire.zig`（14）、`src/apps/registry.zig`（10）、`src/apps/core.zig`（9）… 通过 `root.zig` / `app.zig` 等非公开文件 import 别的模块（默认公开面是 `service/api/model/events`） |
+| `module-private-file` | 55 | `app_runtime` → `app_platform` 的 `persistence.zig / manifest.zig` 等（`persistence.zig` 30 条）；`system` → `app_platform`；`ai` → `app_runtime` 等 |
+
+**本轮已修（197 → 166）**：
+- `internal-dependency` 29 条：`audit` / `mail_template` 被 29 个模块依赖却标 `is_internal = true` → 改 `false`（它们是共享基础设施）。
+- `layer-persistence-import` 9 条：`app_platform/event_hub.zig`、`installer.zig` 直接 import `persistence.zig` → `service.zig` 导出 `pub const AppsStore` 类型别名；
+  trade 聚合的 `TradeStore` 合进 `shop/persistence.zig`（合法的 persistence 层文件），不再有 `trade_persistence.zig` 的层违规。
+
+**下一步（按性价比）**：
+1. `src/wiring/*`、`src/services/wire.zig`、`src/apps/{core,registry}.zig`、`src/middleware/*` 与 `src/nav/admin.zig` → 移到 `src/*.zig`（zmodu 定义的 composition root）或改走各家 `public` 面（`root.zig → service/api/model`）。
+2. 给 `app_platform` / `app_runtime` 的 `Module.public` 增加真正对外的那几个文件（`manifest.zig` / `event_hub.zig` / `*_dto.zig` …）；`persistence.zig` 型 30 条要改走 `service.zig` 方法或把类型搬进 `model.zig`。
+3. `publishes` / `listens` 事件声明：等上面清完再开（非空就会被核对）。
+4. `Subdomain.interfaces` / `allowed_dependencies`：有真实跨域边时再用。
+
+> baseline 只是「不增加」的护栏，不是「已达标」；对外说明时别把 166 说成 0。
+
+## 7. 参考
+
+- zmodu 指南：`docs/guide/MODULITH.md`（`2.3` 跨模块，`2.4` 子域）；`examples/modulith-domains`。
+- zmodu API：`zmodu.core.Module{ .domains, .allowed_dependencies, .public, .publishes, .listens }`；`zmodu.modulith.verify(io, allocator, .{ .root = "." })`。
+- 原始提案：[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（issue chy3xyz/zmodu#30）。
+- 拆分记录：[APP_PLATFORM.md](APP_PLATFORM.md) `48 / `48.1（现在 trade 聚合在 module 根，见 `2 的说明）。

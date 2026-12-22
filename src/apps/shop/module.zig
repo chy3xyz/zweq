@@ -1,4 +1,12 @@
 //! ZigModu module `shop` — 商城。
+//!
+//! `domains`：子域边界（modulith，zmodu 0.43.20+）。声明是唯一事实来源：
+//! zmodu.modulith.verify / zmodu doctor 校验「跨子域 import 必须 allowed 且只走 public」
+//! 与 `.owns` 的 schema 归属；语义/新增域流程见 docs/MODULITH.md。
+//!
+//! 聚合层（组合根）在 module 根：api.zig / service.zig / persistence.zig / model.zig /
+//! trade_api.zig / trade_service.zig / trade_model.zig。它们可以
+//! import 任意子域；子域之间不能（除非 allowed），且只能走对方的 public 文件。
 const zigmodu = @import("zmodu");
 
 pub const info = zigmodu.api.Module{
@@ -6,6 +14,62 @@ pub const info = zigmodu.api.Module{
     .description = "商城（商品/购物车/订单/退款）",
     .dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "task", "user" },
     .is_internal = false,
+    .domains = &.{
+        .{
+            .name = "catalog",
+            .path = "catalog",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{ "ShopCategory", "ShopProduct", "ShopProductSku" },
+        },
+        .{
+            .name = "content",
+            .path = "content",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{ "ShopOutlet", "ShopArticle", "ShopWebhook" },
+        },
+        .{
+            .name = "marketing",
+            .path = "marketing",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{ "ShopBalancePlan", "ShopGroupon", "ShopGrouponTeam", "ShopInviteGift", "ShopInviteRecord" },
+        },
+        .{
+            .name = "trade.cart",
+            .path = "trade/cart",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{"ShopCart"},
+        },
+        .{
+            .name = "trade.address",
+            .path = "trade/address",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{"ShopAddress"},
+        },
+        .{
+            .name = "trade.order",
+            .path = "trade/order",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{ "ShopOrder", "ShopOrderProduct", "ShopPickupGuard" },
+        },
+        .{
+            .name = "trade.refund",
+            .path = "trade/refund",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{"ShopRefund"},
+        },
+        .{
+            .name = "trade.comment",
+            .path = "trade/comment",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{"ShopComment"},
+        },
+        .{
+            .name = "trade.favorite",
+            .path = "trade/favorite",
+            .public = &.{ "service.zig", "api.zig", "model.zig" },
+            .owns = &.{"ShopFavorite"},
+        },
+    },
 };
 
 pub fn init() !void {}

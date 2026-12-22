@@ -62,12 +62,6 @@ jobs:
       - name: Module dependencies lint (declared vs real imports)
         run: zig build lint-deps
 
-      - name: Domain dependency lint (modulith subdomain boundaries → src/apps/shop/domains.json)
-        run: python3 scripts/check_domain_deps.py src
-
-      - name: Domain dependency lint selftest (the lint itself catches violations)
-        run: python3 scripts/check_domain_deps.py --selftest
-
       - name: Builtin App invariants (registry ↔ route catalog)
         run: python3 scripts/check_builtin_apps.py
 

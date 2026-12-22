@@ -12,6 +12,7 @@ const task_service = @import("../task/service.zig");
 const installer = @import("installer.zig");
 const event_hub = @import("event_hub.zig");
 
+pub const AppsStore = persist.AppsStore; // 公开类型别名：同模块 event_hub/installer 以它作 store 参数（不再直接 import persistence.zig）
 pub const AppRow = persist.AppRow;
 pub const AppPlanRow = persist.AppPlanRow;
 pub const AppSubscriptionRow = persist.AppSubscriptionRow;

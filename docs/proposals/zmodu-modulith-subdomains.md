@@ -3,7 +3,7 @@
 > **提给**：[chy3xyz/zmodu](https://github.com/chy3xyz/zmodu)（基准：v0.43.17；本地仓库 docs/guide/MODULITH.md 已讲 module 级 modulith）
 > **提案人**：zweq（下游用户）· 2026-12-22
 > **GitHub issue**：https://github.com/chy3xyz/zmodu/issues/30
-> **状态**：草案。zweq 已先在自己的体检里用 Python lint 落地（`scripts/check_domain_deps.py` + `src/apps/shop/domains.json` + `docs/MODULITH.md`），本文是希望 zmodu 内建的能力。
+> **状态**：已落地 — zmodu v0.43.20（2026-12-22）实现：`Module.domains` / `allowed_dependencies` / `public` / `owns` / `interfaces` / `publishes` · `zmodu doctor` 子域扫描 · `zmodu.modulith.verify`。zweq 已于 v0.43.20 适配（见 docs/MODULITH.md 与 CHANGELOG）。原草案保留。zweq 已先在自己的体检里用 Python lint 落地（`scripts/check_domain_deps.py` + `src/apps/shop/domains.json` + `docs/MODULITH.md`），本文是希望 zmodu 内建的能力。
 
 ## TL;DR
 

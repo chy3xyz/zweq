@@ -15,7 +15,7 @@ const crud = zent.crud_helpers;
 const model = @import("model.zig");
 const schema = @import("../core.zig").schema;
 const catalog_model = @import("catalog/model.zig");
-const trade_model = @import("trade/model.zig");
+const trade_model = @import("trade_model.zig");
 const marketing_model = @import("marketing/model.zig");
 const content_model = @import("content/model.zig");
 
@@ -43,9 +43,93 @@ pub const ShopWebhookInfo = infos[17];
 pub const ShopPickupGuardInfo = infos[18];
 
 pub const CatalogStore = @import("catalog/persistence.zig").CatalogStore;
-pub const TradeStore = @import("trade/persistence.zig").TradeStore;
 pub const MarketingStore = @import("marketing/persistence.zig").MarketingStore;
 pub const ContentStore = @import("content/persistence.zig").ContentStore;
+
+// ── 交易域持久层聚合（原 trade/persistence.zig 的 TradeStore，合并在顶部门面以便 import persistence.zig）─
+pub const TradeStore = struct {
+    allocator: std.mem.Allocator,
+    client: Client,
+
+    // ── cart ───────────────────────────────────────────
+    const cart_ops = @import("trade/cart/persistence.zig").Ops(@This());
+    pub const upsertCart = cart_ops.upsertCart;
+    pub const listCarts = cart_ops.listCarts;
+    pub const updateCartQuantity = cart_ops.updateCartQuantity;
+    pub const deleteCart = cart_ops.deleteCart;
+
+    // ── address ────────────────────────────────────────
+    const address_ops = @import("trade/address/persistence.zig").Ops(@This());
+    pub const createAddress = address_ops.createAddress;
+    pub const listAddresses = address_ops.listAddresses;
+    pub const getAddress = address_ops.getAddress;
+    pub const deleteAddress = address_ops.deleteAddress;
+    pub const setDefaultAddress = address_ops.setDefaultAddress;
+    pub const updateAddress = address_ops.updateAddress;
+
+    // ── order ──────────────────────────────────────────
+    const order_ops = @import("trade/order/persistence.zig").Ops(@This());
+    pub const createOrder = order_ops.createOrder;
+    pub const createOrderProduct = order_ops.createOrderProduct;
+    pub const getByClientTradeNo = order_ops.getByClientTradeNo;
+    pub const getOrder = order_ops.getOrder;
+    pub const listOrders = order_ops.listOrders;
+    pub const listOrdersBudget = order_ops.listOrdersBudget;
+    pub const listOrderProductsOn = order_ops.listOrderProductsOn;
+    pub const listOrderProducts = order_ops.listOrderProducts;
+    pub const listOrderProductsByIds = order_ops.listOrderProductsByIds;
+    pub const getOrderProduct = order_ops.getOrderProduct;
+
+    const order_state_ops = @import("trade/order/state_persistence.zig").Ops(@This());
+    pub const updateOrderStatusOn = order_state_ops.updateOrderStatusOn;
+    pub const updateOrderStatus = order_state_ops.updateOrderStatus;
+    pub const markPaidOn = order_state_ops.markPaidOn;
+    pub const cancelOrderOn = order_state_ops.cancelOrderOn;
+    pub const pickupOrderOn = order_state_ops.pickupOrderOn;
+    pub const updateOrderExpress = order_state_ops.updateOrderExpress;
+    pub const listExpiredPending = order_state_ops.listExpiredPending;
+    pub const restoreOrderStockOn = order_state_ops.restoreOrderStockOn;
+    pub const restoreOrderStock = order_state_ops.restoreOrderStock;
+
+    const order_stats_ops = @import("trade/order/stats_persistence.zig").Ops(@This());
+    pub const countOrdersByStatus = order_stats_ops.countOrdersByStatus;
+    pub const countOrdersByStatusOpenid = order_stats_ops.countOrdersByStatusOpenid;
+    pub const sumPaidAmount = order_stats_ops.sumPaidAmount;
+
+    const order_stock_ops = @import("trade/order/stock_persistence.zig").Ops(@This());
+    pub const restoreSkuStockOn = order_stock_ops.restoreSkuStockOn;
+    pub const restoreSkuStock = order_stock_ops.restoreSkuStock;
+    pub const subtractProductSalesOn = order_stock_ops.subtractProductSalesOn;
+    pub const subtractProductSales = order_stock_ops.subtractProductSales;
+
+    const order_pickup_ops = @import("trade/order/pickup_persistence.zig").Ops(@This());
+    pub const pickupLocked = order_pickup_ops.pickupLocked;
+    pub const pickupFail = order_pickup_ops.pickupFail;
+    pub const pickupReset = order_pickup_ops.pickupReset;
+
+    // ── refund ─────────────────────────────────────────
+    const refund_ops = @import("trade/refund/persistence.zig").Ops(@This());
+    pub const createRefund = refund_ops.createRefund;
+    pub const getRefundByOrder = refund_ops.getRefundByOrder;
+    pub const listRefunds = refund_ops.listRefunds;
+    pub const listRefundsByOpenid = refund_ops.listRefundsByOpenid;
+    pub const auditRefundOn = refund_ops.auditRefundOn;
+    pub const auditRefund = refund_ops.auditRefund;
+    pub const getRefundByIdOn = refund_ops.getRefundByIdOn;
+
+    // ── comment ────────────────────────────────────────
+    const comment_ops = @import("trade/comment/persistence.zig").Ops(@This());
+    pub const getCommentByOrderProduct = comment_ops.getCommentByOrderProduct;
+    pub const createComment = comment_ops.createComment;
+    pub const listCommentsByProduct = comment_ops.listCommentsByProduct;
+
+    // ── favorite ───────────────────────────────────────
+    const favorite_ops = @import("trade/favorite/persistence.zig").Ops(@This());
+    pub const favorite = favorite_ops.favorite;
+    pub const isFavorite = favorite_ops.isFavorite;
+    pub const unfavorite = favorite_ops.unfavorite;
+    pub const listFavorites = favorite_ops.listFavorites;
+};
 
 // 行类型再导出：调用方 persist.ShopXxxRow 引用保持不变（定义在 <domain>/model.zig）。
 pub const ShopCategoryRow = catalog_model.ShopCategoryRow;

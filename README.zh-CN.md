@@ -196,7 +196,7 @@ python3 scripts/load_test.py --stages 8:10,32:10 --procs 4
 | [TESTING.md](docs/TESTING.md) | 闸门矩阵与怎么跑 |
 | [START_NEW_PROJECT.md](docs/START_NEW_PROJECT.md) | fork 清单：改名、裁 App、生产环境、部署 |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 常见坑（构建、DB、测试、新 App 接线） |
-| [MODULITH.md](docs/MODULITH.md) | 模块 → 子域边界：domains.json、公开面、allowed 依赖、schema 归属 |
+| [MODULITH.md](docs/MODULITH.md) | 模块 → 子域边界：zmodu 原生 `Module.domains`、公开面、owns、verify |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | 全部环境变量 |
 | [NEW_APP.md](docs/NEW_APP.md) | 新增内置 App（或用 `scripts/new_app.py`） |
 | [multi-instance.md](docs/multi-instance.md) | 横向扩展：什么是共享的、什么是每进程的 |

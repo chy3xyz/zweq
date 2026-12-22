@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const manifest_mod = @import("manifest.zig");
-const persist = @import("persistence.zig");
+const app_service = @import("service.zig");
 const pkg = @import("package.zig");
 const zent = @import("zent");
 
@@ -96,7 +96,7 @@ fn readManifest(allocator: std.mem.Allocator, io: std.Io, dir_path: []const u8) 
 pub fn install(
     allocator: std.mem.Allocator,
     io: std.Io,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     root: []const u8,
     data_dir: []const u8,
@@ -177,7 +177,7 @@ pub fn install(
 pub fn upgrade(
     allocator: std.mem.Allocator,
     io: std.Io,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     root: []const u8,
     data_dir: []const u8,
@@ -271,7 +271,7 @@ pub fn upgrade(
 
 /// 安装 / 升级后 reconcile：删掉 manifest 已不存在的 module 的 AppModuleState 行
 /// （新 module 无行 = 默认启用；已 disabled 的保留）。
-fn reconcileModuleStates(allocator: std.mem.Allocator, store: *persist.AppsStore, tenant_id: i64, slug: []const u8, modules: []const manifest_mod.Module) void {
+fn reconcileModuleStates(allocator: std.mem.Allocator, store: *app_service.AppsStore, tenant_id: i64, slug: []const u8, modules: []const manifest_mod.Module) void {
     const names = store.listModuleStateNames(tenant_id, slug) catch return;
     defer {
         for (names) |n| allocator.free(n);
@@ -292,7 +292,7 @@ fn reconcileModuleStates(allocator: std.mem.Allocator, store: *persist.AppsStore
 fn runMigrations(
     allocator: std.mem.Allocator,
     io: std.Io,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     slug: []const u8,
     app_dir: []const u8,

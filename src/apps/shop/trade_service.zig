@@ -1,13 +1,13 @@
 //! 交易域服务聚合出口 —— 按子域（cart / address / order / refund / comment / favorite）
 //! 以原方法名 `pub const xxx = <domain>.xxx;` 桥接；外部 `shop.service` 的引用面不变。
 
-const cart_svc = @import("cart/service.zig");
-const address_svc = @import("address/service.zig");
-const order_svc = @import("order/service.zig");
-const order_query_svc = @import("order/query_service.zig");
-const refund_svc = @import("refund/service.zig");
-const comment_svc = @import("comment/service.zig");
-const favorite_svc = @import("favorite/service.zig");
+const cart_svc = @import("trade/cart/service.zig");
+const address_svc = @import("trade/address/service.zig");
+const order_svc = @import("trade/order/service.zig");
+const order_query_svc = @import("trade/order/query_service.zig");
+const refund_svc = @import("trade/refund/service.zig");
+const comment_svc = @import("trade/comment/service.zig");
+const favorite_svc = @import("trade/favorite/service.zig");
 
 pub const addCart = cart_svc.addCart;
 pub const listCarts = cart_svc.listCarts;

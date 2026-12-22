@@ -208,7 +208,7 @@ python3 scripts/load_test.py --stages 8:10,32:10 --procs 4
 | [TESTING.md](docs/TESTING.md) | the gate matrix and how to run it |
 | [START_NEW_PROJECT.md](docs/START_NEW_PROJECT.md) | fork checklist: rename, trim Apps, production env, deploy |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | common pitfalls (build, DB, tests, new App wiring) |
-| [MODULITH.md](docs/MODULITH.md) | module → subdomain boundaries: domains.json, public surface, allowed deps, schema ownership |
+| [MODULITH.md](docs/MODULITH.md) | module → subdomain boundaries: zmodu native `Module.domains`, public surface, owns, verify |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | every environment variable |
 | [NEW_APP.md](docs/NEW_APP.md) | build a new built-in App (or use `scripts/new_app.py`) |
 | [multi-instance.md](docs/multi-instance.md) | horizontal scaling: what is shared, what is per-process |

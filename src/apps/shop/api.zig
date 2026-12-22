@@ -123,7 +123,7 @@ pub fn ShopApi(comptime Service: type, comptime UserService: type) type {
 
         // ── 处理函数按子域混入（正文见 <domain>/api.zig）──────────
         const h_catalog = @import("catalog/api.zig").Mixin(Self);
-        const h_trade = @import("trade/api.zig").Mixin(Self);
+        const h_trade = @import("trade_api.zig").Mixin(Self);
         const h_marketing = @import("marketing/api.zig").Mixin(Self);
         const h_content = @import("content/api.zig").Mixin(Self);
 

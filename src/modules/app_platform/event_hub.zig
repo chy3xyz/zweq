@@ -22,7 +22,7 @@ const std = @import("std");
 const zigmodu = @import("zmodu");
 const zent = @import("zent");
 const manifest_mod = @import("manifest.zig");
-const persist = @import("persistence.zig");
+const app_service = @import("service.zig");
 const task_service = @import("../task/service.zig");
 const crud = zent.crud_helpers;
 
@@ -226,7 +226,7 @@ fn dupOutbox(allocator: std.mem.Allocator, e: anytype) !OutboxRow {
 /// 调用方随后可立即 pollOutbox（低延迟快路），crash 时由定时 poller 接管。
 pub fn enqueueOutbox(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     event: HostEvent,
     now: i64,
 ) !i64 {
@@ -265,7 +265,7 @@ pub fn enqueueOutboxOn(
 
 pub fn getOutboxById(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     id: i64,
 ) !?OutboxRow {
     const preds = store.client.app_event_outbox.predicates;
@@ -287,7 +287,7 @@ pub fn isOutboxStatus(status: []const u8) bool {
 /// 管理端列表：tenant + slug 过滤，status=null 表示全部；id 倒序（最新在前）。
 pub fn listOutbox(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     slug_value: []const u8,
     status: ?[]const u8,
@@ -325,7 +325,7 @@ pub fn listOutbox(
 
 /// 列表 total（不随 limit/offset 变化）。
 pub fn countOutbox(
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     slug_value: []const u8,
     status: ?[]const u8,
@@ -354,7 +354,7 @@ pub const OutboxStats = struct {
 };
 
 /// 按状态聚合（tenant + slug 维度）；固定 5 个状态 + total。
-pub fn outboxStats(store: *persist.AppsStore, tenant_id: i64, slug_value: []const u8) !OutboxStats {
+pub fn outboxStats(store: *app_service.AppsStore, tenant_id: i64, slug_value: []const u8) !OutboxStats {
     const client = store.client;
     const preds = client.app_event_outbox.predicates;
     var out: OutboxStats = .{};
@@ -379,7 +379,7 @@ pub const ReplayOutcome = enum { replayed, not_found, not_replayable };
 /// 清空 claim 租约与 last_error / task_id），之后由 pollOutbox 重新认领投递。
 /// 行必须属于 tenant + slug，否则 not_found；其它状态 not_replayable。
 pub fn replayOutbox(
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     slug_value: []const u8,
     id: i64,
@@ -419,7 +419,7 @@ pub fn replayOutbox(
 /// available_at<=now；命中 0 行 = 别的实例先抢到）。attempts 在认领时 +1。
 pub fn claimNextOutbox(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     now: i64,
     owner: []const u8,
     lease_seconds: i64,
@@ -451,7 +451,7 @@ pub fn claimNextOutbox(
     return try getOutboxById(allocator, store, row_id);
 }
 
-fn markDispatched(store: *persist.AppsStore, row: OutboxRow, task_id: i64, now: i64) !bool {
+fn markDispatched(store: *app_service.AppsStore, row: OutboxRow, task_id: i64, now: i64) !bool {
     const preds = store.client.app_event_outbox.predicates;
     var upd = store.client.app_event_outbox.Update();
     defer upd.deinit();
@@ -466,7 +466,7 @@ fn markDispatched(store: *persist.AppsStore, row: OutboxRow, task_id: i64, now: 
     return (try upd.Save()) > 0;
 }
 
-fn markSkipped(store: *persist.AppsStore, row: OutboxRow, now: i64) !bool {
+fn markSkipped(store: *app_service.AppsStore, row: OutboxRow, now: i64) !bool {
     const preds = store.client.app_event_outbox.predicates;
     var upd = store.client.app_event_outbox.Update();
     defer upd.deinit();
@@ -481,7 +481,7 @@ fn markSkipped(store: *persist.AppsStore, row: OutboxRow, now: i64) !bool {
 }
 
 /// 可重试失败：未超预算 → 回 pending 并按 attempts 指数退避；超限 → failed。
-fn markRetryOrFail(store: *persist.AppsStore, row: OutboxRow, now: i64, err_msg: []const u8) !bool {
+fn markRetryOrFail(store: *app_service.AppsStore, row: OutboxRow, now: i64, err_msg: []const u8) !bool {
     const preds = store.client.app_event_outbox.predicates;
     var upd = store.client.app_event_outbox.Update();
     defer upd.deinit();
@@ -504,7 +504,7 @@ fn markRetryOrFail(store: *persist.AppsStore, row: OutboxRow, now: i64, err_msg:
 
 /// 回收租约过期的 claimed 行（worker crash）：未超预算 → pending 退避；
 /// 超限 → failed。谓词带 claim_owner + claimed_until，防并发回收双写。
-pub fn requeueStaleOutbox(store: *persist.AppsStore, now: i64) !usize {
+pub fn requeueStaleOutbox(store: *app_service.AppsStore, now: i64) !usize {
     const client = store.client;
     const preds = client.app_event_outbox.predicates;
     var q = client.app_event_outbox.Query();
@@ -543,7 +543,7 @@ pub fn requeueStaleOutbox(store: *persist.AppsStore, now: i64) !usize {
 /// DB 读失败等错误向上抛（调用方据此退避重试）。
 fn buildDeliveryPayload(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     tenant_id: i64,
     app_slug: []const u8,
     event_name: []const u8,
@@ -588,7 +588,7 @@ fn buildDeliveryPayload(
 
 fn dispatchOutboxRow(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     task_svc: *task_service.TaskService,
     row: OutboxRow,
     now: i64,
@@ -636,7 +636,7 @@ fn dispatchOutboxRow(
 /// 每行靠 CAS 认领 + 租约，只有一个实例拿得到。
 pub fn pollOutbox(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     task_svc: *task_service.TaskService,
     now: i64,
 ) usize {
@@ -664,7 +664,7 @@ pub fn pollOutbox(
 
 /// 删除已终结（dispatched/skipped/failed）且早于 before（updated_at）的行。
 /// 保留期由调用方决定（main 的清理 job 每小时删 7 天前）。
-pub fn purgeTerminalOutbox(store: *persist.AppsStore, before: i64) !usize {
+pub fn purgeTerminalOutbox(store: *app_service.AppsStore, before: i64) !usize {
     const preds = store.client.app_event_outbox.predicates;
     var total: usize = 0;
     inline for (.{ "dispatched", "skipped", "failed" }) |status| {
@@ -680,7 +680,7 @@ pub fn purgeTerminalOutbox(store: *persist.AppsStore, before: i64) !usize {
 /// enqueue，payload 与旧版逐字节一致（无 event_id）。最好努力，不保证持久。
 fn deliverLegacy(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     task_svc: *task_service.TaskService,
     event: HostEvent,
 ) void {
@@ -706,7 +706,7 @@ fn deliverLegacy(
 /// 再立即 poll（低延迟快路，保持既有「subscribe 后 task 立刻可查」的语义）。
 pub fn deliver(
     allocator: std.mem.Allocator,
-    store: *persist.AppsStore,
+    store: *app_service.AppsStore,
     task_svc: ?*task_service.TaskService,
     event: HostEvent,
     now: i64,

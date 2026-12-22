@@ -54,7 +54,7 @@ pub const ShopError = error{
     InvalidRequest,
 };
 
-/// 自提核销防暴力阈值（跨实例、落库实现，见 trade/persistence.zig 的 pickup* 方法）。
+/// 自提核销防暴力阈值（跨实例、落库实现，见 persistence.zig 的 TradeStore pickup* 方法）。
 pub const pickup_max_fails: i64 = 5;
 pub const pickup_lockout_secs: i64 = 900;
 
@@ -135,7 +135,7 @@ pub const FanOrderOverview = struct {
 };
 
 const parts_catalog = @import("catalog/service.zig");
-const parts_trade = @import("trade/service.zig");
+const parts_trade = @import("trade_service.zig");
 const parts_marketing = @import("marketing/service.zig");
 const parts_content = @import("content/service.zig");
 
