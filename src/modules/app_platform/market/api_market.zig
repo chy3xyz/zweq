@@ -107,8 +107,11 @@ pub fn Mixin(comptime ApiT: type) type {
             for (ratings) |r| try rdtos.append(ctx.allocator, .{ .id = r.id, .stars = r.stars, .comment = r.comment, .reply = r.reply, .reply_at = r.reply_at, .hidden = r.hidden, .created_at = r.created_at });
 
             var my_dto: ?market_dto.MarketRatingDto = null;
-            if (self.svc.myMarketRating(tid, slug) catch null) |my| {
-                defer my.free(self.svc.allocator);
+            // 注意：free 不能放 if 捕获块里（块结束就执行 → my_dto 的 comment/reply 成悬垂；
+            // CI 上表现为 detail 的 JSON stringify 读到非法 UTF-8 直接 panic）。挂到函数作用域。
+            const my_opt = self.svc.myMarketRating(tid, slug) catch null;
+            defer if (my_opt) |my| my.free(self.svc.allocator);
+            if (my_opt) |my| {
                 my_dto = .{ .id = my.id, .stars = my.stars, .comment = my.comment, .reply = my.reply, .reply_at = my.reply_at, .hidden = my.hidden, .created_at = my.created_at };
             }
 
