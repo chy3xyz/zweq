@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.8] - 2026-12-24
+
+### Fixed
+- **DB 故障不再被伪装成凭据/令牌错误**（`src/modules/user/service.zig` + `src/modules/auth/api.zig`）：`login` 原把 `getUserByEmail` / `getPasswordHashById` / `issueSession` 的任何失败 `catch return error.InvalidCredentials` → 池饱和时登录回 **401「邮箱或密码错误」**（实测 pool=1/1ms 下 14/15 个并发登录 401、capacity=0、无 503）；`changePassword` / `resetPassword` / `verifyEmail` 同型（DB 错误 → 400「当前密码不正确」/「重置链接无效」/「验证链接无效」）。现全部经 `db_mod.toServiceError` 按 zent 分类上抛（容量→503+Retry-After、瞬时→409、约束→400、其余→500）；`LoginError` / `ChangePasswordError` / `ResetTokenError` / `VerificationError` 增补 4 个 ServiceError 变体，4 个 handler 增加 `sendDbError` 分支。
+
+### Changed
+- **采纳 `std.heap.smp_allocator`**（`src/main.zig`；撤销 0.8.0 的权宜回退）：`zmodu harden` findings **1 → 0**（blocking 0、advisory 0）。原先卡住是因为 DB 饱和 gate 依赖 `/shop/categories` 快请求的调度时序（smp 下请求太快不排队）；现在：
+  - `scripts/check_db_error_mapping.sh` 的 burst 改为 **正确凭据登录**（登录在请求级 DB lease 持有期内做慢口令哈希 → 必然排队超时）：SQLite 与 PostgreSQL 均稳定 **14×503 + 1×200**、Retry-After 齐、capacity 14、bug 0；新增 **401=0** 断言（防上面的伪装回退）；N 上限压到 20（auth per-IP 限流）。
+  - `chaos_test.py --mode pool`（4 并发 6s 持续压 `/api/v1/users`）在 smp 下仍稳定产生 503（实测 693 个）→ 回归通过。
+- 文档：`docs/TESTING.md` harden 行（advisory 0）+ DB 错误分类行（登录 burst / 401 断言）、`docs/MODULITH.md` §9 allocator advisory 条目标记已清、CI 步骤注释同步；版本 0.8.7 → **0.8.8**。
+
 ## [0.8.7] - 2026-12-23
 
 ### Added

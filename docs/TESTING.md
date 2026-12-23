@@ -31,7 +31,7 @@
 | 格式化 | `zig build lint-fmt` | 未 `zig fmt` 的文件 |
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |
-| DB 错误分类 | `./scripts/check_db_error_mapping.sh`（可加 `ZWEQ_CHECK_PG_CONNINFO`） | 池饱和 → 503 + `Retry-After`，且不被抹成 500/`bug` |
+| DB 错误分类 | `./scripts/check_db_error_mapping.sh`（可加 `ZWEQ_CHECK_PG_CONNINFO`） | 池 1 连接 + 1ms 等待下打 **15 个并发正确凭据登录**（慢口令哈希 + 请求级 lease → 必然排队）：14×503 + 1×200、503 带 `Retry-After`、`capacity` 计数增长、`bug` 不涨、**无 401**（DB 故障不得伪装成凭据错误）；SQLite / PostgreSQL 都跑 |
 | App 平台 | `./scripts/check_app_platform.sh` | App 注册→试用→代理 200→取消 402→订阅 200；module gate 停用 coupon → 403；停机无泄漏 |
 | 混沌（池饥饿） | `python3 scripts/chaos_test.py --mode pool` | 故障期间除 503 外无 5xx、503 带 `Retry-After`、`bug` 不涨、故障解除后自愈、停机无泄漏 |
 | 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`ConnectionFailed`（zent 0.99.4 #12）必须归成 503（不能 500、也不能把用户踢成 401） |
@@ -42,7 +42,7 @@
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
-| zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.43.22 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；剩 1 条 advisory（`allocator`——不用 smp_allocator，否则 DB 饱和 gate 时序失效；`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加） |
+| zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.43.22 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；**advisory 0**（`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加；`allocator` 已采纳 `std.heap.smp_allocator`——DB 饱和 gate 改为慢哈希登录 burst，不再依赖时序） |
 | zmodu audit | `zmodu audit .`（同上，CI 跑） | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 4，PASS：仅剩 `a5` 依赖数量建议；b4/b8/b10/b11/b19/b21/b22/b25 已清零） |
 | zmodu deadcode | `zmodu deadcode .`（同上，CI 跑） | 未使用声明：当前 **0**（2026-12-23 清理 811 条：tests 489 / apps 246 / modules+顶层 75 / cloud 1）；新增未使用声明 → exit 1 |
 | zmodu verify | `zmodu verify . --json`（同上，CI 跑） | 模块完整性 / import 解析 / 编译三项；v0.43.22 即使 `summary: FAIL` 退出码仍为 0，CI 以 `--json` 的 `pass is True` 判定（缺字段/解析失败也 exit 1） |

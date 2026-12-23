@@ -187,7 +187,7 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 ### 已知 advisory 与理由（保留，不视为回归）
 
 - **`zmodu audit` 4 条 `a5` 依赖数量建议**（`app_bff` 13 / `app_runtime` 8 / `message` 8 / `shop` 8）：分别是 BFF / 运行时编排 / 消息中心 / 聚合型 module 的固有依赖面（聚合入口天然扇出大，非误连），保留在 `.zmodu/audit-baseline.json`；如后续继续治理，优先 `app_runtime` / `message`。当前 `check_module_deps` **33 modules / 118 edges** 与声明一致。
-- **`zmodu harden` 1 条 allocator advisory**：`src/main.zig` 有意使用 `init.gpa`（不切 `std.heap.smp_allocator`——切 smp 后本机 DB 饱和的 e2e gate 时序不再触发 503，gate 失效），已记录于 `docs/TESTING.md`。
+- ~~**`zmodu harden` 1 条 allocator advisory**~~ → **已清（0 advisory）**：`src/main.zig` 切 `std.heap.smp_allocator`；原先卡住是因为 DB 饱和 gate 依赖快请求的调度时序，现 `check_db_error_mapping.sh` 改用「正确凭据登录 burst」（慢哈希 + 请求级 lease）确定性触发 503，`chaos --mode pool` 在 smp 下同样稳定（693×503）。
 - **`zmodu doctor` wiring 的 `HostEvent`「no subscribe site」**：属泛型包装的静态扫描盲区——实际订阅在 `src/modules/app_platform/kernel/event_hub.zig` 的 `attach()` 内调用 `bus.subscribe(Listener.onEvent)`，并由 `src/tests/apps_events_test.zig` 覆盖。
 
 ## 10. 参考

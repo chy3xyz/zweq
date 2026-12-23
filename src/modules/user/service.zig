@@ -45,6 +45,10 @@ pub const LoginError = error{
     InvalidCredentials,
     OutOfMemory,
     MalformedStoredHash,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
+    Unexpected,
 };
 
 pub const ResetTokenError = error{
@@ -53,6 +57,10 @@ pub const ResetTokenError = error{
     InvalidPassword,
     OutOfMemory,
     MalformedStoredHash,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
+    Unexpected,
 };
 
 pub const VerificationError = error{
@@ -60,6 +68,10 @@ pub const VerificationError = error{
     TokenExpired,
     OutOfMemory,
     MalformedStoredHash,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
+    Unexpected,
 };
 
 pub const ChangePasswordError = error{
@@ -67,6 +79,10 @@ pub const ChangePasswordError = error{
     InvalidPassword,
     OutOfMemory,
     MalformedStoredHash,
+    ServiceUnavailable,
+    Conflict,
+    InvalidRequest,
+    Unexpected,
 };
 
 /// Raw reset token plus the owning user id (for the reset link).
@@ -170,18 +186,23 @@ pub const UserService = struct {
         const norm_email = normalizeEmail(allocator, email) catch return error.InvalidCredentials;
         defer allocator.free(norm_email);
 
-        const row_opt = self.store.getUserByEmail(norm_email) catch return error.InvalidCredentials;
+        // DB 故障不能伪装成「邮箱或密码错误」(401)：池饱和/连接抖动时用户会被误导去改密码，
+        // 客户端也不会重试。与 token-version 守卫同口径：按分类上抛（容量→503+Retry-After、瞬时→409…）。
+        const row_opt = self.store.getUserByEmail(norm_email) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return null;
         defer row.free(self.store.allocator);
 
-        const hash_opt = self.store.getPasswordHashById(row.id) catch return error.InvalidCredentials;
+        const hash_opt = self.store.getPasswordHashById(row.id) catch |db_err| return db_mod.toServiceError(db_err);
         const hash = hash_opt orelse return null;
         // 哈希由 UserStore 用 store 分配器 dupe，`allocator` 是调用方的请求 arena
         // （free 是 no-op）→ 必须用拥有者释放，否则每次登录泄漏一份哈希。
         defer self.store.allocator.free(hash);
 
         if (!try verifyPasswordChecked(self.sec, password, hash)) return null;
-        return self.issueSession(allocator, row.email, row.admin, row.tenant_id) catch return error.InvalidCredentials;
+        return self.issueSession(allocator, row.email, row.admin, row.tenant_id) catch |err| switch (err) {
+            error.InvalidCredentials => return error.InvalidCredentials,
+            else => return db_mod.toServiceError(err),
+        };
     }
 
     fn issueSession(self: *UserService, allocator: std.mem.Allocator, email: []const u8, admin: bool, tenant_id: i64) !Session {
@@ -299,7 +320,7 @@ pub const UserService = struct {
     /// Validate a raw reset token against the user's stored (hashed) token
     /// and its age. Returns the user id on success.
     pub fn validatePasswordResetToken(self: *UserService, user_id: i64, raw_token: []const u8) ResetTokenError!void {
-        const tok_opt = self.store.getLatestPasswordToken(user_id) catch return error.InvalidToken;
+        const tok_opt = self.store.getLatestPasswordToken(user_id) catch |db_err| return db_mod.toServiceError(db_err);
         const tok = tok_opt orelse return error.InvalidToken;
         defer tok.free(self.store.allocator);
 
@@ -318,8 +339,11 @@ pub const UserService = struct {
     pub fn resetPassword(self: *UserService, user_id: i64, raw_token: []const u8, new_password: []const u8) ResetTokenError!void {
         if (new_password.len < 8) return error.InvalidPassword;
         try self.validatePasswordResetToken(user_id, raw_token);
-        self.setPassword(user_id, new_password) catch return error.InvalidPassword;
-        self.store.deleteTokensForUser(user_id) catch return error.InvalidToken;
+        self.setPassword(user_id, new_password) catch |err| switch (err) {
+            error.InvalidPassword => return error.InvalidPassword,
+            else => return db_mod.toServiceError(err),
+        };
+        self.store.deleteTokensForUser(user_id) catch |db_err| return db_mod.toServiceError(db_err);
     }
 
     // ── Email verification ────────────────────────────────────────
@@ -347,7 +371,7 @@ pub const UserService = struct {
 
     /// Validate a raw verification token and mark the user verified.
     pub fn verifyEmail(self: *UserService, user_id: i64, raw_token: []const u8) VerificationError!void {
-        const tok_opt = self.store.getLatestEmailVerification(user_id) catch return error.InvalidToken;
+        const tok_opt = self.store.getLatestEmailVerification(user_id) catch |db_err| return db_mod.toServiceError(db_err);
         const tok = tok_opt orelse return error.InvalidToken;
         defer tok.free(self.store.allocator);
 
@@ -360,7 +384,7 @@ pub const UserService = struct {
         }
         if (!try verifyPasswordChecked(self.sec, raw_token, tok.token)) return error.InvalidToken;
 
-        self.setVerified(user_id, true) catch return error.InvalidToken;
+        self.setVerified(user_id, true) catch |db_err| return db_mod.toServiceError(db_err);
         // Best-effort：邮箱已置为已验证,这里只是清理已消费的令牌；删除失败时残留
         // 行会在过期后由 tokens.cleanup 兜底清理(再次验证成功也会重试删除)。
         self.store.deleteEmailVerificationsForUser(user_id) catch {}; // audit: ignore b10 — 邮箱已验证，已消费令牌删除失败由 tokens.cleanup 兜底清理
@@ -370,11 +394,14 @@ pub const UserService = struct {
     /// the new one.
     pub fn changePassword(self: *UserService, id: i64, old_password: []const u8, new_password: []const u8) ChangePasswordError!void {
         if (new_password.len < 8) return error.InvalidPassword;
-        const hash_opt = self.store.getPasswordHashById(id) catch return error.InvalidCredentials;
+        const hash_opt = self.store.getPasswordHashById(id) catch |db_err| return db_mod.toServiceError(db_err);
         const hash = hash_opt orelse return error.InvalidCredentials;
         defer self.sec.module.allocator.free(hash);
         if (!try verifyPasswordChecked(self.sec, old_password, hash)) return error.InvalidCredentials;
-        self.setPassword(id, new_password) catch return error.InvalidPassword;
+        self.setPassword(id, new_password) catch |err| switch (err) {
+            error.InvalidPassword => return error.InvalidPassword,
+            else => return db_mod.toServiceError(err),
+        };
     }
 };
 

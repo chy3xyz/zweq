@@ -87,8 +87,8 @@ fn mainBodyThread(init: std.process.Init, err_out: *?anyerror) void {
 }
 
 fn mainBody(init: std.process.Init) !void {
-    // 用 init.gpa（不切 std.heap.smp_allocator）：切 smp 后 e2e 的 DB 饱和 gate 时序不再触发 503（本机实测 15~1000 并发也仅偶发 1~2 个 503）→ gate 失效，故保持 gpa（zmodu harden 的 allocator 建议记为 known advisory）。
-    const allocator = init.gpa;
+    // 高并发连接 fiber：std.heap.smp_allocator 替代 init.gpa（GPA 锁竞争；zmodu harden `allocator` advisory）。
+    const allocator = std.heap.smp_allocator;
     const io = init.io;
 
     const cfg = config_mod.Config.fromEnv(init.environ_map);

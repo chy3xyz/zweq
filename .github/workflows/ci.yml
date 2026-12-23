@@ -62,9 +62,9 @@ jobs:
       - name: Module dependencies lint (declared vs real imports)
         run: zig build lint-deps
 
-      - name: zmodu audit + harden + deadcode + verify (modulith 体检：audit baseline 4 / harden 0 blocking / deadcode 0 / verify pass)
+      - name: zmodu audit + harden + deadcode + verify (modulith 体检：audit baseline 4 / harden 0 blocking 0 advisory / deadcode 0 / verify pass)
         # 从固定 tag 构建 zmodu CLI（与 build.zig.zon pin 同版本）；audit PASS 由 .zmodu/audit-baseline.json 保护（新违规 exit 1），
-        # harden 只按 blocking 计（当前仅剩 allocator 1 条 advisory：smp_allocator 会让 DB 饱和 gate 失效，有意不采纳），
+        # harden 只按 blocking 计（当前 blocking 0 / advisory 0：filter 已采纳 smp_allocator + productionProfile），
         # deadcode 0（2026-12-23 清理 811 条未使用声明后接入，新增即 exit 1）。
         # verify 覆盖 module_integrity / import resolution / compile 三项；v0.43.22 的 verify 即使 FAIL 退出码也是 0，
         # 因此用 --json 的 pass 布尔判定（json 解析失败/缺字段同样 exit 1），任一项失败即红。

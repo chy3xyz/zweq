@@ -212,6 +212,11 @@ pub fn AuthApi(comptime Service: type) type {
                     try db_error.sendDbError(ctx, err);
                     return;
                 },
+                // DB 故障（容量 / 瞬时 / 约束 / 其它）按分类回 503/409/…——绝不伪装成口令/令牌错误。
+                error.ServiceUnavailable, error.Conflict, error.InvalidRequest, error.Unexpected => {
+                    try db_error.sendDbError(ctx, err);
+                    return;
+                },
             };
             var session = session_opt orelse {
                 var d3: [160]u8 = undefined;
@@ -332,6 +337,11 @@ pub fn AuthApi(comptime Service: type) type {
                     try db_error.sendDbError(ctx, err);
                     return;
                 },
+                // DB 故障（容量 / 瞬时 / 约束 / 其它）按分类回 503/409/…——绝不伪装成口令/令牌错误。
+                error.ServiceUnavailable, error.Conflict, error.InvalidRequest, error.Unexpected => {
+                    try db_error.sendDbError(ctx, err);
+                    return;
+                },
             };
             try ctx.ok("null");
         }
@@ -366,6 +376,11 @@ pub fn AuthApi(comptime Service: type) type {
                 },
                 // 我们这侧失败（OOM / 存储哈希损坏）→ 500
                 error.OutOfMemory, error.MalformedStoredHash => {
+                    try db_error.sendDbError(ctx, err);
+                    return;
+                },
+                // DB 故障（容量 / 瞬时 / 约束 / 其它）按分类回 503/409/…——绝不伪装成口令/令牌错误。
+                error.ServiceUnavailable, error.Conflict, error.InvalidRequest, error.Unexpected => {
                     try db_error.sendDbError(ctx, err);
                     return;
                 },
@@ -467,6 +482,11 @@ pub fn AuthApi(comptime Service: type) type {
                 },
                 // 我们这侧失败（OOM / 存储哈希损坏）→ 500
                 error.OutOfMemory, error.MalformedStoredHash => {
+                    try db_error.sendDbError(ctx, err);
+                    return;
+                },
+                // DB 故障（容量 / 瞬时 / 约束 / 其它）按分类回 503/409/…——绝不伪装成口令/令牌错误。
+                error.ServiceUnavailable, error.Conflict, error.InvalidRequest, error.Unexpected => {
                     try db_error.sendDbError(ctx, err);
                     return;
                 },
