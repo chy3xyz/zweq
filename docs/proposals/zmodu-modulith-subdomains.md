@@ -1,5 +1,7 @@
 # 提案：zmodu 原生支持「子域边界 + allowed dependencies + 公开面校验」
 
+> **落地状态（本仓）**：已落地（2026-12-23）——34 子域 / 8 module 的迁移与清理完成（zmodu v0.43.22）；正文保留作为原始提案记录。
+>
 > **提给**：[chy3xyz/zmodu](https://github.com/chy3xyz/zmodu)（基准：v0.43.17；本地仓库 docs/guide/MODULITH.md 已讲 module 级 modulith）
 > **提案人**：zweq（下游用户）· 2026-12-22
 > **GitHub issue**：https://github.com/chy3xyz/zmodu/issues/30

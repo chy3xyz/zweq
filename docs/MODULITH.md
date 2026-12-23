@@ -182,6 +182,13 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
   - ~~`permission/service.zig` 再导出 `ensureAppPermissions`~~（后改：permission 子域化后 `rbac` 不再 re-export 以免 allowed 环；`app_platform` 两处改 import `permission/seed/service.zig`，`Module.public` 含 `seed/service.zig`；audit b8 只认 `service.zig` 等公开文件名）。
 - **audit 存量债务清零（b10/b11/b21/b22/b25/b19）**：2 处 b25 改为 `errdefer` 绑定局部值；其余按证据补同行 `// audit: ignore <rule> — <缘由>`（b11 为 zmodu audit 启发式误报；b10/b21/b22 为有意 best-effort / 稳定指针来源 / admin 筛选参数）。`zmodu audit` baseline **131 → 4**（只剩 4 条 `a5` 依赖数量建议：app_bff 13 / app_runtime 8 / message 8 / shop 9，属模块固有聚合面）。
 - 验证：`zig build`、`zig build test`（33 modules / verify 0）、`zmodu doctor` 0、`zmodu harden` blocking 0、`zmodu audit` PASS（4 suppressed）、`zig fmt` / `check_module_deps` / `check_file_size` / `check_alloc_owner` / `check_deps_pins` / `check_builtin_apps` OK。
+- **2026-12-23 维护收尾：deadcode 清零 + 脚手架/文档对齐**：`zmodu deadcode .` **811 → 0**（tests 489 / apps 246 / modules+顶层 75 / cloud 1），随之去掉 2 条只靠未使用 import 支撑的声明依赖（`app_platform.audit`、`shop.task`）→ `check_module_deps` **33 modules / 118 edges**；CI zmodu 步骤加入 `zmodu deadcode .`。修复 `scripts/new_app.py --wire`（扁平化路径/anchor、selftest 增真实仓库只读 canary）；更新 `SKILL.md` / `NEW_APP.md` / `DIRECTORY.md` / `ARCHITECTURE.md` / `APP_PLATFORM.md` / `src/apps/README.md` 旧路径；删除遗留空目录（`src/apps/shared` 等）→ `zmodu verify .` PASS（module_integrity pass / compile pass；`import_consistency` 仍为外部依赖 import 的 warning 噪声）。
+
+### 已知 advisory 与理由（保留，不视为回归）
+
+- **`zmodu audit` 4 条 `a5` 依赖数量建议**（`app_bff` 13 / `app_runtime` 8 / `message` 8 / `shop` 8）：分别是 BFF / 运行时编排 / 消息中心 / 聚合型 module 的固有依赖面（聚合入口天然扇出大，非误连），保留在 `.zmodu/audit-baseline.json`；如后续继续治理，优先 `app_runtime` / `message`。当前 `check_module_deps` **33 modules / 118 edges** 与声明一致。
+- **`zmodu harden` 1 条 allocator advisory**：`src/main.zig` 有意使用 `init.gpa`（不切 `std.heap.smp_allocator`——切 smp 后本机 DB 饱和的 e2e gate 时序不再触发 503，gate 失效），已记录于 `docs/TESTING.md`。
+- **`zmodu doctor` wiring 的 `HostEvent`「no subscribe site」**：属泛型包装的静态扫描盲区——实际订阅在 `src/modules/app_platform/kernel/event_hub.zig` 的 `attach()` 内调用 `bus.subscribe(Listener.onEvent)`，并由 `src/tests/apps_events_test.zig` 覆盖。
 
 ## 10. 参考
 

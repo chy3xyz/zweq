@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- CI `build-test` 的 zmodu 步骤新增 `zmodu deadcode .` 与 `zmodu verify . --json` 门禁（deadcode 0；verify 用 JSON `pass is True` 判定，规避 v0.43.22 FAIL 退出码仍为 0）。
+- 一致性检查脚本：`scripts/check_permission_catalog.py`（路由 `permission = "..."` ↔ `permission/catalog/catalog.zig`，重复/未知权限码 exit 1；当前 54 catalog / 53 referenced，`apps:use` 仅 NOTE）、`scripts/check_docs_paths.py`（活跃文档/脚本禁旧扁平化前路径，历史文档豁免）；两者已接入 CI。
+- `src/tests/platform_test.zig` 新增权限子域测试：catalog 条目非空且权限码唯一、`seedDefaults` 幂等（二次 seed 不增长角色/权限）。
+
+### Changed
+- `docs/MODULITH.md` §9 记录已知 advisory 与保留理由（4 条 `a5` 依赖数量建议、harden `allocator` advisory、doctor HostEvent 静态扫描盲区）；`docs/proposals/zmodu-modulith-subdomains.md` 补「落地状态（本仓）」（34 子域 / 8 module，zmodu v0.43.22）。
+- deadcode 清零：`zmodu deadcode` 811 → 0（tests 489 / apps 246 / modules+顶层 75 / cloud 1）；`check_module_deps` 去掉 2 条无实据声明（`app_platform.audit`、`shop.task`）→ 33 modules / 118 edges。
+- 脚手架与文档路径收尾：修复 `scripts/new_app.py --wire` 的扁平化路径/anchor（selftest 增真实仓库只读 canary）；同步 `SKILL.md` / `NEW_APP.md` / `DIRECTORY.md` / `ARCHITECTURE.md` / `APP_PLATFORM.md` / `src/apps/README.md`；删除遗留空目录（`src/apps/shared` 等），`zmodu verify .` PASS。
+
+### Fixed
+- `GET /system/info` 的 `version` 从滞留的 `"0.2.0"` 改为 `"0.8.5"`（与 `build.zig.zon` 一致，并加同步注释）。
+
 ## [0.8.5] - 2026-12-23
 
 ### Changed
