@@ -92,7 +92,11 @@ pub const FileService = struct {
 
         var file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true });
         errdefer file.close(self.io);
-        try file.writePositionalAll(self.io, data, 0);
+        file.writePositionalAll(self.io, data, 0) catch |err| {
+            // 写失败（磁盘满 / 只读等）：删掉半截文件再上抛（errdefer 关句柄）；handler 归 503。
+            std.Io.Dir.cwd().deleteFile(self.io, path) catch {}; // audit: ignore b10 — 写入失败后清理半截文件是 best-effort，返回原始写错误
+            return err;
+        };
         file.close(self.io);
 
         const now = wallNow(self.io);

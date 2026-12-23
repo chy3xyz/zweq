@@ -9,7 +9,7 @@
 | --- | --- | --- | --- |
 | 单元 / 集成 | `zig build test` | 220 个用例；默认内存 SQLite，设 `ZWEQ_TEST_PG_CONNINFO` 时同一批用例跑真 PostgreSQL | 1–2 min |
 | 进程级 e2e | `./scripts/run_e2e.sh` | 真二进制 + 真库 + 真 HTTP：管理员套件 **71** 条、C 端套件 **16** 条，收尾做停机泄漏门禁 | 2–3 min |
-| 故障注入 | `python3 scripts/chaos_test.py --mode pool\|pg\|redis` | 池饥饿 / 掐断 PG 连接 / 运行中杀 Redis 时的错误分类与降级语义（fail-open/fail-closed）、自愈、停机泄漏 | 30–60 s |
+| 故障注入 | `python3 scripts/chaos_test.py --mode pool\|pg\|redis\|disk` | 池饥饿 / 掐断 PG 连接 / 运行中杀 Redis / 上传盘只读 时的错误分类与降级语义（503 / fail-open / fail-closed）、自愈、停机泄漏 | 30–60 s |
 | 浏览器 e2e | `cd web && npm run e2e:browser` | 真后端 + rsbuild dev + Playwright：登录 → 侧栏 → /apps → 注册弹窗，pageerror 门禁 | 1–2 min |
 | 负载基线 | `python3 scripts/load_test.py` | 分阶段并发、延迟分位、池/DB 指标增量（数字见 [LOAD_BASELINE.md](LOAD_BASELINE.md)） | 30–60 s |
 | 外围 | `web/` vitest **30**、`unimp/` 四门禁、`zweq-cloud/` **5** | 前端纯函数、小程序 type-check/lint/build、独立云服务 | 各 1–3 min |
@@ -36,6 +36,7 @@
 | 混沌（池饥饿） | `python3 scripts/chaos_test.py --mode pool` | 故障期间除 503 外无 5xx、503 带 `Retry-After`、`bug` 不涨、故障解除后自愈、停机无泄漏 |
 | 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`ConnectionFailed`（zent 0.99.4 #12）必须归成 503（不能 500、也不能把用户踢成 401） |
 | 混沌（Redis 故障） | `python3 scripts/chaos_test.py --mode redis`（需本机 `redis-server`，如 `brew install redis`） | 运行中杀掉再重启 `redis-server`：fail-open 路由（shop 限流）继续 200 且日志有 warn；fail-closed 入口（auth 登录）429 且日志有 err；无 5xx、`bug` 不涨、`rate_limit_rejections_total` 增长、`zweq_rate_limit_backend_errors_total{policy="open"}` +3 / `{policy="closed"}` +2；Redis 重启后自愈 200；停机无泄漏 |
+| 混沌（上传盘只读） | `python3 scripts/chaos_test.py --mode disk` | 上传目录 `chmod 0555` 模拟磁盘不可写：上传回 **503 + `Retry-After: 1`**（不是 500、不记入 `zweq_db_errors_total{class="bug"}`），`zweq_storage_errors_total{op="upload"}` 增长，日志 `[file] … 存储写入失败 → 503`；恢复 0755 后上传 3/3=200；停机无泄漏 |
 | 多实例分布式限流 | `python3 scripts/check_distributed_ratelimit.py`（需本机 `redis-server`；CI e2e job 在 Redis chaos 后跑） | 两个独立 zweq 实例共享同一 Redis：10×A + 10×B 错误登录均 401（非各算各的），第 21 次 A → 429、第 22 次 B → 429（全局窗口 20/60s）；Redis 有固定窗口键（DBSIZE=1）；停机无泄漏 |
 | 前端 | `cd web && npm run typecheck && npm run test -- --run` | TS 类型、纯函数（重试/权限/格式化） |
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
@@ -76,7 +77,7 @@ ZWEQ_CHECK_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/chec
 ## 已知盲点
 
 - **负载数字是同机可比，不是绝对容量**：客户端与服务端同机、无 TLS、单机单进程；口径与实测见 [LOAD_BASELINE.md](LOAD_BASELINE.md)。
-- **混沌覆盖 DB（`--mode pool`/`pg`）与 Redis（`--mode redis`，杀/重启本机 `redis-server`；启动时 Redis 不可达为 fail-fast 退出，未作为注入模式）**；微信外呼、磁盘满等故障仍未注入。
+- **混沌覆盖 DB（`--mode pool`/`pg`）、Redis（`--mode redis`，含启动不可达 fail-fast 子断言）与上传盘只读（`--mode disk`，EACCES 模拟磁盘不可写）**；微信外呼、真实 ENOSPC（写满整个盘）等仍未注入。
 - **微信侧全是 mock**：`MockTransport`、mock 支付回调；真号联调不在仓库里。
 - **只支持 SQLite / PostgreSQL**：其它驱动的行为没有门禁。
 - **没有代码覆盖率度量**：Zig 0.17 工具链不提供覆盖率插桩 / `llvm-cov` 适配（`zig test --help` 无相关开关），暂以「220 单测 + e2e/浏览器/混沌 + zmodu audit 基线」代替；新增代码靠评审与分层门禁兜底。

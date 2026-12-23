@@ -11,6 +11,7 @@ const db_mod = @import("db.zig");
 const rate_limit = @import("middleware_rate_limit.zig");
 const db_error = @import("middleware_db_error.zig");
 const app_proxy = @import("middleware_app_proxy.zig");
+const file_api = @import("modules/file/api.zig");
 const builtin_apps = @import("modules/app_platform/kernel/builtin.zig");
 
 /// builtin App 维度请求计数（Prometheus 标签 app）：订阅 gate 设 ctx.setAttr("app")，
@@ -182,6 +183,10 @@ pub const Metrics = struct {
         try buf.print(allocator, "zweq_http_request_duration_seconds_bucket{{le=\"+Inf\"}} {d}\n", .{hs.count});
         try buf.print(allocator, "zweq_http_request_duration_seconds_sum {d:.6}\n", .{hs.sum_seconds});
         try buf.print(allocator, "zweq_http_request_duration_seconds_count {d}\n", .{hs.count});
+        // 上传落盘失败（磁盘满/只读）：容量类 503，不计入 DB bug；告警磁盘问题用。
+        try buf.print(allocator, "# HELP zweq_storage_errors_total File storage write failures by operation (capacity-class -> 503).\n", .{});
+        try buf.print(allocator, "# TYPE zweq_storage_errors_total counter\n", .{});
+        try buf.print(allocator, "zweq_storage_errors_total{{op=\"upload\"}} {d}\n", .{file_api.upload_storage_errors_total.load(.monotonic)});
         try buf.print(allocator, "# HELP zweq_uptime_seconds Process uptime.\n", .{});
         try buf.print(allocator, "# TYPE zweq_uptime_seconds gauge\n", .{});
         try buf.print(allocator, "zweq_uptime_seconds {d}\n", .{now - self.started_at});

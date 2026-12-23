@@ -10,6 +10,20 @@ const audit_svc = @import("../audit/service.zig");
 const service = @import("service.zig");
 const db_error = @import("../../middleware_db_error.zig");
 
+/// 上传落盘失败（磁盘满 / 只读 / 无权限 / 设备忙……）的进程级计数。
+/// 这些错误不是 DB 错误：不能走 `db_error.sendDbError`（会被归成 `bug` → 500），
+/// 而是容量类 503 + Retry-After；本计数供 /metrics 告警（磁盘写满/全挂）。
+pub var upload_storage_errors_total = std.atomic.Value(u64).init(0);
+
+/// 存储写入失败判定：按错误名匹配（createFile/writePositionalAll 的 IO 错误）。
+fn isStorageFailure(err: anyerror) bool {
+    const name = @errorName(err);
+    inline for (.{ "AccessDenied", "NoSpaceLeft", "ReadOnlyFileSystem", "NoDevice", "FileTooBig", "DeviceBusy", "SystemResources", "TooManyOpenFiles", "FileBusy", "DiskQuota" }) |n| {
+        if (std.mem.eql(u8, name, n)) return true;
+    }
+    return false;
+}
+
 const FileDto = struct {
     id: i64,
     name: []const u8,
@@ -113,6 +127,14 @@ pub fn FileApi(comptime Service: type, comptime UserService: type) type {
                     return;
                 },
                 else => {
+                    if (isStorageFailure(err)) {
+                        // 磁盘满 / 只读 / 无权限：容量类 → 503 + Retry-After，不进 DB bug 计数。
+                        _ = upload_storage_errors_total.fetchAdd(1, .monotonic);
+                        std.log.err("[file] POST /api/v1/files 存储写入失败: {s} → 503", .{@errorName(err)});
+                        try ctx.setHeader("Retry-After", "1");
+                        try ctx.sendErrorResponse(503, 503, "存储暂时不可用，请稍后重试");
+                        return;
+                    }
                     try db_error.sendDbError(ctx, err);
                     return;
                 },

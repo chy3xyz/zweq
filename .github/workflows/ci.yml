@@ -196,6 +196,9 @@ jobs:
       - name: Distributed rate limit gate (2 instances share Redis — 10+10 pass, 21st/22nd both 429)
         run: python3 scripts/check_distributed_ratelimit.py --no-build
 
+      - name: Disk unwritable chaos gate (upload 503 + Retry-After, not DB bug, storage_errors grows, self-heals)
+        run: python3 scripts/chaos_test.py --mode disk --no-build
+
   e2e-postgres:
     # 两套 e2e 此前只跑 SQLite：迁移、类型映射（bool/时间/JSON/uuid）、池化与
     # 事务语义在真 PostgreSQL 上没有进程级覆盖。这里同一份 HTTP 断言原样跑，

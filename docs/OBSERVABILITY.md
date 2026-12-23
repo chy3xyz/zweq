@@ -29,6 +29,7 @@
 | `zweq_rate_limit_rejections_total` | counter | 限流 429 拒绝累计（含 fail-closed 后端故障拒绝） |
 | `zweq_rate_limit_backend_errors_total{policy="open\|closed"}` | counter | 限流后端内部错误（Redis 不可达 / registry OOM）按策略分桶：`open`=fail-open 放行（请求仍成功但限流暂时失效，**无 429**）；`closed`=fail-closed 拒绝（同时计入 `rejections_total`）。app proxy 的 per-IP 限流 fail-open 也计入 `open` |
 | `zweq_db_errors_total{class="capacity|transient|constraint|statement|client|bug"}` | counter | DB 错误按 zent 六分类累计（handler 兜底 + 上抛闸门两条路径） |
+| `zweq_storage_errors_total{op="upload"}` | counter | 上传落盘失败（磁盘满 / 只读 / 无权限等）→ 503 + `Retry-After: 1`；**不计入 `zweq_db_errors_total{class="bug"}`** |
 | `zweq_app_proxy_requests_total` | counter | App 反向代理成功转发到 sidecar 的请求数 |
 | `zweq_app_proxy_blocked_total` | counter | App 代理被闸门拦下（402 未订阅 / 403 无 apps:use / 429 限流） |
 | `zweq_app_proxy_upstream_errors_total` | counter | App 代理上游不可达（502） |
@@ -111,6 +112,17 @@ increase(zweq_rate_limit_backend_errors_total{policy="open"}[5m]) > 0
 `[rate_limit] … 按 fail-open 策略放行`（含 `rule=app-proxy`）发现。`policy="closed"`
 是认证入口 fail-closed 的 429（同时 `rejections_total` 增长）。Redis 重启后客户端
 自动重连自愈；已由 `scripts/chaos_test.py --mode redis` 门禁覆盖。
+
+### 7. 上传存储写入失败（磁盘满 / 只读）
+
+```promql
+increase(zweq_storage_errors_total{op="upload"}[5m]) > 0
+```
+
+**处置**：上传落盘失败（`AccessDenied` / `NoSpaceLeft` / `ReadOnlyFileSystem` / `NoDevice` / `FileTooBig` …）
+现在归**容量类 503 + `Retry-After: 1`**（此前被 `sendDbError` 归成 500 且计入 DB `bug` 分类）；
+日志 `[file] POST /api/v1/files 存储写入失败: <err> → 503`。检查磁盘占用/挂载权限；恢复可写后
+下一次上传即成功（已由 `scripts/chaos_test.py --mode disk` 门禁覆盖）。
 
 ## 追踪（opt-in）
 

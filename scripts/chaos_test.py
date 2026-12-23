@@ -20,7 +20,10 @@
   --mode redis   Redis 故障：起本机 redis-server（--redis-bin，默认 PATH 上的 redis-server）→ 运行中
                  杀掉 → 重启。断言：fail-open 路由（shop 限流）继续 200 且日志有 warn；
                  fail-closed 入口（auth 登录）429 且日志有 err；全程无 5xx；bug 分类不涨；
-                 重启 Redis 后自愈 200；停机无泄漏。
+                 重启 Redis 后自愈 200；停机无泄漏。（含子断言：启动时 Redis 不可达 → fail-fast 非零退出）
+  --mode disk    上传磁盘不可写：跑基线 200 → chmod 0555 上传目录 → 上传应 503 + Retry-After、
+                 不记入 DB bug 分类、zweq_storage_errors_total{op="upload"} 增长、日志有存储写入失败；
+                 恢复 0755 后上传自愈 200；停机无泄漏。
 
 用法：
   python3 scripts/chaos_test.py --mode pool
@@ -185,7 +188,7 @@ def stop_proc(proc: subprocess.Popen | None) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="zweq 混沌门禁")
-    ap.add_argument("--mode", choices=["pool", "pg", "redis"], default="pool")
+    ap.add_argument("--mode", choices=["pool", "pg", "redis", "disk"], default="pool")
     ap.add_argument("--port", type=int, default=8493)
     ap.add_argument("--conc", type=int, default=4, help="混沌期间的并发（Debug 构建别开太大）")
     ap.add_argument("--seconds", type=float, default=6.0)
@@ -229,6 +232,7 @@ def main() -> int:
             env.pop(_k, None)
     redis_proc: subprocess.Popen | None = None
     redis_port = 0
+    upload_dir = ""
 
     if args.mode == "pg":
         reset_pg(pg_conninfo)
@@ -253,6 +257,12 @@ def main() -> int:
             "ZWEQ_REDIS_PORT": str(redis_port),
         })
         log(f"== chaos mode: redis outage (sqlite {db}, redis 127.0.0.1:{redis_port}) ==")
+    elif args.mode == "disk":
+        upload_dir = os.path.join(tmp, "uploads")
+        os.makedirs(upload_dir, exist_ok=True)
+        env["ZWEQ_SQLITE_PATH"] = db
+        env["ZWEQ_UPLOAD_DIR"] = upload_dir
+        log(f"== chaos mode: upload disk unwritable (sqlite {db}, uploads {upload_dir}) ==")
     else:
         env["ZWEQ_SQLITE_PATH"] = db
         # 池饥饿：1 条连接 + 1ms 等待上限（0 在 zent 里是「无上限」，别用）。
@@ -299,6 +309,19 @@ def main() -> int:
             st_sub = post_json(args.port, "/api/v1/apps/shop/subscribe", token, '{"plan_code":"legacy"}')
             if st_sub != 200:
                 failures.append(f"订阅 shop 失败（{st_sub}），无法验证 fail-open 路由")
+            # 子断言：Redis 不可达时启动 fail-fast（exit 非 0）——不带着「限流失效」上线。
+            bad_env = dict(env)
+            bad_env["ZWEQ_REDIS_PORT"] = str(free_port())
+            bad_env["ZWEQ_HTTP_PORT"] = str(free_port())
+            bad_env["ZWEQ_SQLITE_PATH"] = os.path.join(tmp, "bootfail.db")
+            try:
+                bad = subprocess.run([args.bin], cwd=root, env=bad_env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+                if bad.returncode == 0:
+                    failures.append("Redis 不可达时启动没有失败（应 fail-fast 退出非 0）")
+                log(f"   boot with unavailable redis → exit {bad.returncode}（fail-fast）")
+            except subprocess.TimeoutExpired:
+                failures.append("Redis 不可达时启动未退出（应 fail-fast）")
             rej_before = metric_total(base, "zweq_rate_limit_rejections_total")
             be_open_before = metric_total(base, 'zweq_rate_limit_backend_errors_total{policy="open"}')
             be_closed_before = metric_total(base, 'zweq_rate_limit_backend_errors_total{policy="closed"}')
@@ -358,6 +381,57 @@ def main() -> int:
                     failures.append(f"故障解除后未自愈：shop={dict(ok_shop)} login={dict(ok_login)}")
                 else:
                     log("   shop 5/5=200  login 2/2=200（自愈）")
+        elif args.mode == "disk":
+            # 用「上传目录只读」模拟磁盘不可写（EACCES；ENOSPC 走同一存储错误分支）。
+            upload_before = metric_total(base, 'zweq_storage_errors_total{op="upload"}')
+
+            def upload(name: str) -> tuple[int, dict[str, str]]:
+                c = http.client.HTTPConnection("127.0.0.1", args.port, timeout=10)
+                c.request("POST", "/api/v1/files", body=b"hello disk chaos", headers={
+                    "Authorization": "Bearer " + token, "X-File-Name": name,
+                    "Content-Type": "text/plain"})
+                r = c.getresponse()
+                st = r.status
+                hd = {k.lower(): v for k, v in r.getheaders()}
+                r.read()
+                c.close()
+                return st, hd
+
+            log("== phase 1: 基线（上传 200）==")
+            st1, _hd1 = upload("chaos-hello.txt")
+            if st1 != 200:
+                failures.append(f"基线上传不是 200（{st1}）")
+            log(f"   upload={st1}")
+
+            log("== phase 2: 注入故障：uploads 目录 chmod 0555 ==")
+            os.chmod(upload_dir, 0o555)
+            st2, hd2 = upload("chaos-readonly-1.txt")
+            st3, _hd3 = upload("chaos-readonly-2.txt")
+            log(f"   upload(read-only)={st2}/{st3}  Retry-After={hd2.get('retry-after')!r}")
+            if st2 != 503 or st3 != 503:
+                failures.append(f"磁盘不可写时上传应回 503（容量类），实际 {st2}/{st3}")
+            elif hd2.get("retry-after") != "1":
+                failures.append(f"503 缺 Retry-After: 1（实际 {hd2.get('retry-after')!r}）")
+            bug_after = metric_total(base, 'zweq_db_errors_total{class="bug"}')
+            if bug_after > bug_before:
+                failures.append(f"磁盘写入失败被记入 DB bug 分类（{bug_before} -> {bug_after}）")
+            upload_after = metric_total(base, 'zweq_storage_errors_total{op="upload"}')
+            if upload_after - upload_before < 2:
+                failures.append(f"zweq_storage_errors_total 未增长（{upload_before} -> {upload_after}）")
+            log(f"   storage_errors +{upload_after - upload_before:.0f}  bug {bug_before:.0f} -> {bug_after:.0f}")
+            time.sleep(0.2)
+            logf.flush()
+            text = open(log_file, "r", errors="replace").read()
+            if "存储写入失败" not in text:
+                failures.append("日志缺少 [file] 存储写入失败告警")
+
+            log("== phase 3: 恢复（chmod 0755）==")
+            os.chmod(upload_dir, 0o755)
+            ok_up = Counter(upload(f"chaos-after-{i}.txt")[0] for i in range(3))
+            if set(ok_up) != {200}:
+                failures.append(f"恢复可写后上传仍失败：{dict(ok_up)}")
+            else:
+                log("   3/3 恢复为 200")
         else:
             bug_before = metric_total(base, 'zweq_db_errors_total{class="bug"}')
             log("== phase 1: 基线负载 ==")
@@ -443,6 +517,11 @@ def main() -> int:
         if re.search(r"panic", text, re.I):
             failures.append("停机日志出现 panic")
         stop_proc(redis_proc)
+        if upload_dir:
+            try:
+                os.chmod(upload_dir, 0o755)
+            except OSError:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
 
     if failures:
@@ -451,7 +530,9 @@ def main() -> int:
             log("  - " + f)
         return 1
     if args.mode == "redis":
-        log("CHAOS OK — Redis 故障期 fail-open 放行 200 / fail-closed 429，无 5xx，bug 不涨，日志有降级告警，重启后自愈，停机无泄漏")
+        log("CHAOS OK — Redis 故障期 fail-open 放行 200 / fail-closed 429，无 5xx，bug 不涨，日志有降级告警，重启后自愈，停机无泄漏；不可达启动 fail-fast")
+    elif args.mode == "disk":
+        log("CHAOS OK — 磁盘不可写时上传 503 + Retry-After（非 500、DB bug 不涨、storage_errors 增长），恢复可写后自愈 200，停机无泄漏")
     else:
         log("CHAOS OK — 故障期间无 5xx，503 带 Retry-After，bug 不涨，故障解除后自愈，停机无泄漏")
     return 0

@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.7] - 2026-12-23
+
+### Added
+- `scripts/chaos_test.py --mode disk`（非 DB 混沌：上传磁盘不可写）：上传目录 `chmod 0555` → 上传应 **503 + `Retry-After: 1`**、不记入 `zweq_db_errors_total{class="bug"}`、`zweq_storage_errors_total{op="upload"}` +2、日志 `[file] … 存储写入失败`；恢复 0755 后上传 3/3=200；停机无泄漏。CI e2e 新增该步骤（本机与 CI 均通过）。
+- `scripts/chaos_test.py --mode redis` 增加子断言：**启动时 Redis 不可达 → fail-fast exit 1**（不带着「限流失效」上线）。
+- `zweq_storage_errors_total{op="upload"}` 指标（middleware_metrics 导出）+ `docs/OBSERVABILITY.md` 告警 §7（上传落盘失败）。
+
+### Fixed
+- 上传落盘失败（磁盘满 / 只读 / 无权限…）原被 `file/api.zig` 的 `else => db_error.sendDbError` 归成 **500 + `zweq_db_errors_total{class="bug"}` +1**（存储故障被记为 DB 缺陷）；现按存储错误名识别 → **503 + `Retry-After: 1`** + `zweq_storage_errors_total{op="upload"}` 计数 + `[file] … 存储写入失败` 日志；`FileService.save` 写失败时清理半截文件；真实 DB 错误仍走原分类。
+
+### Changed
+- `docs/TESTING.md`：故障注入 `--mode pool|pg|redis|disk`、新增「混沌（上传盘只读）」门禁行、已知盲点更新（微信外呼 / 真实 ENOSPC 仍未注入）；`docs/LOAD_BASELINE.md` 盲点同步。
+- 版本 0.8.6 → **0.8.7**（`build.zig.zon` 与 `system/info` 同步）。
+
 ## [0.8.6] - 2026-12-23
 
 > 本版覆盖 v0.8.5 之后累积的 6 个 commit（deadcode 811→0、依赖声明 33/118、权限目录/文档路径门禁、权限子域测试 220、`--mode redis` 混沌、文档）+ 限流后端错误可观测性与版本同步门禁。
