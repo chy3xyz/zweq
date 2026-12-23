@@ -5,7 +5,6 @@ const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
 const task = @import("common.zig").task;
-const permission = @import("common.zig").permission;
 const event_hub = apps.event_hub;
 const zent = @import("common.zig").zent;
 

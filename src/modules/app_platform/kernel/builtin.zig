@@ -1,4 +1,4 @@
-//! Thin forwarder: builtin App 注册表已搬到 `src/apps/registry.zig`（描述符在 `src/apps/<slug>/app.zig`）。
+//! Thin forwarder: builtin App 注册表已搬到 `src/apps_registry.zig`（描述符在 `src/apps/<slug>/app.zig`）。
 //!
 //! 保留 `apps.builtin.*` 这个旧引用面（service.zig / app_subscription.zig / nav/admin.zig /
 //! middleware/metrics.zig / tests）—— 只做再导出，没有任何逻辑。

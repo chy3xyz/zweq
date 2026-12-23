@@ -156,7 +156,7 @@ fn mainBody(init: std.process.Init) !void {
     std.log.info("[zent] migrated schema via {s} ({s})", .{ @tagName(kind), dsn });
 
     // ── Domain services ──
-    // store/service 构造、互相注入与 WireServices 都在 wiring/services.zig。
+    // store/service 构造、互相注入与 WireServices 都在 wiring_services.zig。
     var svc_state: wiring_services.State = undefined;
     try svc_state.init(.{
         .allocator = allocator,
@@ -281,7 +281,7 @@ fn mainBody(init: std.process.Init) !void {
     defer if (redis_ptr) |_| redis.deinit();
 
     // ── HTTP API ──
-    // 限流器、API state、中间件链、路由挂载（顺序不变）都在 wiring/http.zig。
+    // 限流器、API state、中间件链、路由挂载（顺序不变）都在 wiring_http.zig。
     var http_state: wiring_http.State = undefined;
     try http_state.init(&svc_state, .{
         .allocator = allocator,

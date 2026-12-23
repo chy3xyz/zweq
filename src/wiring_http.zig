@@ -1,4 +1,4 @@
-//! wiring/http.zig — HTTP API 装配（原 main.zig 的 HTTP block）。
+//! wiring_http.zig — HTTP API 装配（原 main.zig 的 HTTP block）。
 //!
 //! 原样搬运：限流器 registries/limiters、各 API state 的 init、server 配置、
 //! 全局中间件链（顺序不变）、Router scope 与全部 mount（顺序不变）、
@@ -10,9 +10,7 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const zwechat = @import("zwechat");
-const config_mod = @import("config.zig");
 const db_mod = @import("db.zig");
-const schema = @import("schema.zig");
 const access_log_mod = @import("middleware_access_log.zig");
 const metrics_mod = @import("middleware_metrics.zig");
 const real_ip_mod = @import("middleware_real_ip.zig");
@@ -28,12 +26,7 @@ const tracing_mw = @import("middleware_tracing.zig");
 const module_gate_mw = @import("middleware_module_gate.zig");
 const app_proxy_mw = @import("middleware_app_proxy.zig");
 const app_subscription_mw = @import("middleware_app_subscription.zig");
-const permission_seed = @import("modules/permission/seed/service.zig");
-const mail = @import("services_mail.zig");
 const cache_svc = @import("services_cache.zig");
-const services = @import("services_wire.zig");
-const jobs = @import("jobs.zig");
-const scheduled = @import("scheduled.zig");
 const user = @import("modules/user/root.zig");
 const auth = @import("modules/auth/root.zig");
 const task = @import("modules/task/root.zig");

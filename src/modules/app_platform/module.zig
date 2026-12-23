@@ -4,7 +4,7 @@ const zigmodu = @import("zmodu");
 pub const info = zigmodu.api.Module{
     .name = "app_platform",
     .description = "app commercial platform: registry + plans + subscription + market + install packages",
-    .dependencies = &.{ "audit", "payment", "permission", "task" }, // setting: API 通过 ApiT.settings 字段注入，模块内不再直接 import
+    .dependencies = &.{ "payment", "permission", "task" }, // audit / setting 经 ApiT 注入，模块内不直接 import
     .is_internal = false,
     // 公开面（module 级，给 app_runtime 等外部模块）：kernel/ 共享内核 + API mixin。
     .public = &.{

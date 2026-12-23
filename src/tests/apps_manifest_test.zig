@@ -1,13 +1,8 @@
 //! apps 测试：manifest 校验 / 套餐 / 市场 / 模块声明（自 apps_test.zig 拆分，测试正文逐字搬运）。
 
 const std = @import("common.zig").std;
-const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
-const task = @import("common.zig").task;
-const permission = @import("common.zig").permission;
-const event_hub = apps.event_hub;
-const zent = @import("common.zig").zent;
 
 test "apps: manifest 解析 + 校验（合法/坏 menus/坏 permission/坏 JSON）" {
     const allocator = std.testing.allocator;

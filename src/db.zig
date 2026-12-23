@@ -6,7 +6,6 @@
 const std = @import("std");
 const zent = @import("zent");
 const zigmodu = @import("zmodu");
-const db_mod = @import("db.zig");
 
 pub const DriverKind = enum {
     sqlite,
@@ -594,7 +593,7 @@ pub fn StoreEnv(comptime ClientInfos: anytype, comptime MigrateGroups: anytype) 
 // 一直热着）。
 //
 // 接线：
-//   - HTTP 中间件（src/middleware/db_lease.zig，挂在 dbErrorGate 之后）每请求
+//   - HTTP 中间件（src/middleware_db_lease.zig，挂在 dbErrorGate 之后）每请求
 //     `beginLeaseScope` / `endLeaseScope`（defer）。
 //   - StoreEnv 给 zent client 装的是 LeaseRouter 代理 driver：每次调用看
 //     threadlocal scope 里有没有已租到的 driver —— 有就路由过去；没有

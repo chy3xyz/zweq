@@ -1,13 +1,9 @@
 //! apps 测试：订阅 / 订单 / 配置 / 移除 / 权限迁移（自 apps_test.zig 拆分，测试正文逐字搬运）。
 
 const std = @import("common.zig").std;
-const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const openMemory = @import("common.zig").openMemory;
-const task = @import("common.zig").task;
 const permission = @import("common.zig").permission;
-const event_hub = apps.event_hub;
-const zent = @import("common.zig").zent;
 
 test "apps: 注册 → 套餐 → 订阅 → 续期累加到期时间 → 凭证两张" {
     const allocator = std.testing.allocator;

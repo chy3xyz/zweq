@@ -1,4 +1,4 @@
-//! App → core 引用门面（`src/apps/core.zig`）。
+//! App → core 引用门面（`src/apps_core.zig`）。
 //!
 //! 10 个 builtin App 模块住在 `src/apps/<slug>/`，只通过这个门面引用 core：
 //!

@@ -12,7 +12,7 @@ const zigmodu = @import("zmodu");
 pub const info = zigmodu.api.Module{
     .name = "shop",
     .description = "商城（商品/购物车/订单/退款）",
-    .dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "task", "user" },
+    .dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "user" }, // task 经 composition root src/shop_service.zig 注入
     .is_internal = false,
     // zmodu 0.43.21：trade/ 是聚合（组合）目录，只能组合各子域的公开面。
     .aggregate = &.{"trade"},

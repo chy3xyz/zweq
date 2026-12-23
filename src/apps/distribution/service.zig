@@ -6,7 +6,6 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const zent = @import("zent");
 const persist = @import("persistence.zig");
 const message_mod = @import("../../apps_core.zig").message.service;
 const db_mod = @import("../../apps_core.zig").db;

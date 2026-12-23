@@ -2,16 +2,13 @@
 //!
 //! 各域 handler 在 <domain>/api.zig（catalog / trade / marketing / content）。
 
-const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../apps_core.zig").middleware.auth;
 const mw_rate = @import("../../apps_core.zig").middleware.rate_limit;
 const user_svc = @import("../../apps_core.zig").user.service;
 const audit_svc = @import("../../apps_core.zig").audit.service;
 const member_persist = @import("../../apps_core.zig").member.persistence;
 const setting_store_mod = @import("../../apps_core.zig").setting.persistence;
-const payment_service = @import("../../apps_core.zig").payment.service;
 
 const service = @import("../../shop_service.zig");
 const shared_api_auth = @import("../../apps_shared_auth.zig");

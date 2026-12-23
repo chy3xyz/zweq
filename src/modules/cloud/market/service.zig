@@ -18,7 +18,6 @@ pub const ModuleService = module_svc_mod.ModuleService;
 
 const CloudService = host.CloudService;
 const CloudError = host.CloudError;
-const MarketPackageRow = host.MarketPackageRow;
 const MarketListResult = host.MarketListResult;
 const objField = host.objField;
 const objString = host.objString;

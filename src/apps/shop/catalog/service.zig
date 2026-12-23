@@ -1,13 +1,5 @@
 //! 商品目录域服务：分类 / 商品 / SKU 的 CRUD 与列表（拆分自原 ShopService 单体，方法正文逐字搬运）。
 const std = @import("std");
-const zigmodu = @import("zmodu");
-const zent = @import("zent");
-const persist = @import("../../../shop_persistence.zig");
-const schema = @import("../../../apps_core.zig").schema;
-const crud = zent.crud_helpers;
-const coupon_service = @import("../../coupon/service.zig");
-const member_persist = @import("../../../apps_core.zig").member.persistence;
-const task_service = @import("../../../apps_core.zig").task.service;
 const db_mod = @import("../../../apps_core.zig").db;
 const host = @import("../../../shop_service.zig");
 
@@ -15,35 +7,10 @@ const host = @import("../../../shop_service.zig");
 const ShopService = host.ShopService;
 const ShopError = host.ShopError;
 const ProductInput = host.ProductInput;
-const SkuInput = host.SkuInput;
-const OrderItemInput = host.OrderItemInput;
-const AddressInput = host.AddressInput;
-const OrderSummary = host.OrderSummary;
-const OrderStats = host.OrderStats;
-const FanOrderOverview = host.FanOrderOverview;
-const ShopCategoryRow = host.ShopCategoryRow;
 const ShopProductRow = host.ShopProductRow;
 const ShopSkuRow = host.ShopSkuRow;
 const CategoryListResult = host.CategoryListResult;
 const ProductListResult = host.ProductListResult;
-const ShopCartRow = host.ShopCartRow;
-const ShopAddressRow = host.ShopAddressRow;
-const ShopOrderRow = host.ShopOrderRow;
-const ShopOrderProductRow = host.ShopOrderProductRow;
-const OrderListResult = host.OrderListResult;
-const ShopRefundRow = host.ShopRefundRow;
-const ShopCommentRow = host.ShopCommentRow;
-const RefundListResult = host.RefundListResult;
-const ShopFavoriteRow = host.ShopFavoriteRow;
-const ShopOutletRow = host.ShopOutletRow;
-const ShopBalancePlanRow = host.ShopBalancePlanRow;
-const ShopGrouponRow = host.ShopGrouponRow;
-const ShopGrouponTeamRow = host.ShopGrouponTeamRow;
-const ShopInviteGiftRow = host.ShopInviteGiftRow;
-const ShopInviteRecordRow = host.ShopInviteRecordRow;
-const ShopArticleRow = host.ShopArticleRow;
-const ArticleListResult = host.ArticleListResult;
-const ShopWebhookRow = host.ShopWebhookRow;
 
 pub fn createCategory(self: *ShopService, tenant_id: i64, account_id: i64, name: []const u8, parent_id: i64, sort: i64) ShopError!i64 {
     if (std.mem.trim(u8, name, " \t").len == 0) return error.InvalidInput;

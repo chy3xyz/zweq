@@ -1,6 +1,5 @@
 //! App 持久层 · Bridge Idempotency-Key 缓存（tenant × slug × capability × key）：AppsStore 的 Ops(Store) 方法组（方法体逐字搬运）。
 
-const std = @import("std");
 const zent = @import("zent");
 const crud = zent.crud_helpers;
 const rows = @import("persistence_rows.zig");

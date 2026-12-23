@@ -1,4 +1,4 @@
-//! wiring/services.zig — 领域 store/service 的构造、互相注入与 WireServices 装配。
+//! wiring_services.zig — 领域 store/service 的构造、互相注入与 WireServices 装配。
 //!
 //! 原样自 `main.zig` 的 Domain services 块搬出：初始化顺序、指针/自引用关系、
 //! 常驻资源的清理顺序（deinit 逆序）与拆分前一致。`State` 留在 `main()` 的栈帧里，

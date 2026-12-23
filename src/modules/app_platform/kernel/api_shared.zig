@@ -1,16 +1,8 @@
 //! App API — 共享辅助：auditDo / tenantScope / slugOf / sendErr（按资源组拆分自 api.zig 单体；处理函数正文逐字搬运）。
 
-const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const mw = @import("../../../middleware_auth.zig");
-const audit_svc = @import("../../audit/service.zig");
-const manifest_mod = @import("manifest.zig");
-const url_guard = @import("../../../http/url_guard.zig");
-const payment_service = @import("../../payment/service.zig");
-const service = @import("service.zig");
-const market_dto = @import("market_dto.zig");
-const api_dto = @import("api_dto.zig");
 
 pub fn Mixin(comptime ApiT: type) type {
     return struct {

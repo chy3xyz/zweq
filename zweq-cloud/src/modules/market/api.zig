@@ -159,8 +159,6 @@ pub fn MarketApi(comptime Service: type) type {
     };
 }
 
-const bearerAuth = @import("../license/api.zig").http_mw.bearerAuth;
-
 /// 出站 URL 白名单校验（OWASP API4 SSRF 基线）。
 /// 与主站 src/http/url_guard.zig 同款，因独立构建根（不能 import 主站 src）而复制。
 /// 局限：按字面判断，不做 DNS 解析（域名解析到内网的情况防不住），

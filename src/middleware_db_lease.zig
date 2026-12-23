@@ -2,7 +2,6 @@
 //! 挂在 dbErrorGate 之后：lease 借出失败（池满 / 等待超时）要由它归类成 503 + Retry-After。
 //! 只挂 threadlocal 标记（不借连接）；第一次 DB 操作才 borrow —— 无 DB 的请求不占连接。
 
-const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
 const db = @import("db.zig");

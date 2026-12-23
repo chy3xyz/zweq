@@ -1,5 +1,4 @@
 //! builtin App 描述符类型：App（商品/订阅单元）→ app module → host RouteMeta.module。
-const std = @import("std");
 
 pub const BuiltinModule = struct {
     /// manifest.modules[].name（如 content / catalog）

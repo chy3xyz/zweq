@@ -6,7 +6,6 @@ const http = zigmodu.http;
 const dto = @import("model.zig");
 const db_error = @import("../../../../apps_core.zig").middleware.db_error;
 const OrderCreateReq = dto.OrderCreateReq;
-const OrderSummaryDto = dto.OrderSummaryDto;
 const OrderDto = dto.OrderDto;
 const toOrderDto = dto.toOrderDto;
 const OrderProductDto = dto.OrderProductDto;

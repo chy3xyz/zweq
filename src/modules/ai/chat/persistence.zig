@@ -1,6 +1,5 @@
 //! chat 子域持久层 — 会话 / 消息的读写（拆分自原 AiStore，方法逐字保留）。
 
-const std = @import("std");
 const zent = @import("zent");
 const crud = zent.crud_helpers;
 const model = @import("model.zig");

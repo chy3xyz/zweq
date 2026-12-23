@@ -3,12 +3,8 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../../middleware_auth.zig");
-const audit_svc = @import("../../audit/service.zig");
 const manifest_mod = @import("../../app_platform/kernel/service.zig");
 const url_guard = @import("../../../http/url_guard.zig");
-const payment_service = @import("../../payment/service.zig");
-const service = @import("../../app_platform/kernel/service.zig");
 
 /// secret 类型 settings 的返回值占位符：GET config 不回明文；PUT 传回占位符 = 不修改。
 const SECRET_MASK = "********";

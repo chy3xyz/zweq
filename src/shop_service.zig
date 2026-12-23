@@ -5,14 +5,9 @@
 
 const std = @import("std");
 const zigmodu = @import("zmodu");
-const zent = @import("zent");
 const persist = @import("shop_persistence.zig");
-const schema = @import("apps_core.zig").schema;
-const crud = zent.crud_helpers;
-const coupon_service = @import("apps/coupon/service.zig");
 const member_persist = @import("apps_core.zig").member.persistence;
 const task_service = @import("apps_core.zig").task.service;
-const db_mod = @import("apps_core.zig").db;
 
 pub const ShopCategoryRow = persist.ShopCategoryRow;
 pub const ShopProductRow = persist.ShopProductRow;

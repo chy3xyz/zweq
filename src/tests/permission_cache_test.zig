@@ -1,4 +1,4 @@
-//! 权限码缓存（src/middleware/permission_cache.zig）：命中 / RBAC 写操作失效。
+//! 权限码缓存（src/middleware_permission_cache.zig）：命中 / RBAC 写操作失效。
 
 const std = @import("common.zig").std;
 const permission = @import("common.zig").permission;

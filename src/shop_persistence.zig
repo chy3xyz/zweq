@@ -11,7 +11,6 @@
 
 const std = @import("std");
 const zent = @import("zent");
-const crud = zent.crud_helpers;
 const model = @import("apps/shop/model.zig");
 const schema = @import("apps_core.zig").schema;
 const catalog_model = @import("apps/shop/catalog/model.zig");

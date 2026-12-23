@@ -1,16 +1,7 @@
 //! 内容与门店域处理器：门店自提/文章/webhook/AI 助手/C 端登录（拆分自原 ShopApi 巨型单体，处理函数正文逐字搬运）
-const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../../apps_core.zig").middleware.auth;
-const mw_rate = @import("../../../apps_core.zig").middleware.rate_limit;
 const url_guard = @import("../../../apps_core.zig").http.url_guard;
-const user_svc = @import("../../../apps_core.zig").user.service;
-const audit_svc = @import("../../../apps_core.zig").audit.service;
-const member_persist = @import("../../../apps_core.zig").member.persistence;
-const setting_store_mod = @import("../../../apps_core.zig").setting.persistence;
-const payment_service = @import("../../../apps_core.zig").payment.service;
-const service = @import("../../../shop_service.zig");
 
 // DTO / toXxxDto 映射器在本域 model.zig（经 dto 并回同名作用域）。
 const dto = @import("model.zig");

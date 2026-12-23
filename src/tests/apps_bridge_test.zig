@@ -1,14 +1,9 @@
 //! apps 测试：bridge 声明 / 签名 / token / 契约 / 幂等（自 apps_test.zig 拆分，测试正文逐字搬运）。
 
 const std = @import("common.zig").std;
-const zigmodu = @import("common.zig").zigmodu;
 const apps = @import("common.zig").apps;
 const app_runtime = @import("common.zig").app_runtime;
 const openMemory = @import("common.zig").openMemory;
-const task = @import("common.zig").task;
-const permission = @import("common.zig").permission;
-const event_hub = apps.event_hub;
-const zent = @import("common.zig").zent;
 
 test "apps: manifest.bridge 能力声明（合法 / 非法 / 重复 / 数量上限）" {
     const allocator = std.testing.allocator;

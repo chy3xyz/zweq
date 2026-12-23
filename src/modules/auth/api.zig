@@ -6,7 +6,6 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware_auth.zig");
 const mw_rate = @import("../../middleware_rate_limit.zig");
 const user_service = @import("../user/service.zig");
 const task_service = @import("../task/service.zig");
@@ -42,8 +41,6 @@ const VerifyEmailReq = struct {
     user_id: i64,
     token: []const u8,
 };
-
-const SendVerificationReq = struct {};
 
 const UpdateProfileReq = struct {
     name: ?[]const u8 = null,

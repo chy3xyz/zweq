@@ -6,8 +6,6 @@
 
 const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
-const db_mod = @import("common.zig").db_mod;
-const schema = @import("common.zig").schema;
 const user = @import("common.zig").user;
 const permission = @import("common.zig").permission;
 const member = @import("common.zig").member;
@@ -22,7 +20,6 @@ const member_card = @import("common.zig").member_card;
 const distribution = @import("common.zig").distribution;
 const points = @import("common.zig").points;
 const mw_rate = @import("common.zig").mw_rate;
-const all_infos = @import("common.zig").all_infos;
 const openMemory = @import("common.zig").openMemory;
 const app_bff = @import("../modules/app_bff/root.zig");
 const catalog_permissions = @import("../middleware_catalog_permissions.zig");

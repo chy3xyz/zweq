@@ -1,16 +1,12 @@
 //! App API — 租户级热插拔 App 的注册 / 套餐 / 订阅 / 凭证。
 //! 宿主 AppsApi：字段 / 路由表 / 构造与注入；handler 按资源组混入（api_<group>.zig）。
 
-const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware_auth.zig");
 const audit_svc = @import("../audit/service.zig");
-const url_guard = @import("../../http/url_guard.zig");
 const payment_service = @import("../payment/service.zig");
 const setting_store_mod = @import("../setting/service.zig");
 const permission_persist = @import("../permission/rbac/service.zig");
-const service = @import("../app_platform/kernel/service.zig");
 
 pub fn AppsApi(comptime Service: type) type {
     return struct {
