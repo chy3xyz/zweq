@@ -80,7 +80,7 @@
 
 ## 测试 / 闸门
 
-### `zig build test` 首次跑很久 / 想确认真的跑了 218 个
+### `zig build test` 首次跑很久 / 想确认真的跑了 220 个
 
 - 缓存命中时摘要可能只显示 `Build Summary: 7/7 steps succeeded`；要强制全量就 `rm -rf .zig-cache` 再跑（~2 分钟）。
 - 并行跑多个 `zig build` 会抢 `.zig-cache` 锁；串行执行。

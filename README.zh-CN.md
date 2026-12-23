@@ -205,7 +205,7 @@ python3 scripts/load_test.py --stages 8:10,32:10 --procs 4
 ## 测试
 
 ```bash
-zig build test                          # 218 个单测/集成测试，内存 SQLite
+zig build test                          # 220 个单测/集成测试，内存 SQLite
 ./scripts/run_e2e.sh                    # 真进程 + 真库，管理端 & C 端套件 + 泄漏门禁
 createdb zweq_e2e && \
   ZWEQ_E2E_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/run_e2e.sh

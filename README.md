@@ -217,7 +217,7 @@ python3 scripts/load_test.py --stages 8:10,32:10 --procs 4
 ## Testing
 
 ```bash
-zig build test                          # 218 unit/integration tests, in-memory SQLite
+zig build test                          # 220 unit/integration tests, in-memory SQLite
 ./scripts/run_e2e.sh                    # real server + DB, admin & fan suites + leak gate
 createdb zweq_e2e && \
   ZWEQ_E2E_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/run_e2e.sh

@@ -17,9 +17,14 @@
 两种注入方式：
   --mode pg      真 PostgreSQL：周期性 pg_terminate_backend 掐掉应用连接
   --mode pool    连接池饥饿：ZENT_POOL_MAX=1 + 等待 0ms，请求必然排队超时
+  --mode redis   Redis 故障：起本机 redis-server（--redis-bin，默认 PATH 上的 redis-server）→ 运行中
+                 杀掉 → 重启。断言：fail-open 路由（shop 限流）继续 200 且日志有 warn；
+                 fail-closed 入口（auth 登录）429 且日志有 err；全程无 5xx；bug 分类不涨；
+                 重启 Redis 后自愈 200；停机无泄漏。
 
 用法：
   python3 scripts/chaos_test.py --mode pool
+  python3 scripts/chaos_test.py --mode redis
   ZWEQ_CHAOS_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" python3 scripts/chaos_test.py --mode pg
 """
 
@@ -31,6 +36,7 @@ import http.client
 import os
 import re
 import shutil
+import socket
 import signal
 import subprocess
 import sys
@@ -109,16 +115,85 @@ def get(port: int, path: str, token: str | None = None) -> tuple[int, dict[str, 
 def metric_total(base: str, name: str) -> float:
     return lt.scrape_metrics(base).get(name, 0.0)
 
+SHOP_PATH = "/api/v1/shop/categories"
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def redis_ping(port: int, timeout: float = 0.5) -> bool:
+    """最小 RESP PING（不依赖 redis-cli；chaos 只用来确认端口是否活着）。"""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+            s.sendall(b"*1\r\n$4\r\nPING\r\n")
+            return s.recv(64).startswith(b"+PONG")
+    except OSError:
+        return False
+
+
+def start_redis(redis_bin: str, port: int, log_path: str) -> subprocess.Popen:
+    fh = open(log_path, "ab")
+    return subprocess.Popen(
+        [redis_bin, "--port", str(port), "--bind", "127.0.0.1",
+         "--save", "", "--appendonly", "no"],
+        stdout=fh, stderr=subprocess.STDOUT)
+
+
+def wait_redis(port: int, timeout: float = 10.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if redis_ping(port):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def post_login(port: int) -> int:
+    body = '{"email":"%s","password":"%s"}' % (EMAIL, PASSWORD)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/api/v1/auth/login", body=body, headers={"Content-Type": "application/json"})
+    resp = c.getresponse()
+    status = resp.status
+    resp.read()
+    c.close()
+    return status
+
+
+def post_json(port: int, path: str, token: str, body: str) -> int:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", path, body=body, headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + token})
+    resp = c.getresponse()
+    status = resp.status
+    resp.read()
+    c.close()
+    return status
+
+
+def stop_proc(proc: subprocess.Popen | None) -> None:
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="zweq 混沌门禁")
-    ap.add_argument("--mode", choices=["pool", "pg"], default="pool")
+    ap.add_argument("--mode", choices=["pool", "pg", "redis"], default="pool")
     ap.add_argument("--port", type=int, default=8493)
     ap.add_argument("--conc", type=int, default=4, help="混沌期间的并发（Debug 构建别开太大）")
     ap.add_argument("--seconds", type=float, default=6.0)
     ap.add_argument("--bin", default="./zig-out/bin/zweq")
     ap.add_argument("--admin-bin", default="./zig-out/bin/zweq-admin")
     ap.add_argument("--no-build", action="store_true")
+    ap.add_argument("--redis-port", type=int, default=0, help="--mode redis 用的 Redis 端口（0 = 自动挑空闲端口）")
+    ap.add_argument("--redis-bin", default="redis-server", help="--mode redis 需要本机 redis-server（brew install redis）")
     args = ap.parse_args()
 
     pg_conninfo = os.environ.get("ZWEQ_CHAOS_PG_CONNINFO", "")
@@ -129,6 +204,13 @@ def main() -> int:
         m = re.search(r"dbname=(\S+)", pg_conninfo)
         if not m or "e2e" not in m.group(1):
             log(f"FAIL: PG 库名必须含 'e2e'（会 drop schema），收到 {pg_conninfo!r}")
+            return 2
+
+    redis_bin = ""
+    if args.mode == "redis":
+        redis_bin = shutil.which(args.redis_bin) or ""
+        if not redis_bin:
+            log(f"FAIL: --mode redis 需要本机 redis-server（brew install redis；或 --redis-bin 指定路径），找不到 {args.redis_bin!r}")
             return 2
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -142,6 +224,11 @@ def main() -> int:
     env = dict(os.environ)
     env.pop("ZWEQ_DB_DRIVER", None)
     env.pop("ZWEQ_PG_CONNINFO", None)
+    for _k in list(env):
+        if _k.startswith("ZWEQ_REDIS_"):
+            env.pop(_k, None)
+    redis_proc: subprocess.Popen | None = None
+    redis_port = 0
 
     if args.mode == "pg":
         reset_pg(pg_conninfo)
@@ -153,6 +240,19 @@ def main() -> int:
             "ZWEQ_CORS_ORIGINS": f"http://127.0.0.1:{args.port}",
         })
         log(f"== chaos mode: postgres ({pg_conninfo}) ==")
+    elif args.mode == "redis":
+        redis_port = args.redis_port or free_port()
+        redis_proc = start_redis(redis_bin, redis_port, os.path.join(tmp, "redis.log"))
+        if not wait_redis(redis_port):
+            log("FAIL: 本机 redis-server 没起来（端口 %d）" % redis_port)
+            return 1
+        env.update({
+            "ZWEQ_SQLITE_PATH": db,
+            "ZWEQ_REDIS_ENABLE": "1",
+            "ZWEQ_REDIS_HOST": "127.0.0.1",
+            "ZWEQ_REDIS_PORT": str(redis_port),
+        })
+        log(f"== chaos mode: redis outage (sqlite {db}, redis 127.0.0.1:{redis_port}) ==")
     else:
         env["ZWEQ_SQLITE_PATH"] = db
         # 池饥饿：1 条连接 + 1ms 等待上限（0 在 zent 里是「无上限」，别用）。
@@ -166,6 +266,7 @@ def main() -> int:
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not wait_health(args.port):
         boot.terminate()
+        stop_proc(redis_proc)
         log("FAIL: 首次启动没就绪")
         return 1
     boot.send_signal(signal.SIGTERM)
@@ -192,71 +293,130 @@ def main() -> int:
             failures.append(f"基线请求没 200（{status}）")
 
         bug_before = metric_total(base, 'zweq_db_errors_total{class="bug"}')
-        log("== phase 1: 基线负载 ==")
-        lat, st1, err1 = asyncio.run(
-            lt.run_stage("127.0.0.1", args.port, [USER_PATH], token, 2, 2.0))
-        log(f"   {len(lat)} ok / {dict(st1)} / {dict(err1)}")
+        if args.mode == "redis":
+            # 降级语义用两条真实路径验证：shop 公共路由（per-IP 限流 fail-open）
+            # 与 auth 登录（fail-closed → 429）。两条都经过 Redis 固定窗口。
+            st_sub = post_json(args.port, "/api/v1/apps/shop/subscribe", token, '{"plan_code":"legacy"}')
+            if st_sub != 200:
+                failures.append(f"订阅 shop 失败（{st_sub}），无法验证 fail-open 路由")
+            rej_before = metric_total(base, "zweq_rate_limit_rejections_total")
 
-        log(f"== phase 2: 注入故障 {args.seconds:.0f}s（{args.conc} 并发）==")
-        result: dict[str, tuple] = {}
+            log("== phase 1: 基线（shop 200 + Redis 计数键）==")
+            base_shop = Counter(get(args.port, SHOP_PATH, token)[0] for _ in range(3))
+            if set(base_shop) != {200}:
+                failures.append(f"基线 shop 非全 200：{dict(base_shop)}")
+            if not redis_ping(redis_port):
+                failures.append("基线期 Redis 不可达（注入前置条件不成立）")
+            log(f"   shop={dict(base_shop)}  redis=PONG")
 
-        def load_phase() -> None:
-            result["r"] = asyncio.run(
-                lt.run_stage("127.0.0.1", args.port, [USER_PATH], token, args.conc, args.seconds))
+            log("== phase 2: 注入故障：运行中杀掉 Redis ==")
+            stop_proc(redis_proc)
+            if wait_redis(redis_port, 1.0):
+                failures.append("Redis 没有真的停掉（注入无效）")
+            st_open = Counter(get(args.port, SHOP_PATH, token)[0] for _ in range(3))
+            st_closed = Counter(post_login(args.port) for _ in range(2))
+            st_health, _ = get(args.port, "/health/live")
+            log(f"   fail-open(shop)={dict(st_open)}  fail-closed(login)={dict(st_closed)}  health={st_health}")
+            if set(st_open) != {200}:
+                failures.append(f"fail-open 路径异常（Redis 故障期 shop 应继续 200）：{dict(st_open)}")
+            if st_closed != Counter({429: 2}):
+                failures.append(f"fail-closed 路径异常（Redis 故障期 auth 应为 2×429，不得 5xx）：{dict(st_closed)}")
+            five_xx = {st: c for st, c in (st_open + st_closed).items() if st >= 500}
+            if five_xx:
+                failures.append(f"Redis 故障期出现 5xx：{five_xx}（Redis 故障被当成服务器缺陷）")
+            rej_after = metric_total(base, "zweq_rate_limit_rejections_total")
+            if rej_after < rej_before + 2:
+                failures.append(f"fail-closed 拒绝未计入 rate_limit_rejections_total（{rej_before} -> {rej_after}）")
+            bug_after = metric_total(base, 'zweq_db_errors_total{class="bug"}')
+            if bug_after > bug_before:
+                failures.append(f"bug 分类增长 {bug_before} -> {bug_after}（Redis 故障被记成缺陷）")
+            time.sleep(0.2)
+            logf.flush()
+            text = open(log_file, "r", errors="replace").read()
+            if "[rate_limit] redis 错误，按 fail-open 策略放行" not in text:
+                failures.append("日志缺少 fail-open 降级 warn（降级路径未被触发）")
+            if "[rate_limit] redis 错误，按 fail-closed 策略拒绝" not in text:
+                failures.append("日志缺少 fail-closed 拒绝 err")
 
-        th = threading.Thread(target=load_phase)
-        th.start()
-        injections = 0
-        retry_after_ok = 0
-        retry_after_bad = 0
-        while th.is_alive():
-            time.sleep(0.5)
-            if args.mode == "pg":
-                injections += kill_pg_backends(pg_conninfo)
-            # 压测进行中就探 503，别等压测结束（那时池已经恢复，抓不到 503）。
-            try:
-                st, hdrs = get(args.port, USER_PATH, token)
-            except Exception:
-                st, hdrs = 0, {}
-            if st == 503:
-                if hdrs.get("retry-after") == "1":
-                    retry_after_ok += 1
+            log("== phase 3: 恢复（重启 Redis）==")
+            redis_proc = start_redis(redis_bin, redis_port, os.path.join(tmp, "redis.log"))
+            if not wait_redis(redis_port):
+                failures.append("Redis 重启失败")
+            else:
+                ok_shop = Counter(get(args.port, SHOP_PATH, token)[0] for _ in range(5))
+                ok_login = Counter(post_login(args.port) for _ in range(2))
+                if set(ok_shop) != {200} or set(ok_login) != {200}:
+                    failures.append(f"故障解除后未自愈：shop={dict(ok_shop)} login={dict(ok_login)}")
                 else:
-                    retry_after_bad += 1
-        th.join()
-
-        lat2, st2, err2 = result["r"]
-        log(f"   {len(lat2)} ok / {dict(st2)} / {dict(err2)}  (killed backends: {injections})")
-
-        # ── 断言 ──────────────────────────────────────────────
-        all_statuses: Counter = Counter()
-        all_statuses.update(st1)
-        all_statuses.update(st2)
-        # 503 是「可重试」的正确答案，不算 5xx 失败；500/502/504 才算。
-        five_xx = {s: c for s, c in all_statuses.items() if s >= 500 and s != 503}
-        if five_xx:
-            failures.append(f"出现非 503 的 5xx：{five_xx}（错误分类把可重试故障当成了服务器缺陷）")
-        if retry_after_bad:
-            failures.append(f"{retry_after_bad} 个 503 缺 Retry-After 头")
-        elif retry_after_ok:
-            log(f"   503 全部带 Retry-After（采样 {retry_after_ok} 次）")
-        if args.mode == "pg" and injections == 0:
-            failures.append("没有真的掐掉任何连接（注入无效）")
-        if args.mode == "pool" and st2.get(503, 0) == 0 and st2.get(429, 0) == 0:
-            failures.append(f"池饥饿没有产生任何 503（{dict(st2)}）——注入疑似无效")
-
-        bug_after = metric_total(base, 'zweq_db_errors_total{class="bug"}')
-        if bug_after > bug_before:
-            failures.append(f"bug 分类增长 {bug_before} -> {bug_after}（故障被记成缺陷）")
-
-        # ── 恢复 ──────────────────────────────────────────────
-        log("== phase 3: 恢复 ==")
-        time.sleep(1.0)
-        bad = [s for s, _ in (get(args.port, USER_PATH, token) for _ in range(20)) if s != 200]
-        if bad:
-            failures.append(f"故障结束后仍有非 200：{Counter(bad)}")
+                    log("   shop 5/5=200  login 2/2=200（自愈）")
         else:
-            log("   20/20 恢复为 200")
+            bug_before = metric_total(base, 'zweq_db_errors_total{class="bug"}')
+            log("== phase 1: 基线负载 ==")
+            lat, st1, err1 = asyncio.run(
+                lt.run_stage("127.0.0.1", args.port, [USER_PATH], token, 2, 2.0))
+            log(f"   {len(lat)} ok / {dict(st1)} / {dict(err1)}")
+
+            log(f"== phase 2: 注入故障 {args.seconds:.0f}s（{args.conc} 并发）==")
+            result: dict[str, tuple] = {}
+
+            def load_phase() -> None:
+                result["r"] = asyncio.run(
+                    lt.run_stage("127.0.0.1", args.port, [USER_PATH], token, args.conc, args.seconds))
+
+            th = threading.Thread(target=load_phase)
+            th.start()
+            injections = 0
+            retry_after_ok = 0
+            retry_after_bad = 0
+            while th.is_alive():
+                time.sleep(0.5)
+                if args.mode == "pg":
+                    injections += kill_pg_backends(pg_conninfo)
+                # 压测进行中就探 503，别等压测结束（那时池已经恢复，抓不到 503）。
+                try:
+                    st, hdrs = get(args.port, USER_PATH, token)
+                except Exception:
+                    st, hdrs = 0, {}
+                if st == 503:
+                    if hdrs.get("retry-after") == "1":
+                        retry_after_ok += 1
+                    else:
+                        retry_after_bad += 1
+            th.join()
+
+            lat2, st2, err2 = result["r"]
+            log(f"   {len(lat2)} ok / {dict(st2)} / {dict(err2)}  (killed backends: {injections})")
+
+            # ── 断言 ──────────────────────────────────────────────
+            all_statuses: Counter = Counter()
+            all_statuses.update(st1)
+            all_statuses.update(st2)
+            # 503 是「可重试」的正确答案，不算 5xx 失败；500/502/504 才算。
+            five_xx = {s: c for s, c in all_statuses.items() if s >= 500 and s != 503}
+            if five_xx:
+                failures.append(f"出现非 503 的 5xx：{five_xx}（错误分类把可重试故障当成了服务器缺陷）")
+            if retry_after_bad:
+                failures.append(f"{retry_after_bad} 个 503 缺 Retry-After 头")
+            elif retry_after_ok:
+                log(f"   503 全部带 Retry-After（采样 {retry_after_ok} 次）")
+            if args.mode == "pg" and injections == 0:
+                failures.append("没有真的掐掉任何连接（注入无效）")
+            if args.mode == "pool" and st2.get(503, 0) == 0 and st2.get(429, 0) == 0:
+                failures.append(f"池饥饿没有产生任何 503（{dict(st2)}）——注入疑似无效")
+
+            bug_after = metric_total(base, 'zweq_db_errors_total{class="bug"}')
+            if bug_after > bug_before:
+                failures.append(f"bug 分类增长 {bug_before} -> {bug_after}（故障被记成缺陷）")
+
+            # ── 恢复 ──────────────────────────────────────────────
+            log("== phase 3: 恢复 ==")
+            time.sleep(1.0)
+            bad = [s for s, _ in (get(args.port, USER_PATH, token) for _ in range(20)) if s != 200]
+            if bad:
+                failures.append(f"故障结束后仍有非 200：{Counter(bad)}")
+            else:
+                log("   20/20 恢复为 200")
+
 
     finally:
         log("== shutdown gate ==")
@@ -273,6 +433,7 @@ def main() -> int:
             failures.append("停机日志出现 leaked（内存泄漏）")
         if re.search(r"panic", text, re.I):
             failures.append("停机日志出现 panic")
+        stop_proc(redis_proc)
         shutil.rmtree(tmp, ignore_errors=True)
 
     if failures:
@@ -280,7 +441,10 @@ def main() -> int:
         for f in failures:
             log("  - " + f)
         return 1
-    log("CHAOS OK — 故障期间无 5xx，503 带 Retry-After，bug 不涨，故障解除后自愈，停机无泄漏")
+    if args.mode == "redis":
+        log("CHAOS OK — Redis 故障期 fail-open 放行 200 / fail-closed 429，无 5xx，bug 不涨，日志有降级告警，重启后自愈，停机无泄漏")
+    else:
+        log("CHAOS OK — 故障期间无 5xx，503 带 Retry-After，bug 不涨，故障解除后自愈，停机无泄漏")
     return 0
 
 

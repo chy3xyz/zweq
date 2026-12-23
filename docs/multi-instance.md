@@ -24,6 +24,21 @@ zweq 可以水平扩到多个实例（同一个库、同一份配置），但**�
 | `/metrics` 全部计数器 | 进程级原子（请求数、任务、限流拒绝、DB 错误分类、连接池） | 各实例各计各的 | Prometheus 侧用 `sum()` 聚合（代码注释已按此口径写） |
 | 追踪 span 缓冲 | 进程内攒批，各自 flush 到 collector | 每实例各导出各的 | 正常形态；trace id 在响应头 `x-trace-id` 里，跨实例可关联 |
 
+## Redis 故障语义（限流后端）
+
+`ZWEQ_REDIS_ENABLE=true` 时限流固定窗口在 Redis；故障行为按入口分级（`src/wiring_http.zig` 的 `on_internal_error`），
+已由 `python3 scripts/chaos_test.py --mode redis` 固化（运行中杀 `redis-server` 再拉起；本机 redis 8.12.2 实测）：
+
+| 路径 | 策略 | Redis 故障期实测 | 日志 |
+| --- | --- | --- | --- |
+| 认证入口（auth `per-ip` 20/60s） | **fail-closed** | 429 `Too Many Requests`（`rate_limit_rejections_total` +1/次），不是 500 | `[rate_limit] redis 错误，按 fail-closed 策略拒绝: rule=per-ip`（err） |
+| 业务入口（shop `per-ip` 30/60s、apps `per-ip` 120/60s） | **fail-open** | 照常放行（订阅命中时 200） | `[rate_limit] redis 错误，按 fail-open 策略放行: rule=per-ip`（warn） |
+| C 端经济端点（fan `per-openid` 120/60s） | **fail-open** | 照常放行；异常的限流 key 由后端事务/库存兜底 | 同上 warn |
+
+- 全程**无 5xx**、`zweq_db_errors_total{class="bug"}` 不涨；健康检查 200。
+- **自愈**：Redis 重启后无需重启 zweq——客户端池化连接在出错时 `evictStream`，下一次请求重新拨号（实测重启后 shop 5/5=200、登录 2/2=200）。
+- **启动时 Redis 不可达**（`ZWEQ_REDIS_ENABLE=1` 且端口错/服务未起）：进程 **fail-fast 退出（exit 1）**，不带着“看似启用、实际全量放行”的状态上线；部署时用健康检查/重启策略等待 Redis。
+- 限流键为固定窗口，TTL = 窗口秒数（如 60s）；故障期被 fail-open 放过的请求不会计入窗口。
 ## 已知的待办
 
 1. ~~**Redis 客户端补密码 / DB 选择**~~：已解决——zmodu 0.43.17 起 `connect` 与每次池化拨号

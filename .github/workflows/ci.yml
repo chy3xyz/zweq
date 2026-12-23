@@ -182,6 +182,14 @@ jobs:
         # 无泄漏」。非阈值断言，慢机器也不会误报。
         run: python3 scripts/chaos_test.py --mode pool --no-build
 
+      - name: Redis outage chaos gate (fail-open 200 / fail-closed 429, no 5xx, bug unchanged, self-heals)
+        # Redis 限流后端故障语义：运行中杀 redis-server → fail-open 路由继续 200 / fail-closed 入口 429 /
+        # 无 5xx、bug 不涨、重启后自愈。ubuntu-latest 默认没有 redis-server，这里现装。
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq redis-server
+          python3 scripts/chaos_test.py --mode redis --no-build
+
   e2e-postgres:
     # 两套 e2e 此前只跑 SQLite：迁移、类型映射（bool/时间/JSON/uuid）、池化与
     # 事务语义在真 PostgreSQL 上没有进程级覆盖。这里同一份 HTTP 断言原样跑，

@@ -8,11 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `scripts/chaos_test.py` 新增 **`--mode redis`**（Redis 故障混沌门禁）：自动挑空闲端口起本机 `redis-server`（`--redis-bin`，`--redis-port` 0=自动）→ 基线 shop 200 + Redis PONG → 运行中杀掉 Redis → 断言 fail-open 路由（shop 限流）继续 200 且日志有 warn、fail-closed 入口（auth 登录）2×429 且日志有 err、无 5xx、`zweq_db_errors_total{class="bug"}` 不涨、`rate_limit_rejections_total` 增长 → 重启 Redis → 断言自愈（shop 5/5=200、登录 2/2=200）→ 停机无泄漏。本机 redis 8.12.2 实测 `CHAOS OK`；`--mode pool` / `--mode pg` 回归仍 `CHAOS OK`。
 - CI `build-test` 的 zmodu 步骤新增 `zmodu deadcode .` 与 `zmodu verify . --json` 门禁（deadcode 0；verify 用 JSON `pass is True` 判定，规避 v0.43.22 FAIL 退出码仍为 0）。
 - 一致性检查脚本：`scripts/check_permission_catalog.py`（路由 `permission = "..."` ↔ `permission/catalog/catalog.zig`，重复/未知权限码 exit 1；当前 54 catalog / 53 referenced，`apps:use` 仅 NOTE）、`scripts/check_docs_paths.py`（活跃文档/脚本禁旧扁平化前路径，历史文档豁免）；两者已接入 CI。
 - `src/tests/platform_test.zig` 新增权限子域测试：catalog 条目非空且权限码唯一、`seedDefaults` 幂等（二次 seed 不增长角色/权限）。
 
 ### Changed
+- `docs/multi-instance.md` 新增「Redis 故障语义（限流后端）」：fail-open/fail-closed 分级表、`evictStream` 自愈、启动不可达 fail-fast；`docs/TESTING.md` / `docs/LOAD_BASELINE.md` 的混沌盲点更新；README 测试计数 218 → 220（与 `zig build test` 实际一致）、TROUBLESHOOTING 同步。
 - `docs/MODULITH.md` §9 记录已知 advisory 与保留理由（4 条 `a5` 依赖数量建议、harden `allocator` advisory、doctor HostEvent 静态扫描盲区）；`docs/proposals/zmodu-modulith-subdomains.md` 补「落地状态（本仓）」（34 子域 / 8 module，zmodu v0.43.22）。
 - deadcode 清零：`zmodu deadcode` 811 → 0（tests 489 / apps 246 / modules+顶层 75 / cloud 1）；`check_module_deps` 去掉 2 条无实据声明（`app_platform.audit`、`shop.task`）→ 33 modules / 118 edges。
 - 脚手架与文档路径收尾：修复 `scripts/new_app.py --wire` 的扁平化路径/anchor（selftest 增真实仓库只读 canary）；同步 `SKILL.md` / `NEW_APP.md` / `DIRECTORY.md` / `ARCHITECTURE.md` / `APP_PLATFORM.md` / `src/apps/README.md`；删除遗留空目录（`src/apps/shared` 等），`zmodu verify .` PASS。
