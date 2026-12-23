@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "notify",
     .description = "per-user notifications (flash messages, task events)",
     .dependencies = &.{"user"},
+    .allowed_dependencies = &.{"user"},
     .is_internal = false,
 };
 

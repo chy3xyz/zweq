@@ -7,6 +7,7 @@ pub const info = zigmodu.api.Module{
     .name = "user",
     .description = "user domain (users + password reset tokens)",
     .dependencies = &.{"audit"},
+    .allowed_dependencies = &.{"audit"},
     .is_internal = false,
 };
 

@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "task",
     .description = "durable background task queue (enqueue/claim/retry)",
     .dependencies = &.{ "audit", "user" },
+    .allowed_dependencies = &.{ "audit", "user" },
     .is_internal = false,
 };
 

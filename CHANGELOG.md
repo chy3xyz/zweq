@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.10] - 2026-12-24
+
+### Added
+- **zmodu 能力采用**（`allowed_dependencies` / `interfaces` / `publishes`·`listens`；详见 `docs/MODULITH.md` §10）：
+  - `allowed_dependencies`：32/33 个有依赖的 module 全部加上（与 `.dependencies` 一致；`audit` 无依赖不收紧）→ doctor/启动校验/comptime graph 的依赖白名单锁生效（负向验证：去掉 `account` 的 `"user"` → `dependency_not_allowed`、`ok=false`）。
+  - `interfaces`（NamedInterface）：`app_platform/kernel` 5 个按消费者最小面切片的接口（`kernel.{apps,market,plans,orders,modules}_surface`）→ 5 个 API 域 `allowed` 从整域 `"kernel"` 收窄为接口；`permission/rbac` 增 `rbac.service`（`service.zig`），`seed.allowed` 从 `"rbac"` 改为 `"rbac.service"`（`api.zig`/`model.zig` 不再可见）。
+  - `publishes`/`listens`：`app_platform` 声明 `HostEvent` 的 `.publishes`/`.listens`；`app.eventBus(HostEvent)` 从 `main.zig` 移入 `app_platform/kernel/event_hub.zig::acquireBus(&app)` → `zmodu.modulith.verify` 的 `event-undeclared` 检查真正生效（负向验证：删 `.listens` → `zig build test` 红）；`zmodu doctor` events 变为 `HostEvent: 1 acquisition / 1 subscribe / 1 publish`（原「no subscribe site」wiring advisory 消失）。`shop` 声明 `.publishes = &.{"OrderPaidEvent"}`（composition-root `TypedEventBus`，声明性契约；zmodu 0.43.22 扫描不覆盖 `TypedEventBus`）。
+
+### Changed
+- `docs/MODULITH.md` 新增 §10（能力采用表 + zmodu 0.43.22 `domainFilePublic` 单接口 workaround 说明）、§9 HostEvent 盲点标记已消、参考改 §11；`docs/TESTING.md` 的 modulith / doctor 行更新。
+- 版本 0.8.9 → **0.8.10**。
+
 ## [0.8.9] - 2026-12-24
 
 ### Changed

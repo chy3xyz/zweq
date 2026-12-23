@@ -744,6 +744,15 @@ pub fn DeliveryListener(comptime Service: type) type {
     };
 }
 
+/// 取得 zmodu 的 HostEvent typed bus（`app.eventBus(HostEvent)`）。
+/// 放在模块内（而非 main.zig）：zmodu verify 的事件声明检查按「含 `eventBus(...)` 的文件 →
+/// 所属模块」归属 publishes/listens，这样 `app_platform` 的 `.publishes` / `.listens` 契约
+/// 才真正被扫描（此前站点在 composition root，声明无法被校验）。
+pub fn acquireBus(app: anytype) !*zigmodu.ThreadSafeEventBus(HostEvent) {
+    // 传 `&app`（Application 需可变指针：eventBus 会登记/返回 registry 里的 bus）。
+    return app.eventBus(HostEvent);
+}
+
 /// 在 app.start() 之后调用：绑定 Service 并订阅共享的 HostEvent bus。
 pub fn attach(comptime Service: type, bus: *zigmodu.ThreadSafeEventBus(HostEvent), service: *Service) !void {
     const Listener = DeliveryListener(Service);

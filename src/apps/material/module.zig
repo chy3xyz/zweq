@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "material",
     .description = "material library (news + image/voice/video)",
     .dependencies = &.{ "account", "audit", "user" },
+    .allowed_dependencies = &.{ "account", "audit", "user" },
     .is_internal = false,
 };
 

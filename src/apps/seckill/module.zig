@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "seckill",
     .description = "秒杀（限时低价 + 限量抢购）",
     .dependencies = &.{ "audit", "message", "user" },
+    .allowed_dependencies = &.{ "audit", "message", "user" },
     .is_internal = false,
 };
 

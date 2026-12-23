@@ -188,9 +188,18 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 
 - ~~**`zmodu audit` 4 条 `a5` 依赖数量建议**（`app_bff` 13 / `app_runtime` 8 / `message` 8 / `shop` 8）~~ → **已收口（baseline 4 → 0，空 baseline）**：新增 `.zmodu/rules.json` `{"max_deps": 13}` 作为显式策略——zmodu 默认上限 5 对 BFF / 聚合型模块过严（`app_bff` 是 C 端 BFF：扇出 8 个经济 App + `member` / `payment` / `account` / `module` / `user`；`app_runtime` / `message` / `shop` 各 8；当前最大 13）；`zmodu audit .` → architecture 0 / business 0 / baseline 0；`zmodu doctor . --max-deps 13` → findings 0（默认 8 下只有 `app_bff` 13 告警）。新模块超过 13 个依赖仍会被 `a5` 拦下；`check_module_deps` 保持 **33 modules / 118 edges** 声明==真实 import。
 - ~~**`zmodu harden` 1 条 allocator advisory**~~ → **已清（0 advisory）**：`src/main.zig` 切 `std.heap.smp_allocator`；原先卡住是因为 DB 饱和 gate 依赖快请求的调度时序，现 `check_db_error_mapping.sh` 改用「正确凭据登录 burst」（慢哈希 + 请求级 lease）确定性触发 503，`chaos --mode pool` 在 smp 下同样稳定（693×503）。
-- **`zmodu doctor` wiring 的 `HostEvent`「no subscribe site」**：属泛型包装的静态扫描盲区——实际订阅在 `src/modules/app_platform/kernel/event_hub.zig` 的 `attach()` 内调用 `bus.subscribe(Listener.onEvent)`，并由 `src/tests/apps_events_test.zig` 覆盖。
+- ~~**`zmodu doctor` wiring 的 `HostEvent`「no subscribe site」**~~ → **已消（2026-12-24）**：把 bus 取得点 `app.eventBus(HostEvent)` 从 `main.zig` 移入模块 `app_platform/kernel/event_hub.zig::acquireBus(&app)` 后，doctor events 报 `HostEvent: 1 acquisition(s), 1 subscribe site(s), 1 publish site(s)`（订阅在 `attach()` 的 `bus.subscribe(Listener.onEvent)`、发布在 `service.zig` 的 `bus.publish(event)`）；`publishes`/`listens` 声明同时受 `zmodu.modulith.verify` 的 `event-undeclared` 校验（见 §10）。
 
-## 10. 参考
+## 10. zmodu 能力采用（2026-12-24：allowed_dependencies / interfaces / publishes·listens）
+
+| 能力 | 采用情况 | 效果 / 证据 |
+| --- | --- | --- |
+| `allowed_dependencies` | **采用**：32/33 个有依赖的 module 全部加上（`audit` 无依赖 → 默认空 = 不收紧）；内容与 `.dependencies` 一致 | 依赖面白名单锁：`zmodu doctor` / 启动 `ModuleValidator` / comptime graph 对「依赖不在 allowed 里」报 `dependency_not_allowed`。负向验证：临时把 `account.allowed_dependencies` 去掉 `"user"` → doctor `ok=false`、findings `dependency_not_allowed account→user`（已还原）。新增依赖必须两处同时改（显式评审）；doctor 当前 findings 0 |
+| `interfaces`（`NamedInterface`） | **采用（子域级）**：`app_platform/kernel` 5 个按消费者最小面切片的接口——`kernel.apps_surface`={service,manifest,api_dto}、`kernel.market_surface`={manifest,market_dto}、`kernel.plans_surface`={service,api_dto}、`kernel.orders_surface`={service}、`kernel.modules_surface`={manifest}；5 个 API 域的 `allowed` 从 `"kernel"` 改为对应接口。`permission/rbac` 增 `rbac.service`={service.zig}，`seed` 的 `allowed` 从 `"rbac"` 改为 `"rbac.service"` | 跨域可 import 面从「整域 public」收窄到「列名文件」：orders 只能 import `kernel/service.zig`、modules 只能 `kernel/manifest.zig`、seed 只能 `rbac/service.zig`（`api.zig`/`model.zig` 不可见）。⚠ zmodu 0.43.22 的 `domainFilePublic` 命中首个 `allowed` 接口即返回（不再看后续接口）→ 每条 edge 只放 1 个接口（按消费者切片）；上游修复后可再拆细 |
+| `publishes` / `listens` | **采用**：`app_platform` 声明 `.publishes = &.{"HostEvent"}` / `.listens = &.{"HostEvent"}`；bus 取得点从 `main.zig` 移入 `app_platform/kernel/event_hub.zig::acquireBus(&app)`（main 调用它） | `zmodu.modulith.verify` 的 `event-undeclared` 检查真正生效（此前 `eventBus(` 在 composition root，声明无法被归属校验）。负向验证：临时删 `.listens` → `zig build test` 的 modulith 测试失败（exit 1，已还原）。doctor events：`HostEvent: 1 acquisition(s), 1 subscribe site(s), 1 publish site(s)` |
+| `publishes`（声明性） | `shop` 声明 `.publishes = &.{"OrderPaidEvent"}`：`OrderPaidEvent` 走 composition root 的 `TypedEventBus`（`wiring_services.zig` 创建/订阅，`trade/order/service.zig` 发布；非 `app.eventBus` 站点，zmodu 0.43.22 的 event 扫描不覆盖）；无模块级 `listens`（订阅者在 composition root） | 契约文档 + 未来迁移 `app.eventBus` 即自动受校验；当前不产生 finding |
+
+## 11. 参考
 
 - zmodu 指南：`docs/guide/MODULITH.md`（`2.3` 跨模块，`2.4` 子域）；`examples/modulith-domains`。
 - zmodu API：`zmodu.core.Module{ .domains, .aggregate, .allowed_dependencies, .public, .publishes, .listens }`；`zmodu.modulith.verify(io, allocator, .{ .root = "." })`。

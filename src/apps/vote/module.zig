@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "vote",
     .description = "投票",
     .dependencies = &.{ "audit", "message", "module", "user" },
+    .allowed_dependencies = &.{ "audit", "message", "module", "user" },
     .is_internal = false,
 };
 

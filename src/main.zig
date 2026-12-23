@@ -212,7 +212,7 @@ fn mainBody(init: std.process.Init) !void {
     // 订阅者写 AppEventOutbox（durable）并立即 poll → 入队 apps.event.deliver
     // （HTTP 在 task worker）。crash 后由 dispatcher 的 apps.event_outbox
     // scheduled job 续投（docs/APP_PLATFORM.md §27）。
-    const host_event_bus = try app.eventBus(app_platform.event_hub.HostEvent);
+    const host_event_bus = try app_platform.event_hub.acquireBus(&app);
     try app_platform.event_hub.attach(app_platform.service.AppsService, host_event_bus, &svc_state.apps_svc);
     svc_state.apps_svc.withEventBus(host_event_bus);
 

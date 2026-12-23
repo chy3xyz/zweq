@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "file",
     .description = "file uploads with local-disk storage",
     .dependencies = &.{ "audit", "user" },
+    .allowed_dependencies = &.{ "audit", "user" },
     .is_internal = false,
 };
 

@@ -24,7 +24,7 @@
 | 文件大小 | `zig build lint-size` | 单文件 >1800 行（可读性与 review 成本） |
 | 分配器归属 | `zig build lint-alloc` + `python3 scripts/check_alloc_owner.py --selftest` | 「用 arena 释放长期分配器对象」这类 no-op 泄漏；selftest 保证 lint 自己没瞎 |
 | 模块依赖 | `zig build lint-deps` | `module.zig` 声明的依赖与真实 import 不一致（隐式耦合） |
-| 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.21+ 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public）、schema 归属、未登记目录；跨模块公开面体检 **0 findings**（baseline=0，回归即红） |
+| 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.21+ 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public，含 `interfaces` 命名接口）、schema 归属、未登记目录、`publishes`/`listens` 事件契约（`event-undeclared`）；跨模块公开面体检 **0 findings**（baseline=0，回归即红；负向验证：删 `.listens` → 红） |
 | 版本同步 | `python3 scripts/check_version_sync.py` | `build.zig.zon` 的 `.version` 与 `/api/v1/system/info`（`src/modules/system/api.zig` 手写常量）一致，发版漏改一处即 exit 1 |
 | 权限目录 | `python3 scripts/check_permission_catalog.py` | 路由 `permission = "..."` ↔ `permission/catalog/catalog.zig`：重复/未知权限码 exit 1（当前 54 catalog / 53 referenced，1 条 `apps:use` 仅 NOTE） |
 | 文档路径 | `python3 scripts/check_docs_paths.py` | 活跃文档/脚本不再出现扁平化前旧路径（23 files scanned） |
@@ -44,7 +44,7 @@
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
 | zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.43.22 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；**advisory 0**（`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加；`allocator` 已采纳 `std.heap.smp_allocator`——DB 饱和 gate 改为慢哈希登录 burst，不再依赖时序） |
 | zmodu audit | `zmodu audit .`（同上，CI 跑） | baseline `.zmodu/audit-baseline.json`（`--update`）；**当前 baseline 0 条（空）**，PASS；依赖数上限由 `.zmodu/rules.json` 的 `max_deps: 13` 显式约束（默认 5 过严；超 13 的新违规 fail）；b4/b8/b10/b11/b19/b21/b22/b25 已清零 |
-| zmodu doctor | `zmodu doctor . --max-deps 13 --json`（同上，CI 跑） | 模块图 runtime 体检：**findings 0**（`ok=true`）；`--max-deps 13` 与 `.zmodu/rules.json` 对齐（默认 8 下仅 `app_bff` 13 告警）；wiring 的 `HostEvent` 静态扫描盲区仍打印但非 findings |
+| zmodu doctor | `zmodu doctor . --max-deps 13 --json`（同上，CI 跑） | 模块图 runtime 体检：**findings 0**（`ok=true`）；`--max-deps 13` 与 `.zmodu/rules.json` 对齐；`allowed_dependencies` 白名单校验（依赖不在 allowed → `dependency_not_allowed`，`ok=false`；32 个有依赖的 module 已加）；events 现在看到 `HostEvent: 1 acquisition / 1 subscribe / 1 publish`（bus 取得点在模块内） |
 | zmodu deadcode | `zmodu deadcode .`（同上，CI 跑） | 未使用声明：当前 **0**（2026-12-23 清理 811 条：tests 489 / apps 246 / modules+顶层 75 / cloud 1）；新增未使用声明 → exit 1 |
 | zmodu verify | `zmodu verify . --json`（同上，CI 跑） | 模块完整性 / import 解析 / 编译三项；v0.43.22 即使 `summary: FAIL` 退出码仍为 0，CI 以 `--json` 的 `pass is True` 判定（缺字段/解析失败也 exit 1） |
 | 权限码目录 | `python3 scripts/check_permission_catalog.py`（CI 跑） | `permission = "..."` 路由权限码 ↔ `permission/catalog/catalog.zig`：重复码 / 未知码 exit 1；未引用码仅 NOTE（当前 54 catalog / 53 referenced，`apps:use` 由 `permissionMatches` 使用） |

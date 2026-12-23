@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "account",
     .description = "site account management (wechat/wxapp/app) and WeChat credentials",
     .dependencies = &.{ "audit", "user" },
+    .allowed_dependencies = &.{ "audit", "user" },
     .is_internal = false,
 };
 

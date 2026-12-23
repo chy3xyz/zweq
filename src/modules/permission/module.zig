@@ -5,6 +5,7 @@ pub const info = zigmodu.api.Module{
     .name = "permission",
     .description = "RBAC: roles, permission grants, user-role bindings",
     .dependencies = &.{ "audit", "user" },
+    .allowed_dependencies = &.{ "audit", "user" },
     .is_internal = false,
     // 公开面（module 级）：rbac 三件套 + seed（app_platform 装 App 时 ensureAppPermissions）。
     .public = &.{ "rbac/service.zig", "rbac/api.zig", "rbac/model.zig", "seed/service.zig" },
@@ -17,6 +18,8 @@ pub const info = zigmodu.api.Module{
             .public = &.{ "service.zig", "api.zig", "model.zig" },
             .allowed = &.{"catalog"},
             .owns = &.{ "Role", "Permission", "UserRole", "RolePermission" },
+            // 命名接口：seed 只需要 rbac 的 RoleService（service.zig），不开放 api/model。
+            .interfaces = &.{.{ .name = "rbac.service", .files = &.{"service.zig"} }},
         },
         .{
             .name = "catalog",
@@ -27,7 +30,7 @@ pub const info = zigmodu.api.Module{
             .name = "seed",
             .path = "seed",
             .public = &.{"service.zig"},
-            .allowed = &.{ "rbac", "catalog" },
+            .allowed = &.{ "rbac.service", "catalog" },
         },
     },
 };
