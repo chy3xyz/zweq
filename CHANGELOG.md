@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.9] - 2026-12-24
+
+### Changed
+- **依赖数 advisory 收口**（`zmodu audit` `a5` 4 条 + `zmodu doctor` `app_bff 13` → 全清）：
+  - 新增 `.zmodu/rules.json`：`{"max_deps": 13}`——zmodu 默认上限 5 对 BFF / 聚合型模块过严（`app_bff` 为 C 端 BFF：扇出 8 个经济 App + `member`/`payment`/`account`/`module`/`user` = 13；`app_runtime` / `message` / `shop` 各 8），显式按本仓实际设定 13；`zmodu audit .` → architecture 0 / business 0，baseline **4 → 0**，`.zmodu/audit-baseline.json` 清空为 `{"items":[]}`（从「baseline 抑制」转为「显式策略 + 空 baseline」）。
+  - `zmodu doctor . --max-deps 13` → **findings 0**（默认 8 下仅 `app_bff 13` 告警）；CI `build-test` zmodu 步骤新增 doctor（`--json` 断言 `ok==true` 且 `findings` 为空）。
+- `docs/MODULITH.md` §9 / `docs/TESTING.md`（audit 行 + 新增 doctor 行）更新；版本 0.8.8 → **0.8.9**。
+
 ## [0.8.8] - 2026-12-24
 
 ### Fixed

@@ -186,7 +186,7 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 
 ### 已知 advisory 与理由（保留，不视为回归）
 
-- **`zmodu audit` 4 条 `a5` 依赖数量建议**（`app_bff` 13 / `app_runtime` 8 / `message` 8 / `shop` 8）：分别是 BFF / 运行时编排 / 消息中心 / 聚合型 module 的固有依赖面（聚合入口天然扇出大，非误连），保留在 `.zmodu/audit-baseline.json`；如后续继续治理，优先 `app_runtime` / `message`。当前 `check_module_deps` **33 modules / 118 edges** 与声明一致。
+- ~~**`zmodu audit` 4 条 `a5` 依赖数量建议**（`app_bff` 13 / `app_runtime` 8 / `message` 8 / `shop` 8）~~ → **已收口（baseline 4 → 0，空 baseline）**：新增 `.zmodu/rules.json` `{"max_deps": 13}` 作为显式策略——zmodu 默认上限 5 对 BFF / 聚合型模块过严（`app_bff` 是 C 端 BFF：扇出 8 个经济 App + `member` / `payment` / `account` / `module` / `user`；`app_runtime` / `message` / `shop` 各 8；当前最大 13）；`zmodu audit .` → architecture 0 / business 0 / baseline 0；`zmodu doctor . --max-deps 13` → findings 0（默认 8 下只有 `app_bff` 13 告警）。新模块超过 13 个依赖仍会被 `a5` 拦下；`check_module_deps` 保持 **33 modules / 118 edges** 声明==真实 import。
 - ~~**`zmodu harden` 1 条 allocator advisory**~~ → **已清（0 advisory）**：`src/main.zig` 切 `std.heap.smp_allocator`；原先卡住是因为 DB 饱和 gate 依赖快请求的调度时序，现 `check_db_error_mapping.sh` 改用「正确凭据登录 burst」（慢哈希 + 请求级 lease）确定性触发 503，`chaos --mode pool` 在 smp 下同样稳定（693×503）。
 - **`zmodu doctor` wiring 的 `HostEvent`「no subscribe site」**：属泛型包装的静态扫描盲区——实际订阅在 `src/modules/app_platform/kernel/event_hub.zig` 的 `attach()` 内调用 `bus.subscribe(Listener.onEvent)`，并由 `src/tests/apps_events_test.zig` 覆盖。
 

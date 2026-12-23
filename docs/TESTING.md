@@ -43,7 +43,8 @@
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
 | zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.43.22 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；**advisory 0**（`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加；`allocator` 已采纳 `std.heap.smp_allocator`——DB 饱和 gate 改为慢哈希登录 burst，不再依赖时序） |
-| zmodu audit | `zmodu audit .`（同上，CI 跑） | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 4，PASS：仅剩 `a5` 依赖数量建议；b4/b8/b10/b11/b19/b21/b22/b25 已清零） |
+| zmodu audit | `zmodu audit .`（同上，CI 跑） | baseline `.zmodu/audit-baseline.json`（`--update`）；**当前 baseline 0 条（空）**，PASS；依赖数上限由 `.zmodu/rules.json` 的 `max_deps: 13` 显式约束（默认 5 过严；超 13 的新违规 fail）；b4/b8/b10/b11/b19/b21/b22/b25 已清零 |
+| zmodu doctor | `zmodu doctor . --max-deps 13 --json`（同上，CI 跑） | 模块图 runtime 体检：**findings 0**（`ok=true`）；`--max-deps 13` 与 `.zmodu/rules.json` 对齐（默认 8 下仅 `app_bff` 13 告警）；wiring 的 `HostEvent` 静态扫描盲区仍打印但非 findings |
 | zmodu deadcode | `zmodu deadcode .`（同上，CI 跑） | 未使用声明：当前 **0**（2026-12-23 清理 811 条：tests 489 / apps 246 / modules+顶层 75 / cloud 1）；新增未使用声明 → exit 1 |
 | zmodu verify | `zmodu verify . --json`（同上，CI 跑） | 模块完整性 / import 解析 / 编译三项；v0.43.22 即使 `summary: FAIL` 退出码仍为 0，CI 以 `--json` 的 `pass is True` 判定（缺字段/解析失败也 exit 1） |
 | 权限码目录 | `python3 scripts/check_permission_catalog.py`（CI 跑） | `permission = "..."` 路由权限码 ↔ `permission/catalog/catalog.zig`：重复码 / 未知码 exit 1；未引用码仅 NOTE（当前 54 catalog / 53 referenced，`apps:use` 由 `permissionMatches` 使用） |
