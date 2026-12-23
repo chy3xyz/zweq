@@ -62,17 +62,28 @@ jobs:
       - name: Module dependencies lint (declared vs real imports)
         run: zig build lint-deps
 
-      - name: zmodu audit + harden (modulith 体检：audit baseline 4 / harden 0 blocking)
+      - name: zmodu audit + harden + deadcode + verify (modulith 体检：audit baseline 4 / harden 0 blocking / deadcode 0 / verify pass)
         # 从固定 tag 构建 zmodu CLI（与 build.zig.zon pin 同版本）；audit PASS 由 .zmodu/audit-baseline.json 保护（新违规 exit 1），
-        # harden 只按 blocking 计（当前仅剩 allocator 1 条 advisory：smp_allocator 会让 DB 饱和 gate 失效，有意不采纳）。
+        # harden 只按 blocking 计（当前仅剩 allocator 1 条 advisory：smp_allocator 会让 DB 饱和 gate 失效，有意不采纳），
+        # deadcode 0（2026-12-23 清理 811 条未使用声明后接入，新增即 exit 1）。
+        # verify 覆盖 module_integrity / import resolution / compile 三项；v0.43.22 的 verify 即使 FAIL 退出码也是 0，
+        # 因此用 --json 的 pass 布尔判定（json 解析失败/缺字段同样 exit 1），任一项失败即红。
         run: |
           git clone --quiet --depth 1 --branch v0.43.22 https://github.com/chy3xyz/zmodu.git /tmp/zmodu-src
           (cd /tmp/zmodu-src && zig build zmodu)
           /tmp/zmodu-src/zig-out/bin/zmodu audit .
           /tmp/zmodu-src/zig-out/bin/zmodu harden .
+          /tmp/zmodu-src/zig-out/bin/zmodu deadcode .
+          /tmp/zmodu-src/zig-out/bin/zmodu verify . --json | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("pass") is True else 1)'
 
       - name: Builtin App invariants (registry ↔ route catalog)
         run: python3 scripts/check_builtin_apps.py
+
+      - name: Permission catalog check (permission codes ↔ catalog, no duplicates/unknowns)
+        run: python3 scripts/check_permission_catalog.py
+
+      - name: Docs paths check (no pre-flattening old paths in active docs/scripts)
+        run: python3 scripts/check_docs_paths.py
 
       - name: new_app scaffold selftest (runs in a temp dir)
         run: python3 scripts/new_app.py --selftest
