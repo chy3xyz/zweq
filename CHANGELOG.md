@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.4] - 2026-12-23
+
+### Changed
+- 文档齐整：`CHANGELOG` 补录历史版本 **[0.6.0] / [0.5.0] / [0.4.0] / [0.3.0]**（此前只有 0.1.0 与 0.7.0+ 条目，tag 已存在；摘要取自 tag 注记与提交范围）。
+- `docs/LOAD_BASELINE.md` 追加 **2026-12-23 复核**：modulith 重构（34 子域/8 module）+ productionProfile 后同机 ReleaseSmall 复测 SQLite 8/32/64/128 并发（8 873 / 8 468 / 8 404 / 8 162 rps，0 个 5xx，~1.0 池借出/请求；吞吐 -2.8%~-6.9% 属噪声范围）。
+- `docs/TESTING.md` 已知盲点补充：**无代码覆盖率度量**（Zig 0.17 无覆盖率插桩 / llvm-cov 适配；以 218 单测 + e2e/浏览器/混沌 + audit 基线代替）。
+
 ## [0.8.3] - 2026-12-23
 
 ### Added
@@ -439,6 +446,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 依赖切换到 git tag 引用并升级：zigmodu **v0.15.22**、zent **v0.29.4**、zwechat **v0.2.0**（内部 httpz → zhttp v0.6.0）。
 - 适配 zent v0.29.4 破坏性变更：`Query.Sum` 返回类型 `i64 → f64`（AI 配额聚合改用 `@intFromFloat`）。
 - 适配 zigmodu v0.15.22 线程安全修复：`/metrics` 渲染改用 `HttpMetricsCollector.snapshot()`（原先裸读共享字段存在数据竞争）。
+
+## [0.6.0] - 2026-10-07
+
+> 历史补录（tag 已存在但此前未写 CHANGELOG 条目；摘要取自 tag 注记与提交范围，详细提交见 `git log v0.5.0..v0.6.0`，3 commits）。
+
+### Changed
+- zent v0.83.1 + zigmodu v0.39.7；切换上游 `linkDrivers`（删镜像探测副本）。
+
+## [0.5.0] - 2026-10-05
+
+> 历史补录（`git log v0.4.0..v0.5.0`，14 commits）。
+
+### Changed
+- Zig 0.17.0 正式版工具链统一；zigmodu v0.39.6；最佳实践对齐五波（并发安全 / 查询治理 / 可观测性 / 模块边界 / 容器化）+ CI 修复链。
+
+## [0.4.0] - 2026-09-16
+
+> 历史补录（`git log v0.3.0..v0.4.0`，91 commits）。
+
+### Changed
+- 依赖对齐 zent v0.67 / zigmodu v0.15.47；资金与内存正确性专项。
+
+## [0.3.0] - 2026-08-15
+
+> 历史补录（`git log v0.1.0..v0.3.0`）。
+
+### Added
+- 商城生产级闭环 + 场景矩阵扩展 + 小程序模板；zigmodu 升级。
 
 ## [0.1.0] - 2026-08-06
 

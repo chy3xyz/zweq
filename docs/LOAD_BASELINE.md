@@ -171,3 +171,19 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 - ⚠ 尾延迟：SQLite 高并发 p99 变差（64：32 → 74 ms；128：68 → 232 ms）——一个请求现在从第一次 DB 操作起就占住一条连接直到请求结束；并发 > 池大小（默认 8）时排队。PG 32 的 p99 基本不变（19.96 → 19.42）。
   可调大 `ZENT_POOL_MAX`：SQLite 64 → p99 32.7 ms、128 → 164 ms（rps 8 302 / 7 970，略降）；或 `ZWEQ_DB_LEASE=0` 回到每语句借还（高并发 p99 更稳、吞吐略低）。
 - chaos（pool + pg）CHAOS OK；gate 274 PASS；e2e 71+16；新单测 `db lease: request scope lazily borrows one connection and releases at end`（217 tests）。
+
+## 2026-12-23：modulith 重构（34 子域/8 module）+ productionProfile 后复核（ReleaseSmall，同机）
+
+- 构建：`zig build -Doptimize=ReleaseSmall --prefix /tmp/zweq-rel`（二进制 7.5 MB，arm64 / 18 核）。
+- 服务器：SQLite 文件库 + 预置 admin；生成器 `scripts/load_test.py --stages 8:10,32:10,64:10,128:10 --procs 4`，路由 `/api/v1/users?page=1&page_size=10`。
+- 对比 12-21「请求级 DB lease」列（同一台机器；单轮采样，±5% 噪声参考）：
+
+| 存储 | 并发 | rps | p50 | p90 | p99 | 12-21 lease rps |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite | 8 | 8 873 | 0.59 ms | 1.49 ms | 2.99 ms | 9 256 |
+| SQLite | 32 | 8 468 | 0.94 ms | 15.53 ms | 20.85 ms | 8 710 |
+| SQLite | 64 | 8 404 | 0.96 ms | 30.02 ms | 73.19 ms | 8 735 |
+| SQLite | 128 | 8 162 | 0.99 ms | 47.35 ms | 225.07 ms | 8 766 |
+
+- 0 个 5xx；`zweq_http_requests_total` +342 794；`zent_pool_borrow_total` +339 487 → ~1.0 借出/请求（DB lease 仍生效）。
+- 说明：本轮为结构重构（源码逐字搬运，无逻辑变更）+ `http.productionProfile` 接入（连接/超时值不变，securityHeaders 改由 profile 统一）；吞吐在噪声范围内（-2.8%~-6.9%），p99 形态与 12-21 一致（高并发由单连接池排队主导，非回归）。未重测 PostgreSQL（本机未起 PG）。

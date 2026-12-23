@@ -70,3 +70,4 @@ ZWEQ_CHECK_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" ./scripts/chec
 - **混沌只覆盖数据库**：Redis、微信外呼、磁盘满等故障还没有注入。
 - **微信侧全是 mock**：`MockTransport`、mock 支付回调；真号联调不在仓库里。
 - **只支持 SQLite / PostgreSQL**：其它驱动的行为没有门禁。
+- **没有代码覆盖率度量**：Zig 0.17 工具链不提供覆盖率插桩 / `llvm-cov` 适配（`zig test --help` 无相关开关），暂以「218 单测 + e2e/浏览器/混沌 + zmodu audit 基线」代替；新增代码靠评审与分层门禁兜底。
