@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CI `build-test` job 新增 `zmodu audit + harden` 步骤**：从固定 tag `v0.43.22` clone 并 `zig build zmodu` 构建 CLI → `zmodu audit .`（baseline 保护：新违规 exit 1，当前 PASS 4 suppressed）＋ `zmodu harden .`（blocking 0；唯一 advisory = `allocator`，见下）。
 
 ### Fixed
+- 前端 `axios` 升 `^1.19.0` → `^1.23.0`（GHSA-6746-99mh-37fc，high）；`npm audit --audit-level=high` 归零、typecheck/30 vitest/build 通过。
 - **e2e App platform gate 抖动（`alpha 代理 → 502` 等）**：sidecar 安装/启动是异步的，慢机立刻打代理偶发 502。`check_app_platform.sh` 新增 `wait_runtime_running <slug>`（轮询 `/apps/<slug>/runtime` 直到 running=true，最多 20s），modapp / marketapp / pkgapp 打代理前先等就绪；本地 gate 全 PASS。
 
 ### Changed

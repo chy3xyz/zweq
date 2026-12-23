@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@solidjs/router": "^1.0.0",
-    "axios": "^1.19.0",
+    "axios": "^1.23.0",
     "solid-js": "^1.9.14"
   },
   "devDependencies": {
