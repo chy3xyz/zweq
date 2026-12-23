@@ -24,7 +24,7 @@ Module APIs ──► Services ──► Persistence (zent client) ──► SQL
         └── WeChat Pay v3 gateway (signer → JSAPI prepay, verified notify → credit)
 ```
 
-**启动装配 / composition root**：`src/main.zig` 只保留预检、`StoreEnv` 打开、ZigModu 模块生命周期、host event bus、dispatcher/scheduled、Redis、HTTP 状态与 SIGINT/SIGTERM 主循环。成片的 wiring 在 `src/wiring/`：`services.zig`（`State` = store/service 图 + `WireServices` + 逆序 `deinit`）、`scheduled.zig`（6 个 housekeeping job）、`http.zig`（限流器、`*Api` state、中间件链、全部 scope/mount、内置路由）、`static.zig`（SPA + uploads 中间件）。三个 `State` 都是 main 栈上值、按 `*State` 原地 init（mounted state / `&slot` / `Router.app_state` / job ctx 都指向这些字段）。详见 docs/APP_PLATFORM.md §57。
+**启动装配 / composition root**：`src/main.zig` 只保留预检、`StoreEnv` 打开、ZigModu 模块生命周期、host event bus、dispatcher/scheduled、Redis、HTTP 状态与 SIGINT/SIGTERM 主循环。成片的 wiring 在 `src/` 顶层 composition root：`wiring_services.zig`（`State` = store/service 图 + `WireServices` + 逆序 `deinit`）、`wiring_scheduled.zig`（6 个 housekeeping job）、`wiring_http.zig`（限流器、`*Api` state、中间件链、全部 scope/mount、内置路由）、`wiring_static.zig`（SPA + uploads 中间件）。三个 `State` 都是 main 栈上值、按 `*State` 原地 init（mounted state / `&slot` / `Router.app_state` / job ctx 都指向这些字段）。详见 docs/APP_PLATFORM.md §57。
 
 ## Module layout
 

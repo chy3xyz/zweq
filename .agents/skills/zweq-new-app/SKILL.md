@@ -45,9 +45,9 @@ description: Use when adding, extending, or reviewing a builtin App in the zweq 
 
 ；不能是保留名 `module` `apps` `core` `registry` `types` `shared`。
 - 生成 `src/apps/<slug>/{app,module,root,model,persistence,service,api}.zig` + `.scaffold` 草稿标记。
-- **`--wire`（推荐）**：生成后自动接线 registry / schema / main / wiring/services / wiring/http / permission
+- **`--wire`（推荐）**：生成后自动接线 registry / schema / main / wiring_services / wiring_http / permission
   catalog，并删除 `.scaffold`；任一 anchor 不匹配 → 不改任何宿主文件（退出码 3）。
-  仍要手动补：`src/nav/catalog.zig`（可选）、`scripts/gate/` 的 402→订阅→200 块、`scripts/run_e2e.sh` 的
+  仍要手动补：`src/nav_catalog.zig`（可选）、`scripts/gate/` 的 402→订阅→200 块、`scripts/run_e2e.sh` 的
   builtin subscribe 列表、docs。
 - 不带 `--wire`：不改宿主，`zig build test` 仍绿；草稿期间 `check_builtin_apps.py` 会跳过该目录，
   照脚本结尾 checklist 手动接线后 `rm src/apps/<slug>/.scaffold`。
@@ -64,20 +64,20 @@ description: Use when adding, extending, or reviewing a builtin App in the zweq 
 | `model.zig` | zent `Schema`；新表要进 `src/schema.zig` 的 `buildGraph` |
 | `persistence.zig` | Store（zent Client）；`service.zig` Service |
 
-- **App → core** 一律走门面：`@import("../core.zig").user.service`（域内深一级用 `../../core.zig`）；**不要**写 `../../modules/...`。
+- **App → core** 一律走门面：`@import("../../apps_core.zig").user.service`（子域更深一层每级再加 `../`，如 `../../../apps_core.zig`）；**不要**写 `../../modules/...`。
 - **App → 兄弟 App**：相对路径照旧 `../coupon/service.zig`。
-- **鉴权/审计 helper**：`@import("../shared/api_auth.zig")` 的 comptime 泛型 `setAuditActor / requireAdmin / tenantScope / cOpenid`；api.zig 里留同名薄 wrapper 就行，别再抄一份。
+- **鉴权/审计 helper**：`@import("../../apps_shared_auth.zig")` 的 comptime 泛型 `setAuditActor / requireAdmin / tenantScope / cOpenid`；api.zig 里留同名薄 wrapper 就行，别再抄一份。
 - 一个 App 多个 app-module：按子域拆目录（`<slug>/<domain>/{model,service,persistence,api}.zig`），`.module = "<slug>.<sub>"`；`*Api` 用 comptime Mixin 组装（照 shop）。
 - 文件 ≤1800 行硬上限；尽量 ≤400，大了就拆。
 
 ## 3. 接线（`--wire` 自动完成 1–6；手动只剩 nav / gate / docs）
 
 1. `python3 scripts/new_app.py <slug> "<显示名>" --wire` 自动改 6 个文件：
-   `src/apps/registry.zig`（import + `all`）· `src/schema.zig`（model import + `buildGraph` + `infos`）·
-   `src/main.zig`（import + migrate `infos` + module 列表）· `src/wiring/services.zig`（`State` 字段 + init）·
-   `src/wiring/http.zig`（`HttpState` 字段 + init + `v1_scope.mount`）· `src/modules/permission/catalog/catalog.zig`（read/write）·
+   `src/apps_registry.zig`（import + `all`）· `src/schema.zig`（model import + `buildGraph` + `infos`）·
+   `src/main.zig`（import + migrate `infos` + module 列表）· `src/wiring_services.zig`（`State` 字段 + init）·
+   `src/wiring_http.zig`（`HttpState` 字段 + init + `v1_scope.mount`）· `src/modules/permission/catalog/catalog.zig`（read/write）·
    并删 `.scaffold`。anchor 不匹配（如上游改了 `points` 锚点）→ 退出码 3、不改任何文件，按脚本 checklist 手动补。
-2. 手动补 `src/nav/catalog.zig`（可选菜单项，permission = `<slug>:read`）。
+2. 手动补 `src/nav_catalog.zig`（可选菜单项，permission = `<slug>:read`）。
 3. gate：`scripts/gate/` 加一块（未订阅 402 → `subscribe {"plan_code":"legacy"}` 200 → 200）；`scripts/run_e2e.sh` 的
    builtin subscribe 列表也检查。订阅 gate 由 `app_subscription.byHostModule` 按 host_module **自动生效**，不用改 core。
 4. 文档：`docs/APP_PLATFORM.md` 加一节、`CHANGELOG.md` bullet；`NEW_APP.md` / `src/apps/README.md` 的清单同步。
@@ -103,7 +103,7 @@ python3 scripts/new_app.py --selftest
 
 - `host_module` 必须在 `api.zig` 里以 `.module = "..."` 字面量（或 `module_name`）出现，`check_builtin_apps.py` 才认。
 - 新增 zmodu module 必须进 `main.zig` 的 module 列表，否则 module gate/订阅 gate 不生效。
-- `check_module_deps.py` 能读懂 `@import("../core.zig").user.service` → 记一条 `user` 依赖；`.dependencies` 缺什么都会报错。
+- `check_module_deps.py` 能读懂 `@import("../../apps_core.zig").user.service` → 记一条 `user` 依赖；`.dependencies` 缺什么都会报错。
 - gate 失败先看：端口被遗留 server 占用（8497 等）/ sqlite busy（重跑一次）。
 - 不要改 `module_name = "apps"`、HTTP path `/api/v1/apps/*`、`apps:*` 权限码 — 那是平台模块。
 - docs 编号：新节用 `docs/APP_PLATFORM.md` 里下一个空号（当前到 §57）。

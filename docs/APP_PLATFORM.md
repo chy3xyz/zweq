@@ -1105,7 +1105,7 @@ src/apps/shop/
   re-export 19 个 `Shop*` schema（`src/schema.zig` 的 shop graph 不变）。
 - 跨域：域 `persistence.zig` 需要的跨域行类型仍走顶层 `../persistence.zig` 的兼容再导出；域 `service.zig`
   以 `@import("../service.zig")` 拿 `ShopService`（Zig 文件级循环 import 由 lazy analysis 处理）；
-  shop 原先的 `shared/api_auth.zig` 已提升到 `src/apps/shared/api_auth.zig`（§50）；shop 仍由顶层
+  shop 原先的 `shared/api_auth.zig` 已提升到共享文件（§50；后续迁至 `src/apps_shared_auth.zig`）；shop 仍由顶层
   `ShopApi` 同名方法转发（`cOpenid` / `tenantScope` / `requireAdmin` / `setAuditActor`），调用面
   `ApiT.xxx` 不变。
 - **新增一个域**：建 `<domain>/{model,service,persistence,api}.zig` 四件套；需要建表时在域 `model.zig`
@@ -1218,6 +1218,8 @@ lint-alloc / check_builtin_apps 全过。
 
 
 ## 50. App API 鉴权 / 审计辅助统一（src/apps/shared/api_auth.zig）
+
+> 后续（2026-12-23）：共享辅助已扁平化迁移到 `src/apps_shared_auth.zig`（10 个 builtin App 改 import，`@import("../../apps_shared_auth.zig")`）；本节保留当时记录。
 
 10 个 builtin App 的 `api.zig` 原先各自复制 `setAuditActor` / `requireAdmin` / `tenantScope`（shop 另有
 `cOpenid`），现统一到 `src/apps/shared/api_auth.zig`（原 `src/apps/shop/shared/api_auth.zig` 提级）：
@@ -1373,7 +1375,7 @@ module 列表两者都注册。纯重构：HTTP 路由 / meta / handler / 响应
 - `app_platform` → `audit` `payment` `permission` `setting` `task`
 - `app_runtime` → `app_platform` `audit` `member` `payment` `permission` `setting` `task` `user`
 - `module` 的 `apps` → `app_platform`（它只 import `../app_platform/kernel/service.zig`）。
-- `scripts/check_module_deps.py`：**33 个模块（23 core + 10 apps）/ 120 条真实依赖边**（拆分前 32 / 115：+1 模块 +6 边；后去掉 app_platform 未使用的 `setting` 虚边 → 120）。
+- `scripts/check_module_deps.py`：**33 个模块（23 core + 10 apps）/ 118 条真实依赖边**（拆分前 32 / 115：+1 模块 +6 边；后去掉 app_platform 未使用的 `setting` 虚边 → 120；2026-12-23 deadcode 清理后去掉 `app_platform.audit`、`shop.task` 两条无直接 import 的声明 → 118）。
 
 **路由挂载变更**：`AppsApi` 宿主（字段 / 41 条 `api_routes` / routes 拼接 / 47 个 handler 同名单别名）
 随 `api.zig` 落在 `app_runtime`，以 comptime 混入 app_platform 的 `api_*.zig` 商业 handler mixin：
@@ -1444,6 +1446,8 @@ CI 在 check_builtin_apps 之后也跑 `python3 scripts/new_app.py --selftest`�
 确认骨架接线后可编译；验证后不计入本轮 diff。
 
 ## 57. main.zig wiring 拆分（src/wiring/）
+
+> 后续（2026-12-23）：wiring 已扁平化到 composition root：`src/wiring_services.zig` / `wiring_scheduled.zig` / `wiring_http.zig` / `wiring_static.zig`；下表行数与旧目录名为当时记录。
 
 `src/main.zig` 1430 → 378 行：`mainBody` 里成片的装配块按关注点搬到 `src/wiring/` 四个文件，
 `main.zig` 现在是 composition root（预检 → `StoreEnv` → `wiring_services.State` → ZigModu 模块
