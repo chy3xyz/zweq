@@ -5,15 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.6] - 2026-12-23
+
+> 本版覆盖 v0.8.5 之后累积的 6 个 commit（deadcode 811→0、依赖声明 33/118、权限目录/文档路径门禁、权限子域测试 220、`--mode redis` 混沌、文档）+ 限流后端错误可观测性与版本同步门禁。
 
 ### Added
+- 限流后端错误可观测性：`src/middleware_rate_limit.zig` 新增 `backend_errors_open_total` / `backend_errors_closed_total`（`onInternalError` 按策略累加），`/metrics` 导出 **`zweq_rate_limit_backend_errors_total{policy="open"|"closed"}`**；`src/middleware_app_proxy.zig` 的 `allowByRate` per-IP fail-open 原为静默 `catch true`，现与 rate_limit 同体例（warn 日志 + `policy="open"` 计数）；`scripts/chaos_test.py --mode redis` 追加断言（open +3 / closed +2）。`docs/OBSERVABILITY.md` 增第 6 条告警（fail-open 不会产生 429，只能靠该 counter/日志发现）、`multi-instance.md` 同步。
+- `scripts/check_version_sync.py` + CI `build-test` 步骤：`build.zig.zon` 的 `.version` 与 `/api/v1/system/info`（`src/modules/system/api.zig` 的 `.version` 手写常量）必须一致（防发版漏改；此前曾漂移 0.2.0 很久）。
 - `scripts/chaos_test.py` 新增 **`--mode redis`**（Redis 故障混沌门禁）：自动挑空闲端口起本机 `redis-server`（`--redis-bin`，`--redis-port` 0=自动）→ 基线 shop 200 + Redis PONG → 运行中杀掉 Redis → 断言 fail-open 路由（shop 限流）继续 200 且日志有 warn、fail-closed 入口（auth 登录）2×429 且日志有 err、无 5xx、`zweq_db_errors_total{class="bug"}` 不涨、`rate_limit_rejections_total` 增长 → 重启 Redis → 断言自愈（shop 5/5=200、登录 2/2=200）→ 停机无泄漏。本机 redis 8.12.2 实测 `CHAOS OK`；`--mode pool` / `--mode pg` 回归仍 `CHAOS OK`。
 - CI `build-test` 的 zmodu 步骤新增 `zmodu deadcode .` 与 `zmodu verify . --json` 门禁（deadcode 0；verify 用 JSON `pass is True` 判定，规避 v0.43.22 FAIL 退出码仍为 0）。
 - 一致性检查脚本：`scripts/check_permission_catalog.py`（路由 `permission = "..."` ↔ `permission/catalog/catalog.zig`，重复/未知权限码 exit 1；当前 54 catalog / 53 referenced，`apps:use` 仅 NOTE）、`scripts/check_docs_paths.py`（活跃文档/脚本禁旧扁平化前路径，历史文档豁免）；两者已接入 CI。
 - `src/tests/platform_test.zig` 新增权限子域测试：catalog 条目非空且权限码唯一、`seedDefaults` 幂等（二次 seed 不增长角色/权限）。
+- `scripts/check_distributed_ratelimit.py` + CI e2e 步骤：**多实例分布式限流门禁**（补上 `multi-instance.md` 的核心承诺此前无自动化验证的缺口）——起两个独立 zweq 实例（各自 SQLite 文件）共享同一 Redis，auth 登录入口 10×A + 10×B 均 401（非各算各的），第 21 次打 A → 429、第 22 次打 B → 429（全局固定窗口 20/60s），Redis 出现限流键（DBSIZE=1），停机无泄漏；本机与 CI 均通过。
 
 ### Changed
+- 版本 0.8.5 → **0.8.6**（`build.zig.zon` 与 `system/info` 同步）；发布 tag v0.8.6。
 - `docs/multi-instance.md` 新增「Redis 故障语义（限流后端）」：fail-open/fail-closed 分级表、`evictStream` 自愈、启动不可达 fail-fast；`docs/TESTING.md` / `docs/LOAD_BASELINE.md` 的混沌盲点更新；README 测试计数 218 → 220（与 `zig build test` 实际一致）、TROUBLESHOOTING 同步。
 - `docs/MODULITH.md` §9 记录已知 advisory 与保留理由（4 条 `a5` 依赖数量建议、harden `allocator` advisory、doctor HostEvent 静态扫描盲区）；`docs/proposals/zmodu-modulith-subdomains.md` 补「落地状态（本仓）」（34 子域 / 8 module，zmodu v0.43.22）。
 - deadcode 清零：`zmodu deadcode` 811 → 0（tests 489 / apps 246 / modules+顶层 75 / cloud 1）；`check_module_deps` 去掉 2 条无实据声明（`app_platform.audit`、`shop.task`）→ 33 modules / 118 edges。

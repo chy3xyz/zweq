@@ -239,12 +239,21 @@ fn allowByRate(ctx: *http.Context, limiter: *mw_rate.PerIpLimiter) bool {
     const ip = zigmodu.http.RequestUtil.getRealIp(ctx);
     return switch (limiter.backend) {
         .registry => |r| blk: {
-            const lim = r.getOrCreateForClient(ip, limiter.max, limiter.refill_rate) catch break :blk true;
+            const lim = r.getOrCreateForClient(ip, limiter.max, limiter.refill_rate) catch {
+                // 与 middleware_rate_limit 同体例：fail-open 不能静默放行 —— warn + 后端错误计数（/metrics 可见）。
+                _ = mw_rate.backend_errors_open_total.fetchAdd(1, .monotonic);
+                std.log.warn("[rate_limit] registry 错误，按 fail-open 策略放行: rule=app-proxy", .{});
+                break :blk true;
+            };
             break :blk lim.tryAcquire();
         },
         .redis => |redis| blk: {
             var rl = zigmodu.data.redis_rate_limit.RateLimiter.init(redis);
-            break :blk rl.allow(ip, limiter.max, limiter.window_seconds) catch true;
+            break :blk rl.allow(ip, limiter.max, limiter.window_seconds) catch {
+                _ = mw_rate.backend_errors_open_total.fetchAdd(1, .monotonic);
+                std.log.warn("[rate_limit] redis 错误，按 fail-open 策略放行: rule=app-proxy", .{});
+                break :blk true;
+            };
         },
     };
 }

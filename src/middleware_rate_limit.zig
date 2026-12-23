@@ -60,6 +60,13 @@ pub const registry_idle_reap_seconds: i64 = 900;
 /// `var` 是必须的：`fetchAdd` 要可变指针，`const` 原子取地址编不过。
 pub var rejections_total = std.atomic.Value(u64).init(0);
 
+/// 限流后端内部错误（Redis 不可达 / registry OOM）按策略分桶的计数：
+/// open = fail-open 放行（请求仍成功，但限流已失效），closed = fail-closed 拒绝 429。
+/// 只服务 /metrics 告警：fail-open 不会产生 429，必须靠这个 counter 发现
+/// 「Redis 挂了、限流正在全量放行」；由 metrics.zig 只读导出。
+pub var backend_errors_open_total = std.atomic.Value(u64).init(0);
+pub var backend_errors_closed_total = std.atomic.Value(u64).init(0);
+
 /// 周期回收一组 registry 的空闲桶。`retain` 内部持锁，可在主循环里安全调用。
 pub fn reapIdle(registries: []const *zigmodu.RateLimiterRegistry) void {
     for (registries) |r| _ = r.retain(registry_idle_reap_seconds);
@@ -74,11 +81,13 @@ fn onInternalError(
     rule_name: []const u8,
 ) anyerror!void {
     if (policy == .open) {
+        _ = backend_errors_open_total.fetchAdd(1, .monotonic);
         std.log.warn("[rate_limit] {s}，按 fail-open 策略放行: rule={s}", .{ what, rule_name });
         try next(ctx);
     } else {
-        std.log.err("[rate_limit] {s}，按 fail-closed 策略拒绝: rule={s}", .{ what, rule_name });
+        _ = backend_errors_closed_total.fetchAdd(1, .monotonic);
         _ = rejections_total.fetchAdd(1, .monotonic);
+        std.log.err("[rate_limit] {s}，按 fail-closed 策略拒绝: rule={s}", .{ what, rule_name });
         try ctx.sendErrorResponse(429, 429, "Too Many Requests");
     }
 }

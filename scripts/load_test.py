@@ -64,7 +64,8 @@ def split_base(base: str) -> tuple[str, int]:
 def scrape_metrics(base: str) -> dict[str, float]:
     """把 /metrics 拉平成 {name{labels}: value}，只保留关心的前缀。"""
     host, port = split_base(base)
-    keep = ("zent_pool_", "zweq_db_errors_total", "zweq_rate_limit_rejections_total", "zweq_http_requests_total")
+    keep = ("zent_pool_", "zweq_db_errors_total", "zweq_rate_limit_rejections_total",
+            "zweq_rate_limit_backend_errors_total", "zweq_http_requests_total")
     out: dict[str, float] = {}
     try:
         conn = http.client.HTTPConnection(host, port, timeout=5)

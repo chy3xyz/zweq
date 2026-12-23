@@ -25,6 +25,9 @@
 | 分配器归属 | `zig build lint-alloc` + `python3 scripts/check_alloc_owner.py --selftest` | 「用 arena 释放长期分配器对象」这类 no-op 泄漏；selftest 保证 lint 自己没瞎 |
 | 模块依赖 | `zig build lint-deps` | `module.zig` 声明的依赖与真实 import 不一致（隐式耦合） |
 | 子域边界 + 公开面（modulith） | `zig build test`（`src/tests/modulith_test.zig` → `zmodu.modulith.verify`） | zmodu 0.43.21+ 原生扫描：`Module.domains`（跨域 import 必须 allowed + 只走 public）、schema 归属、未登记目录；跨模块公开面体检 **0 findings**（baseline=0，回归即红） |
+| 版本同步 | `python3 scripts/check_version_sync.py` | `build.zig.zon` 的 `.version` 与 `/api/v1/system/info`（`src/modules/system/api.zig` 手写常量）一致，发版漏改一处即 exit 1 |
+| 权限目录 | `python3 scripts/check_permission_catalog.py` | 路由 `permission = "..."` ↔ `permission/catalog/catalog.zig`：重复/未知权限码 exit 1（当前 54 catalog / 53 referenced，1 条 `apps:use` 仅 NOTE） |
+| 文档路径 | `python3 scripts/check_docs_paths.py` | 活跃文档/脚本不再出现扁平化前旧路径（23 files scanned） |
 | 格式化 | `zig build lint-fmt` | 未 `zig fmt` 的文件 |
 | e2e（SQLite） | `./scripts/run_e2e.sh` | 路由 + RBAC + 状态机 + 幂等；**停机泄漏/panic 门禁** |
 | e2e（PostgreSQL） | `ZWEQ_E2E_PG_CONNINFO=… ./scripts/run_e2e.sh` | 同一份 HTTP 断言在真 PG 上（驱动、类型、池、事务） |
@@ -32,7 +35,8 @@
 | App 平台 | `./scripts/check_app_platform.sh` | App 注册→试用→代理 200→取消 402→订阅 200；module gate 停用 coupon → 403；停机无泄漏 |
 | 混沌（池饥饿） | `python3 scripts/chaos_test.py --mode pool` | 故障期间除 503 外无 5xx、503 带 `Retry-After`、`bug` 不涨、故障解除后自愈、停机无泄漏 |
 | 混沌（掐连接） | `ZWEQ_CHAOS_PG_CONNINFO=… python3 scripts/chaos_test.py --mode pg` | 连接中途被掐：`ConnectionFailed`（zent 0.99.4 #12）必须归成 503（不能 500、也不能把用户踢成 401） |
-| 混沌（Redis 故障） | `python3 scripts/chaos_test.py --mode redis`（需本机 `redis-server`，如 `brew install redis`） | 运行中杀掉再重启 `redis-server`：fail-open 路由（shop 限流）继续 200 且日志有 warn；fail-closed 入口（auth 登录）429 且日志有 err；无 5xx、`bug` 不涨、`rate_limit_rejections_total` 增长；Redis 重启后自愈 200；停机无泄漏 |
+| 混沌（Redis 故障） | `python3 scripts/chaos_test.py --mode redis`（需本机 `redis-server`，如 `brew install redis`） | 运行中杀掉再重启 `redis-server`：fail-open 路由（shop 限流）继续 200 且日志有 warn；fail-closed 入口（auth 登录）429 且日志有 err；无 5xx、`bug` 不涨、`rate_limit_rejections_total` 增长、`zweq_rate_limit_backend_errors_total{policy="open"}` +3 / `{policy="closed"}` +2；Redis 重启后自愈 200；停机无泄漏 |
+| 多实例分布式限流 | `python3 scripts/check_distributed_ratelimit.py`（需本机 `redis-server`；CI e2e job 在 Redis chaos 后跑） | 两个独立 zweq 实例共享同一 Redis：10×A + 10×B 错误登录均 401（非各算各的），第 21 次 A → 429、第 22 次 B → 429（全局窗口 20/60s）；Redis 有固定窗口键（DBSIZE=1）；停机无泄漏 |
 | 前端 | `cd web && npm run typecheck && npm run test -- --run` | TS 类型、纯函数（重试/权限/格式化） |
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |

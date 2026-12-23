@@ -200,6 +200,12 @@ pub const Metrics = struct {
         try buf.print(allocator, "# HELP zweq_rate_limit_rejections_total Requests rejected with HTTP 429 by the rate limiters.\n", .{});
         try buf.print(allocator, "# TYPE zweq_rate_limit_rejections_total counter\n", .{});
         try buf.print(allocator, "zweq_rate_limit_rejections_total {d}\n", .{rate_limit.rejections_total.load(.monotonic)});
+        // 限流后端错误按策略分桶（open=放行 / closed=拒绝 429）：Redis 挂掉且 fail-open 时
+        // 没有 429，只有这个 counter 能反映「限流正在放行」（告警用）。
+        try buf.print(allocator, "# HELP zweq_rate_limit_backend_errors_total Rate limiter backend errors by fail policy (open=request allowed, closed=429).\n", .{});
+        try buf.print(allocator, "# TYPE zweq_rate_limit_backend_errors_total counter\n", .{});
+        try buf.print(allocator, "zweq_rate_limit_backend_errors_total{{policy=\"open\"}} {d}\n", .{rate_limit.backend_errors_open_total.load(.monotonic)});
+        try buf.print(allocator, "zweq_rate_limit_backend_errors_total{{policy=\"closed\"}} {d}\n", .{rate_limit.backend_errors_closed_total.load(.monotonic)});
 
         // App 反向代理计数（app_proxy.zig 累加）：转发成功 / 被闸门拦（402/403/429）/
         // 上游不可达（502）。

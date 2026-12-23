@@ -85,6 +85,9 @@ jobs:
       - name: Docs paths check (no pre-flattening old paths in active docs/scripts)
         run: python3 scripts/check_docs_paths.py
 
+      - name: Version sync check (build.zig.zon ↔ /system/info version)
+        run: python3 scripts/check_version_sync.py
+
       - name: new_app scaffold selftest (runs in a temp dir)
         run: python3 scripts/new_app.py --selftest
 
@@ -189,6 +192,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq redis-server
           python3 scripts/chaos_test.py --mode redis --no-build
+
+      - name: Distributed rate limit gate (2 instances share Redis: 10+10 pass, #21/#22 both 429)
+        run: python3 scripts/check_distributed_ratelimit.py --no-build
 
   e2e-postgres:
     # 两套 e2e 此前只跑 SQLite：迁移、类型映射（bool/时间/JSON/uuid）、池化与

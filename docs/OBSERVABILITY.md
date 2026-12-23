@@ -26,7 +26,8 @@
 | `zent_pool_error_total{kind="exhausted"|"wait_timeout"|"other"}` | counter | 借出失败分类累计 |
 | `zent_pool_borrow_wait_ms_bucket{le=...}` / `_sum` / `_count` | histogram | 借出等待耗时（桶：5ms–5s） |
 | `zweq_tasks_failed_total` | counter 语义 | 后台任务失败累计（处理成功为 `zweq_tasks_processed_total`） |
-| `zweq_rate_limit_rejections_total` | counter | 限流 429 拒绝累计 |
+| `zweq_rate_limit_rejections_total` | counter | 限流 429 拒绝累计（含 fail-closed 后端故障拒绝） |
+| `zweq_rate_limit_backend_errors_total{policy="open\|closed"}` | counter | 限流后端内部错误（Redis 不可达 / registry OOM）按策略分桶：`open`=fail-open 放行（请求仍成功但限流暂时失效，**无 429**）；`closed`=fail-closed 拒绝（同时计入 `rejections_total`）。app proxy 的 per-IP 限流 fail-open 也计入 `open` |
 | `zweq_db_errors_total{class="capacity|transient|constraint|statement|client|bug"}` | counter | DB 错误按 zent 六分类累计（handler 兜底 + 上抛闸门两条路径） |
 | `zweq_app_proxy_requests_total` | counter | App 反向代理成功转发到 sidecar 的请求数 |
 | `zweq_app_proxy_blocked_total` | counter | App 代理被闸门拦下（402 未订阅 / 403 无 apps:use / 429 限流） |
@@ -98,6 +99,18 @@ increase(zweq_tasks_failed_total[10m]) > 0
 日志定位失败类型：数据库约束/外呼失败/超时分别走不同修复路径；若同时
 观察到 `zweq_rate_limit_rejections_total` 上涨，先排除上游被限流导致的
 连带失败。
+
+### 6. 限流后端降级（Redis 不可达）
+
+```promql
+increase(zweq_rate_limit_backend_errors_total{policy="open"}[5m]) > 0
+```
+
+**处置**：`policy="open"` 增长表示 Redis 挂了但业务路由（shop/apps/fan）按 fail-open
+**继续放行且限流暂时失效**——不会产生 429，只能靠这个 counter 或日志
+`[rate_limit] … 按 fail-open 策略放行`（含 `rule=app-proxy`）发现。`policy="closed"`
+是认证入口 fail-closed 的 429（同时 `rejections_total` 增长）。Redis 重启后客户端
+自动重连自愈；已由 `scripts/chaos_test.py --mode redis` 门禁覆盖。
 
 ## 追踪（opt-in）
 

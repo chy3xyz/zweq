@@ -300,6 +300,8 @@ def main() -> int:
             if st_sub != 200:
                 failures.append(f"订阅 shop 失败（{st_sub}），无法验证 fail-open 路由")
             rej_before = metric_total(base, "zweq_rate_limit_rejections_total")
+            be_open_before = metric_total(base, 'zweq_rate_limit_backend_errors_total{policy="open"}')
+            be_closed_before = metric_total(base, 'zweq_rate_limit_backend_errors_total{policy="closed"}')
 
             log("== phase 1: 基线（shop 200 + Redis 计数键）==")
             base_shop = Counter(get(args.port, SHOP_PATH, token)[0] for _ in range(3))
@@ -327,6 +329,13 @@ def main() -> int:
             rej_after = metric_total(base, "zweq_rate_limit_rejections_total")
             if rej_after < rej_before + 2:
                 failures.append(f"fail-closed 拒绝未计入 rate_limit_rejections_total（{rej_before} -> {rej_after}）")
+            be_open = metric_total(base, 'zweq_rate_limit_backend_errors_total{policy="open"}')
+            be_closed = metric_total(base, 'zweq_rate_limit_backend_errors_total{policy="closed"}')
+            if be_open - be_open_before < 3:
+                failures.append(f"fail-open 后端错误计数增长不足（{be_open_before} -> {be_open}，期望 +3）")
+            if be_closed - be_closed_before < 2:
+                failures.append(f"fail-closed 后端错误计数增长不足（{be_closed_before} -> {be_closed}，期望 +2）")
+            log(f"   backend_errors: open +{be_open - be_open_before:.0f}  closed +{be_closed - be_closed_before:.0f}")
             bug_after = metric_total(base, 'zweq_db_errors_total{class="bug"}')
             if bug_after > bug_before:
                 failures.append(f"bug 分类增长 {bug_before} -> {bug_after}（Redis 故障被记成缺陷）")
