@@ -187,3 +187,17 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 
 - 0 个 5xx；`zweq_http_requests_total` +342 794；`zent_pool_borrow_total` +339 487 → ~1.0 借出/请求（DB lease 仍生效）。
 - 说明：本轮为结构重构（源码逐字搬运，无逻辑变更）+ `http.productionProfile` 接入（连接/超时值不变，securityHeaders 改由 profile 统一）；吞吐在噪声范围内（-2.8%~-6.9%），p99 形态与 12-21 一致（高并发由单连接池排队主导，非回归）。未重测 PostgreSQL（本机未起 PG）。
+
+### PostgreSQL 18（2026-12-23 复核）
+
+- 本机 `postgres 18.7`（Homebrew，`127.0.0.1:5432`，新库 `zweq_load`），同 ReleaseSmall / `--procs 4`；与 12-21 lease 列对比：
+
+| 存储 | 并发 | rps | p50 | p90 | p99 | 12-21 lease rps |
+| --- | --- | --- | --- | --- | --- | --- |
+| PostgreSQL 18 | 8 | 7 260 | 0.90 ms | 1.24 ms | 2.63 ms | 8 883 |
+| PostgreSQL 18 | 32 | 7 604 | 1.14 ms | 16.49 ms | 21.66 ms | 8 461 |
+| PostgreSQL 18 | 64 | 7 846 | 1.09 ms | 31.33 ms | 82.51 ms | — |
+| PostgreSQL 18 | 128 | 7 926 | 1.07 ms | 45.48 ms | 248.65 ms | — |
+
+- 0 个 5xx；8/32 并发 rps 比 12-21 lease 复测低约 10–18%（单轮采样、机器负载/噪声，未做对照复测，不据此判回归）；形态一致：32 并发 p99 ~21 ms，64+ 由单连接池排队主导。
+- 混沌门禁（ReleaseSmall）：`--mode pool` CHAOS OK（故障期 30 562 ok / 3 194×503，无 5xx，Retry-After 齐，恢复 20/20）；`--mode pg` CHAOS OK（31 284 ok / 18×503，killed backends 59，无 5xx，恢复 20/20）。

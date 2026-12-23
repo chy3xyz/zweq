@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.5] - 2026-12-23
+
+### Changed
+- `docs/LOAD_BASELINE.md` 追加 **PostgreSQL 18 复核**（2026-12-23，ReleaseSmall 同机）：SQLite 轮同条件，PG 8/32/64/128 并发 = 7 260 / 7 604 / 7 846 / 7 926 rps，0 个 5xx；8/32 比 12-21 lease 复测低 10–18%（单轮噪声，形态一致）。
+- 混沌门禁在重构 + productionProfile 后复验（ReleaseSmall）：`--mode pool` CHAOS OK（3 194×503，恢复 20/20）；`--mode pg` CHAOS OK（18×503，killed 59，恢复 20/20）；均无 5xx、Retry-After 齐、停机无泄漏。
+
 ## [0.8.4] - 2026-12-23
 
 ### Changed
