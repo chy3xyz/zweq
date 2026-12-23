@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-23
+
+### Added
+- **CI `build-test` job 新增 `zmodu audit + harden` 步骤**：从固定 tag `v0.43.22` clone 并 `zig build zmodu` 构建 CLI → `zmodu audit .`（baseline 保护：新违规 exit 1，当前 PASS 4 suppressed）＋ `zmodu harden .`（blocking 0；唯一 advisory = `allocator`，见下）。
+
+### Fixed
+- **e2e App platform gate 抖动（`alpha 代理 → 502` 等）**：sidecar 安装/启动是异步的，慢机立刻打代理偶发 502。`check_app_platform.sh` 新增 `wait_runtime_running <slug>`（轮询 `/apps/<slug>/runtime` 直到 running=true，最多 20s），modapp / marketapp / pkgapp 打代理前先等就绪；本地 gate 全 PASS。
+
+### Changed
+- 尝试采纳 `std.heap.smp_allocator`（harden `allocator` advisory）：A/B 实测（同一 gate、Python Barrier 同时发请求）：`init.gpa` 下 15 并发 → 503=14；`smp_allocator` 下 15~1000 并发也仅偶发 1~2 个 503（其余 402/429）→ DB 饱和 gate 失效，**继续保留 `init.gpa`**，该 advisory 为已知有意保留项。
+- 文档修正：`docs/APP_PLATFORM.md` 依赖边 121 → 120（与 `check_module_deps` 一致）；`docs/TESTING.md` 注明 audit/harden 已在 CI 跑。
+
 ## [0.8.2] - 2026-12-23
 
 ### Added

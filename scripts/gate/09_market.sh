@@ -103,6 +103,7 @@ d = json.load(open(sys.argv[1]))["data"]
 assert d["item"]["installed"] is True and d["item"]["installs"] == 1, d["item"]
 PY2
 [ $? = 0 ] && ok "市场详情：installed=true / installs=1" || bad "市场详情 installed 不对"
+wait_runtime_running marketapp || true
 c=$(code "$BASE/api/v1/apps/marketapp/runtime")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys

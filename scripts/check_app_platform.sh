@@ -101,6 +101,26 @@ AUTH="Authorization: Bearer $TOKEN"
 
 code() { curl -s -o "$TMP/out.json" -w '%{http_code}' -H "$AUTH" "$@"; }
 
+# 等 App 的 sidecar 就绪：安装/启动是异步的（supervisor spawn + 探针），慢机立刻打代理会偶发 502。
+# 轮询 /apps/<slug>/runtime 直到 running=true（最多 tries × 0.25s）。
+wait_runtime_running() {
+  local slug=$1 tries=${2:-80} rc=1
+  for _ in $(seq 1 "$tries"); do
+    code "$BASE/api/v1/apps/$slug/runtime" >/dev/null 2>&1 || true
+    if python3 -c 'import json,sys
+try:
+    d = json.load(open(sys.argv[1]))["data"]
+except Exception:
+    sys.exit(1)
+sys.exit(0 if d.get("running") is True else 1)' "$TMP/out.json" 2>/dev/null; then
+      rc=0
+      break
+    fi
+    sleep 0.25
+  done
+  return "$rc"
+}
+
 # Sequential assertion fragments, sourced in filename order in THIS shell.
 # They rely on the globals/helpers above; do not reorder or run them directly.
 for _gate_fragment in "$_GATE_DIR"/[0-9][0-9]_*.sh; do

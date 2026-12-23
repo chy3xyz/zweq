@@ -96,6 +96,7 @@ c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' 
 c=$(code -X POST "$BASE/api/v1/apps/install" -H 'Content-Type: application/zip' --data-binary @"$TMP/pkg-bad.zip")
 [ "$c" = "400" ] && ok "zip-slip（../evil.txt）→ 400" || bad "zip-slip → $c"
 
+wait_runtime_running pkgapp || true
 c=$(code "$BASE/api/v1/apps/pkgapp/runtime")
 python3 - "$TMP/out.json" <<'PY2'
 import json, sys

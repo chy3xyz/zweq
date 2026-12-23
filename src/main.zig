@@ -87,7 +87,7 @@ fn mainBodyThread(init: std.process.Init, err_out: *?anyerror) void {
 }
 
 fn mainBody(init: std.process.Init) !void {
-    // 用 init.gpa（不切 std.heap.smp_allocator）：切 smp 后 e2e 的 DB 饱和 gate 时序不再触发 503（15 并发在 1ms 内排不上队）→ gate 失效，故保持 gpa（zmodu harden 的 allocator 建议记为 known advisory）。
+    // 用 init.gpa（不切 std.heap.smp_allocator）：切 smp 后 e2e 的 DB 饱和 gate 时序不再触发 503（本机实测 15~1000 并发也仅偶发 1~2 个 503）→ gate 失效，故保持 gpa（zmodu harden 的 allocator 建议记为 known advisory）。
     const allocator = init.gpa;
     const io = init.io;
 

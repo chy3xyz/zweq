@@ -62,6 +62,15 @@ jobs:
       - name: Module dependencies lint (declared vs real imports)
         run: zig build lint-deps
 
+      - name: zmodu audit + harden (modulith 体检：audit baseline 4 / harden 0 blocking)
+        # 从固定 tag 构建 zmodu CLI（与 build.zig.zon pin 同版本）；audit PASS 由 .zmodu/audit-baseline.json 保护（新违规 exit 1），
+        # harden 只按 blocking 计（当前仅剩 allocator 1 条 advisory：smp_allocator 会让 DB 饱和 gate 失效，有意不采纳）。
+        run: |
+          git clone --quiet --depth 1 --branch v0.43.22 https://github.com/chy3xyz/zmodu.git /tmp/zmodu-src
+          (cd /tmp/zmodu-src && zig build zmodu)
+          /tmp/zmodu-src/zig-out/bin/zmodu audit .
+          /tmp/zmodu-src/zig-out/bin/zmodu harden .
+
       - name: Builtin App invariants (registry ↔ route catalog)
         run: python3 scripts/check_builtin_apps.py
 

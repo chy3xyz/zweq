@@ -1373,7 +1373,7 @@ module 列表两者都注册。纯重构：HTTP 路由 / meta / handler / 响应
 - `app_platform` → `audit` `payment` `permission` `setting` `task`
 - `app_runtime` → `app_platform` `audit` `member` `payment` `permission` `setting` `task` `user`
 - `module` 的 `apps` → `app_platform`（它只 import `../app_platform/kernel/service.zig`）。
-- `scripts/check_module_deps.py`：**33 个模块（23 core + 10 apps）/ 121 条真实依赖边**（拆分前 32 / 115：+1 模块 +6 边）。
+- `scripts/check_module_deps.py`：**33 个模块（23 core + 10 apps）/ 120 条真实依赖边**（拆分前 32 / 115：+1 模块 +6 边；后去掉 app_platform 未使用的 `setting` 虚边 → 120）。
 
 **路由挂载变更**：`AppsApi` 宿主（字段 / 41 条 `api_routes` / routes 拼接 / 47 个 handler 同名单别名）
 随 `api.zig` 落在 `app_runtime`，以 comptime 混入 app_platform 的 `api_*.zig` 商业 handler mixin：

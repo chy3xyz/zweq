@@ -36,8 +36,8 @@
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
-| zmodu harden | `zmodu harden .`（需本机有 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；剩 1 条 advisory（`allocator`——不用 smp_allocator，否则 DB 饱和 gate 时序失效；`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加） |
-| zmodu audit | `zmodu audit .` | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 4，PASS：仅剩 `a5` 依赖数量建议；b4/b8/b10/b11/b19/b21/b22/b25 已清零） |
+| zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.43.22 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；剩 1 条 advisory（`allocator`——不用 smp_allocator，否则 DB 饱和 gate 时序失效；`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加） |
+| zmodu audit | `zmodu audit .`（同上，CI 跑） | baseline `.zmodu/audit-baseline.json`（`--update`）；新违规 fail（当前 suppressed 4，PASS：仅剩 `a5` 依赖数量建议；b4/b8/b10/b11/b19/b21/b22/b25 已清零） |
 
 ## 本地跑 PostgreSQL 版本
 

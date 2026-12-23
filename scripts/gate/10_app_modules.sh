@@ -56,6 +56,7 @@ PY2
 [ $? = 0 ] && ok "GET modules → alpha/beta enabled，modular=true" || bad "modules 列表不对"
 
 c=$(code -X POST "$BASE/api/v1/apps/modapp/trial")
+wait_runtime_running modapp || true
 c=$(code "$BASE/api/v1/apps/modapp/x/alpha/ping")
 [ "$c" = "200" ] && ok "alpha 代理 → 200" || bad "alpha 代理 → $c"
 c=$(code "$BASE/api/v1/apps/modapp/x/beta/ping")
