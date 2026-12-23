@@ -4,45 +4,17 @@
 // 与原 src/tests.zig 相同的顶层命名，测试正文逐字搬运、零改动。
 const std = @import("common.zig").std;
 const zigmodu = @import("common.zig").zigmodu;
-const zent = @import("common.zig").zent;
-const zwechat = @import("common.zig").zwechat;
 const db_mod = @import("common.zig").db_mod;
-const schema = @import("common.zig").schema;
-const user = @import("common.zig").user;
-const auth = @import("common.zig").auth;
 const task = @import("common.zig").task;
 const file = @import("common.zig").file;
 const notify = @import("common.zig").notify;
 const tenant = @import("common.zig").tenant;
 const audit = @import("common.zig").audit;
 const mail_template = @import("common.zig").mail_template;
-const ai = @import("common.zig").ai;
-const account = @import("common.zig").account;
 const permission = @import("common.zig").permission;
 const setting = @import("common.zig").setting;
-const rule = @import("common.zig").rule;
-const member = @import("common.zig").member;
-const message = @import("common.zig").message;
 const appmod = @import("common.zig").appmod;
-const payment = @import("common.zig").payment;
-const cloud = @import("common.zig").cloud;
-const material = @import("common.zig").material;
-const checkin = @import("common.zig").checkin;
-const lucky_draw = @import("common.zig").lucky_draw;
-const coupon = @import("common.zig").coupon;
-const vote = @import("common.zig").vote;
-const seckill = @import("common.zig").seckill;
-const member_card = @import("common.zig").member_card;
-const distribution = @import("common.zig").distribution;
-const shop = @import("common.zig").shop;
-const menu = @import("common.zig").menu;
-const points = @import("common.zig").points;
-const cache_svc = @import("common.zig").cache_svc;
-const mail = @import("common.zig").mail;
-const mw_rate = @import("common.zig").mw_rate;
-const all_infos = @import("common.zig").all_infos;
 const openMemory = @import("common.zig").openMemory;
-const openPostgres = @import("common.zig").openPostgres;
 const scheduled = @import("../scheduled.zig");
 
 test "task queue: enqueue -> claim -> done" {
@@ -603,4 +575,51 @@ test "db lease: request scope lazily borrows one connection and releases at end"
     db_mod.endLeaseScope(&scope);
     try std.testing.expect(!db_mod.inLeaseScope());
     try std.testing.expectEqual(@as(usize, 0), env.sqlite_pool.?.stats().in_use);
+}
+
+test "permission: catalog entries non-empty and codes unique" {
+    const catalog = @import("../modules/permission/catalog/catalog.zig");
+    try std.testing.expect(catalog.entries.len > 0);
+
+    const allocator = std.testing.allocator;
+    var seen = std.StringHashMap(void).init(allocator);
+    defer {
+        var it = seen.keyIterator();
+        while (it.next()) |k| allocator.free(k.*);
+        seen.deinit();
+    }
+    for (catalog.entries) |entry| {
+        var buf: [128]u8 = undefined;
+        const code = try std.fmt.bufPrint(&buf, "{s}:{s}", .{ entry.module, entry.action });
+        try std.testing.expect(!seen.contains(code));
+        try seen.put(try allocator.dupe(u8, code), {});
+    }
+    try std.testing.expectEqual(catalog.entries.len, seen.count());
+}
+
+test "permission: seedDefaults is idempotent" {
+    const allocator = std.testing.allocator;
+    const catalog = @import("../modules/permission/catalog/catalog.zig");
+    var env = try openMemory(allocator);
+    defer env.deinit();
+    var r_store = permission.persistence.RoleStore.init(allocator, env.client);
+
+    try permission.seed.seedDefaults(allocator, std.testing.io, &r_store, 1);
+    var roles1 = try r_store.listRoles(1, 100, 1);
+    defer roles1.free(allocator);
+    var perms1 = try r_store.listPermissions(1, 500, 1, null);
+    defer perms1.free(allocator);
+    try std.testing.expectEqual(@as(i64, 3), roles1.total);
+    try std.testing.expectEqual(@as(i64, @intCast(catalog.entries.len)), perms1.total);
+
+    // Second seed must not grow roles or permissions.
+    try permission.seed.seedDefaults(allocator, std.testing.io, &r_store, 1);
+    var roles2 = try r_store.listRoles(1, 100, 1);
+    defer roles2.free(allocator);
+    var perms2 = try r_store.listPermissions(1, 500, 1, null);
+    defer perms2.free(allocator);
+    try std.testing.expectEqual(roles1.total, roles2.total);
+    try std.testing.expectEqual(perms1.total, perms2.total);
+    try std.testing.expectEqual(@as(i64, 3), roles2.total);
+    try std.testing.expectEqual(@as(i64, @intCast(catalog.entries.len)), perms2.total);
 }

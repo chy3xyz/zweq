@@ -3,7 +3,6 @@
 const std = @import("std");
 const zigmodu = @import("zmodu");
 const http = zigmodu.http;
-const mw = @import("../../middleware_auth.zig");
 const user_svc = @import("../user/service.zig");
 const user_persist = @import("../user/service.zig");
 const task_persist = @import("../task/service.zig");
@@ -85,7 +84,8 @@ pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
             const task_counts = self.tasks.counts() catch task_persist.StatusCounts{};
             try ctx.okValue(.{
                 .app = "zweq",
-                .version = "0.2.0",
+                // Keep in sync with .version in build.zig.zon.
+                .version = "0.8.5",
                 .uptime_seconds = now - self.started_at,
                 .db = self.db_kind,
                 .mail = .{ .smtp = self.smtp_enabled, .console = self.mail_console },
