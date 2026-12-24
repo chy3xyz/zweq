@@ -201,6 +201,9 @@ jobs:
       - name: Disk unwritable chaos gate (upload 503 + Retry-After, not DB bug, storage_errors grows, self-heals)
         run: python3 scripts/chaos_test.py --mode disk --no-build
 
+      - name: WeChat outbound failure chaos gate (transport 503 + Retry-After, errcode/bad-JSON 502, metric class grows, self-heals)
+        run: python3 scripts/chaos_test.py --mode wechat --no-build
+
   e2e-postgres:
     # 两套 e2e 此前只跑 SQLite：迁移、类型映射（bool/时间/JSON/uuid）、池化与
     # 事务语义在真 PostgreSQL 上没有进程级覆盖。这里同一份 HTTP 断言原样跑，

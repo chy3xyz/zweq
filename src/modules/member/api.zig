@@ -9,6 +9,7 @@ const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
 const db_error = @import("../../middleware_db_error.zig");
+const wechat_log = @import("../../services_wechat_log.zig");
 
 const FanDto = struct {
     id: i64,
@@ -130,14 +131,19 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
             const rows = self.svc.listWxTags(tid, account_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.TagStoreUnavailable => "标签服务未就绪",
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.NotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             // rows 的行/数组由 `TagStore.list` 用 store 分配器（进程 gpa）分配，`ctx.allocator` 是连接 arena（free 是 no-op）→ 用拥有者释放。
@@ -163,15 +169,20 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
             };
             defer ctx.allocator.free(req.name);
             const wx_tag_id = self.svc.createWxTag(tid, account_id, req.name) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.InvalidName => "标签名不能为空",
                     error.TagStoreUnavailable => "标签服务未就绪",
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.NotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "member.tag.create", "member", account_id, "创建粉丝标签", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -189,14 +200,19 @@ pub fn MemberApi(comptime Service: type, comptime UserService: type) type {
             };
             defer ctx.allocator.free(req.openid);
             self.svc.tagFan(req.account_id, req.openid, req.tag_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.InvalidOpenid => "openid 不能为空",
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.NotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "member.tag.fan", "member", req.account_id, "粉丝打标签", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);

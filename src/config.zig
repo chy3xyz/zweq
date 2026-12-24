@@ -82,6 +82,9 @@ pub const Config = struct {
     /// 远端 zweq-cloud 服务 base url（如 `http://cloud:8100/api/v1`）。
     /// 空 = 本地模式（授权码/市场走本地 DB）。
     cloud_remote_url: []const u8 = "",
+    /// 微信 API 基础 URL（ZWEQ_WECHAT_API_BASE，默认官方 `https://api.weixin.qq.com`）。
+    /// 仅用于本机/测试环境把微信外呼指到 mock 服务器（e.g. http://127.0.0.1:9999）。
+    wechat_api_base: []const u8 = "https://api.weixin.qq.com",
     /// 商城订单支付超时（秒），超时自动取消并回滚库存。
     shop_order_timeout: i64 = 1800,
     /// Redis 开关。启用后限流器切换到分布式固定窗口（多实例共享）。
@@ -167,6 +170,7 @@ pub const Config = struct {
         cfg.ai_key_secret = environ.get("ZWEQ_AI_KEY_SECRET") orelse "";
         cfg.ai_daily_run_limit = parseInt64(environ.get("ZWEQ_AI_DAILY_RUN_LIMIT") orelse "100", 100);
         cfg.cloud_remote_url = environ.get("ZWEQ_CLOUD_REMOTE_URL") orelse "";
+        cfg.wechat_api_base = environ.get("ZWEQ_WECHAT_API_BASE") orelse "https://api.weixin.qq.com";
         cfg.redis_enable = parseBool(environ.get("ZWEQ_REDIS_ENABLE") orelse "false", false);
         cfg.redis_host = environ.get("ZWEQ_REDIS_HOST") orelse "localhost";
         cfg.redis_port = parsePort(environ.get("ZWEQ_REDIS_PORT") orelse "6379");

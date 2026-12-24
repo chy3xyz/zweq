@@ -513,8 +513,8 @@ pub const WechatService = struct {
         defer cfg.deinit(self.allocator);
         var ak = zwechat.credential.DefaultAccessToken.init(cfg.appid, cfg.secret, "zweq", tc.asCache());
         wechat_log.beginCall();
-        return ak.getAccessToken(self.allocator) catch {
-            wechat_log.logApiError("message.getAccessToken");
+        return ak.getAccessToken(self.allocator) catch |err| {
+            wechat_log.logFailure("message.getAccessToken", err);
             return error.WechatApiError;
         };
     }
@@ -558,8 +558,8 @@ pub const WechatService = struct {
         // 低频管理面可接受：后台群发是管理员手动触发的低频操作；zwechat
         // client 为同步阻塞实现且不支持 per-request 超时配置，不为其造线程池。
         wechat_log.beginCall();
-        const resp = client.postJSON(uri, body) catch {
-            wechat_log.logApiError("message.sendBroadcastText");
+        const resp = client.postJSON(uri, body) catch |err| {
+            wechat_log.logFailure("message.sendBroadcastText", err);
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);
@@ -616,8 +616,8 @@ pub const WechatService = struct {
         // 低频管理面可接受：数据统计是管理员手动触发的低频操作；zwechat
         // client 为同步阻塞实现且不支持 per-request 超时配置，不为其造线程池。
         wechat_log.beginCall();
-        const resp = client.postJSON(uri, body) catch {
-            wechat_log.logApiError("message.getDatacube");
+        const resp = client.postJSON(uri, body) catch |err| {
+            wechat_log.logFailure("message.getDatacube", err);
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);
@@ -647,8 +647,8 @@ pub const WechatService = struct {
         const mctx = mp.getContext();
         var auth = zwechat.miniprogram.Auth.init(mctx, self.allocator);
         wechat_log.beginCall();
-        var parsed = auth.code2Session(js_code) catch {
-            wechat_log.logApiError("message.miniLogin");
+        var parsed = auth.code2Session(js_code) catch |err| {
+            wechat_log.logFailure("message.miniLogin", err);
             return error.WechatApiError;
         };
         defer parsed.deinit();
@@ -656,7 +656,10 @@ pub const WechatService = struct {
             wechat_log.logErrcode("message.miniLogin", parsed.value.errcode, parsed.value.errmsg);
             return error.WechatApiError;
         }
-        if (parsed.value.openid.len == 0) return error.WechatApiError;
+        if (parsed.value.openid.len == 0) {
+            wechat_log.logErrcode("message.miniLogin", 0, "empty openid in code2Session response");
+            return error.WechatApiError;
+        }
         return self.allocator.dupe(u8, parsed.value.openid) catch error.OutOfMemory;
     }
 
@@ -680,8 +683,8 @@ pub const WechatService = struct {
         };
         var msg = zwechat.officialaccount.message.Message.init(&ctx, self.allocator);
         wechat_log.beginCall();
-        msg.sendCustomerText(.{ .touser = openid, .content = content }) catch {
-            wechat_log.logApiError("message.sendCustomerText");
+        msg.sendCustomerText(.{ .touser = openid, .content = content }) catch |err| {
+            wechat_log.logFailure("message.sendCustomerText", err);
             return error.WechatApiError;
         };
     }
@@ -711,8 +714,8 @@ pub const WechatService = struct {
         };
         var msg = zwechat.officialaccount.message.Message.init(&ctx, self.allocator);
         wechat_log.beginCall();
-        return msg.sendTemplate(.{ .to_user = to_user, .template_id = template_id, .data = zdata }) catch {
-            wechat_log.logApiError("message.sendTemplate");
+        return msg.sendTemplate(.{ .to_user = to_user, .template_id = template_id, .data = zdata }) catch |err| {
+            wechat_log.logFailure("message.sendTemplate", err);
             return error.WechatApiError;
         };
     }

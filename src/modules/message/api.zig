@@ -10,6 +10,7 @@ const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
 const db_error = @import("../../middleware_db_error.zig");
+const wechat_log = @import("../../services_wechat_log.zig");
 
 const LogDto = struct {
     id: i64,
@@ -192,12 +193,17 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
                 ctx.allocator.free(req.content);
             }
             self.svc.sendCustomerText(req.account_id, req.openid, req.content) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "message.customer.send", "message", req.account_id, "发送客服消息", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -235,13 +241,18 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
             }
 
             const msgid = self.svc.sendTemplate(req.account_id, req.openid, req.template_id, items) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     error.OutOfMemory => "内存不足",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "message.template.send", "message", req.account_id, "发送模板消息", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -260,14 +271,19 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
             };
             defer ctx.allocator.free(req.content);
             const msgid = self.svc.sendBroadcastText(req.account_id, req.tag_id, req.content) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     error.WriteFailed => "请求构造失败",
                     error.OutOfMemory => "内存不足",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "message.broadcast.send", "message", req.account_id, "群发文本消息", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -288,15 +304,20 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
                 ctx.allocator.free(req.end_date);
             }
             const data = self.svc.getDatacube(req.account_id, req.api, req.begin_date, req.end_date) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.InvalidDatacubeApi => "不支持的统计接口",
                     error.InvalidDate => "日期不能为空",
                     error.TokenCacheUnavailable => "access_token 缓存未就绪",
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             defer self.svc.allocator.free(data);
@@ -314,12 +335,17 @@ pub fn MessageApi(comptime Service: type, comptime UserService: type) type {
             };
             defer ctx.allocator.free(req.code);
             const openid = self.svc.miniLogin(req.account_id, req.code) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败（code 无效或已过期）",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败（code 无效或已过期）";
+                    },
                     error.OutOfMemory => "内存不足",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             // `miniLogin` 用 service 分配器 dupe（进程 gpa）→ 用拥有者释放。

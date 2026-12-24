@@ -91,8 +91,8 @@ pub const MemberService = struct {
         defer cfg.deinit(self.allocator);
         var ak = zwechat.credential.DefaultAccessToken.init(cfg.appid, cfg.secret, "zweq", tc.asCache());
         wechat_log.beginCall();
-        return ak.getAccessToken(self.allocator) catch {
-            wechat_log.logApiError("member.getAccessToken");
+        return ak.getAccessToken(self.allocator) catch |err| {
+            wechat_log.logFailure("member.getAccessToken", err);
             return error.WechatApiError;
         };
     }
@@ -124,8 +124,8 @@ pub const MemberService = struct {
         // 低频管理面可接受：粉丝标签管理是管理员手动触发的低频操作；zwechat
         // client 为同步阻塞实现且不支持 per-request 超时配置，不为其造线程池。
         wechat_log.beginCall();
-        const resp = client.postJSON(uri, body) catch {
-            wechat_log.logApiError("member.createWxTag");
+        const resp = client.postJSON(uri, body) catch |err| {
+            wechat_log.logFailure("member.createWxTag", err);
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);
@@ -135,8 +135,8 @@ pub const MemberService = struct {
             errcode: i64 = 0,
             errmsg: []const u8 = "",
             tag: struct { id: i64 = 0, name: []const u8 = "" } = .{},
-        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch {
-            wechat_log.logApiError("member.createWxTag");
+        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| { // audit: ignore b11 — err 已传给 logFailure 做分类统计
+            wechat_log.logFailure("member.createWxTag", err);
             return error.WechatApiError;
         };
         defer parsed.deinit();
@@ -161,8 +161,8 @@ pub const MemberService = struct {
         // 低频管理面可接受：标签同步是管理员手动触发的低频操作；zwechat
         // client 为同步阻塞实现且不支持 per-request 超时配置，不为其造线程池。
         wechat_log.beginCall();
-        const resp = client.get(uri) catch {
-            wechat_log.logApiError("member.listWxTags");
+        const resp = client.get(uri) catch |err| {
+            wechat_log.logFailure("member.listWxTags", err);
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);
@@ -174,8 +174,8 @@ pub const MemberService = struct {
             // 微信 tag 对象带 `count`（该标签下的用户数），宽容模式不会因它失败，
             // 但显式声明更贴合契约。
             tags: []struct { id: i64 = 0, name: []const u8 = "", count: i64 = 0 } = &.{},
-        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch {
-            wechat_log.logApiError("member.listWxTags");
+        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| { // audit: ignore b11 — err 已传给 logFailure 做分类统计
+            wechat_log.logFailure("member.listWxTags", err);
             return error.WechatApiError;
         };
         defer parsed.deinit();
@@ -216,14 +216,14 @@ pub const MemberService = struct {
         // 低频管理面可接受：粉丝打标签是管理员手动触发的低频操作；zwechat
         // client 为同步阻塞实现且不支持 per-request 超时配置，不为其造线程池。
         wechat_log.beginCall();
-        const resp = client.postJSON(uri, body) catch {
-            wechat_log.logApiError("member.tagFan");
+        const resp = client.postJSON(uri, body) catch |err| {
+            wechat_log.logFailure("member.tagFan", err);
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);
         wechat_log.beginCall();
-        var parsed = std.json.parseFromSlice(struct { errcode: i64 = 0, errmsg: []const u8 = "" }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch {
-            wechat_log.logApiError("member.tagFan");
+        var parsed = std.json.parseFromSlice(struct { errcode: i64 = 0, errmsg: []const u8 = "" }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| {
+            wechat_log.logFailure("member.tagFan", err);
             return error.WechatApiError;
         };
         defer parsed.deinit();

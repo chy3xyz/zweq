@@ -83,7 +83,7 @@
 - **同机压测**：客户端与服务端抢同一批核，数字是「同机可比」而非绝对容量。
 - **单机单进程服务端**：多实例横向扩展的效果没有测（边界见 [multi-instance.md](multi-instance.md)）。
 - **没有 TLS / 反向代理**：真实部署多一层，吞吐会下降（未测）。
-- **混沌覆盖数据库（pool/pg）、Redis（`--mode redis`）与上传盘只读（`--mode disk`）**：微信外呼、真实 ENOSPC 等故障未注入。
+- **混沌覆盖数据库（pool/pg）、Redis（`--mode redis`）、上传盘只读（`--mode disk`）与微信外呼（`--mode wechat`，本机 mock API）**：真实 ENOSPC 等故障未注入。
 
 
 ## 2026-12-21：核心表索引补齐 + dispatcher 真 worker pool

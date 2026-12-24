@@ -9,6 +9,7 @@ const audit_svc = @import("../../apps_core.zig").audit.service;
 const service = @import("service.zig");
 const db_error = @import("../../apps_core.zig").middleware.db_error;
 const shared_api_auth = @import("../../apps_shared_auth.zig");
+const wechat_log = @import("../../services_wechat_log.zig");
 
 const NewsDto = struct {
     id: i64,
@@ -348,12 +349,17 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
             self.svc.syncNews(tid, account_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.NotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "material.sync.news", "material", account_id, "同步微信图文素材", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -374,13 +380,18 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
             self.svc.syncFiles(tid, account_id, kind) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.NotFound => "账号不存在",
                     error.InvalidKind => "kind 须为 image/voice/video",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "material.sync.files", "material", account_id, "同步微信素材文件", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -395,12 +406,17 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
             const c = self.svc.syncCount(account_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.NotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             try ctx.okValue(.{ .voice = c.voice, .video = c.video, .image = c.image, .news = c.news });
@@ -425,13 +441,18 @@ pub fn MaterialApi(comptime Service: type, comptime UserService: type) type {
                 if (req.content_source_url.len > 0) ctx.allocator.free(req.content_source_url);
             }
             const media_id = self.svc.uploadNews(tid, req.account_id, req.title, req.author, req.digest, req.content, req.thumb_media_id, req.content_source_url) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.NotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     error.OutOfMemory => "内存不足",
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             defer self.svc.allocator.free(media_id);

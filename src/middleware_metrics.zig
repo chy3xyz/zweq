@@ -12,6 +12,7 @@ const rate_limit = @import("middleware_rate_limit.zig");
 const db_error = @import("middleware_db_error.zig");
 const app_proxy = @import("middleware_app_proxy.zig");
 const file_api = @import("modules/file/api.zig");
+const wechat_log = @import("services_wechat_log.zig");
 const builtin_apps = @import("modules/app_platform/kernel/builtin.zig");
 
 /// builtin App 维度请求计数（Prometheus 标签 app）：订阅 gate 设 ctx.setAttr("app")，
@@ -187,6 +188,12 @@ pub const Metrics = struct {
         try buf.print(allocator, "# HELP zweq_storage_errors_total File storage write failures by operation (capacity-class -> 503).\n", .{});
         try buf.print(allocator, "# TYPE zweq_storage_errors_total counter\n", .{});
         try buf.print(allocator, "zweq_storage_errors_total{{op=\"upload\"}} {d}\n", .{file_api.upload_storage_errors_total.load(.monotonic)});
+        // 微信外呼失败分类（上游超时/不可达/HTTP 状态/解码/errcode 业务错误）。
+        try buf.print(allocator, "# HELP zweq_wechat_errors_total WeChat outbound API failures by classified kind.\n", .{});
+        try buf.print(allocator, "# TYPE zweq_wechat_errors_total counter\n", .{});
+        inline for (.{ .transport, .http_status, .decode, .api, .other }) |cls| {
+            try buf.print(allocator, "zweq_wechat_errors_total{{class=\"{s}\"}} {d}\n", .{ wechat_log.classLabel(cls), wechat_log.failure_totals[wechat_log.classIndex(cls)].load(.monotonic) });
+        }
         try buf.print(allocator, "# HELP zweq_uptime_seconds Process uptime.\n", .{});
         try buf.print(allocator, "# TYPE zweq_uptime_seconds gauge\n", .{});
         try buf.print(allocator, "zweq_uptime_seconds {d}\n", .{now - self.started_at});

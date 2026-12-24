@@ -20,6 +20,7 @@ const schema = @import("schema.zig");
 const mw_rate = @import("middleware_rate_limit.zig");
 const jobs = @import("jobs.zig");
 const wiring_services = @import("wiring_services.zig");
+const wechat_log_mod = @import("services_wechat_log.zig");
 const wiring_http = @import("wiring_http.zig");
 const wiring_scheduled = @import("wiring_scheduled.zig");
 const scheduled = @import("scheduled.zig");
@@ -92,6 +93,8 @@ fn mainBody(init: std.process.Init) !void {
     const io = init.io;
 
     const cfg = config_mod.Config.fromEnv(init.environ_map);
+    // 仅在 ZWEQ_WECHAT_API_BASE 显式设为非官方地址时启用（测试/故障注入 mock）。
+    wechat_log_mod.installUriModifier(cfg.wechat_api_base);
     // 生产（PostgreSQL 或 ZWEQ_ENV=production）fail-closed：JWT 密钥与
     // CORS 白名单都必须显式配置，且密钥不能仍是默认占位值或过短(<16)——
     // 可猜测的签名密钥等于认证旁路。任一不满足即拒绝启动；逐项诊断走

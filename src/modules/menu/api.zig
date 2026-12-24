@@ -9,6 +9,7 @@ const audit_svc = @import("../audit/service.zig");
 
 const service = @import("service.zig");
 const db_error = @import("../../middleware_db_error.zig");
+const wechat_log = @import("../../services_wechat_log.zig");
 
 const SaveMenuReq = struct {
     menu_json: []const u8,
@@ -115,13 +116,18 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
             };
 
             self.svc.publish(tid, account_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.AccountNotFound => "账号不存在",
                     error.MenuNotConfigured => "尚未保存菜单",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             var d1: [96]u8 = undefined;
@@ -141,12 +147,17 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
             };
 
             self.svc.deleteRemote(account_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             self.audit.log(admin_id, ctx.getAttr("audit_actor") orelse "", "menu.delete", "menu", account_id, "删除微信菜单", zigmodu.http.RequestUtil.getRealIp(ctx), true, tid);
@@ -161,12 +172,17 @@ pub fn MenuApi(comptime Service: type, comptime UserService: type) type {
                 return;
             };
             const data = self.svc.fetchMenu(account_id) catch |err| {
+                var wechat_status: u16 = 400;
                 const msg = switch (err) {
                     error.AccountNotFound => "账号不存在",
-                    error.WechatApiError => "微信接口调用失败",
+                    error.WechatApiError => blk: {
+                        wechat_status = wechat_log.statusForLastFailure();
+                        break :blk "微信接口调用失败";
+                    },
                     else => "操作失败",
                 };
-                try ctx.sendErrorResponse(400, 400, msg);
+                if (wechat_status == 503) try ctx.setHeader("Retry-After", "1");
+                try ctx.sendErrorResponse(wechat_status, wechat_status, msg);
                 return;
             };
             // `fetchMenu` 用 service 分配器 dupe（进程 gpa），`ctx.allocator` 是连接

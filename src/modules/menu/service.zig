@@ -156,8 +156,8 @@ pub const MenuService = struct {
         };
         var menu = zwechat.officialaccount.menu.Menu.init(&ctx, self.allocator);
         wechat_log.beginCall();
-        menu.setMenu(buttons) catch {
-            wechat_log.logApiError("menu.publish");
+        menu.setMenu(buttons) catch |err| {
+            wechat_log.logFailure("menu.publish", err);
             return error.WechatApiError;
         };
     }
@@ -179,8 +179,8 @@ pub const MenuService = struct {
         };
         var menu = zwechat.officialaccount.menu.Menu.init(&ctx, self.allocator);
         wechat_log.beginCall();
-        menu.deleteMenu() catch {
-            wechat_log.logApiError("menu.deleteRemote");
+        menu.deleteMenu() catch |err| {
+            wechat_log.logFailure("menu.deleteRemote", err);
             return error.WechatApiError;
         };
     }
@@ -191,8 +191,8 @@ pub const MenuService = struct {
         defer cfg.deinit(self.allocator);
         var ak = zwechat.credential.DefaultAccessToken.init(cfg.appid, cfg.secret, "zweq", self.token_cache.asCache());
         wechat_log.beginCall();
-        return ak.getAccessToken(self.allocator) catch {
-            wechat_log.logApiError("menu.getAccessToken");
+        return ak.getAccessToken(self.allocator) catch |err| {
+            wechat_log.logFailure("menu.getAccessToken", err);
             return error.WechatApiError;
         };
     }
@@ -212,8 +212,8 @@ pub const MenuService = struct {
         // 低频管理面可接受：拉取菜单是管理员手动触发的低频操作；zwechat
         // client 为同步阻塞实现且不支持 per-request 超时配置，不为其造线程池。
         wechat_log.beginCall();
-        const resp = client.get(uri) catch {
-            wechat_log.logApiError("menu.fetchMenu");
+        const resp = client.get(uri) catch |err| {
+            wechat_log.logFailure("menu.fetchMenu", err);
             return error.WechatApiError;
         };
         defer self.allocator.free(resp);

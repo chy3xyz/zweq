@@ -30,6 +30,7 @@
 | `zweq_rate_limit_backend_errors_total{policy="open\|closed"}` | counter | 限流后端内部错误（Redis 不可达 / registry OOM）按策略分桶：`open`=fail-open 放行（请求仍成功但限流暂时失效，**无 429**）；`closed`=fail-closed 拒绝（同时计入 `rejections_total`）。app proxy 的 per-IP 限流 fail-open 也计入 `open` |
 | `zweq_db_errors_total{class="capacity|transient|constraint|statement|client|bug"}` | counter | DB 错误按 zent 六分类累计（handler 兜底 + 上抛闸门两条路径） |
 | `zweq_storage_errors_total{op="upload"}` | counter | 上传落盘失败（磁盘满 / 只读 / 无权限等）→ 503 + `Retry-After: 1`；**不计入 `zweq_db_errors_total{class="bug"}`** |
+| `zweq_wechat_errors_total{class="transport|http_status|decode|api|other"}` | counter | 微信外呼失败分类：transport（超时/拒连/读失败 → 503 + `Retry-After: 1`）、http_status（上游非 2xx → 502）、decode（响应非 JSON/缺字段 → 502）、api（errcode≠0 → 502）、other（其余 → 502）；**不计入 `zweq_db_errors_total{class="bug"}`** |
 | `zweq_app_proxy_requests_total` | counter | App 反向代理成功转发到 sidecar 的请求数 |
 | `zweq_app_proxy_blocked_total` | counter | App 代理被闸门拦下（402 未订阅 / 403 无 apps:use / 429 限流） |
 | `zweq_app_proxy_upstream_errors_total` | counter | App 代理上游不可达（502） |

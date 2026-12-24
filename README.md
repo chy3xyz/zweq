@@ -258,6 +258,7 @@ All settings are environment variables with the `ZWEQ_` prefix. Most-used ones:
 | `ZWEQ_REDIS_ENABLE` | `false` | Distributed rate limiting across instances |
 | `ZWEQ_AI_KEY_SECRET` | _(empty)_ | Master key encrypting stored AI provider keys |
 | `ZWEQ_METRICS_ALLOW_IPS` | _(empty)_ | IP allow-list for `/metrics` (empty = all) |
+| `ZWEQ_WECHAT_API_BASE` | `https://api.weixin.qq.com` | WeChat API base URL (local mock for `--mode wechat` chaos) |
 
 Full list (including zent pool knobs and OTLP tracing):
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md).

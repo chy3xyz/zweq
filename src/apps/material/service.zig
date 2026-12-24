@@ -68,8 +68,8 @@ pub const MaterialService = struct {
         var mat = zwechat.officialaccount.material.Material.init(&ctx, self.allocator);
 
         wechat_log.beginCall();
-        var parsed = mat.batchGetMaterial(mtype, 0, 20) catch {
-            wechat_log.logApiError("material.syncMaterialList");
+        var parsed = mat.batchGetMaterial(mtype, 0, 20) catch |err| { // audit: ignore b11 — err 已传给 logFailure 做分类统计
+            wechat_log.logFailure("material.syncMaterialList", err);
             return error.WechatApiError;
         };
         defer parsed.deinit();
@@ -116,8 +116,8 @@ pub const MaterialService = struct {
         var mat = zwechat.officialaccount.material.Material.init(&ctx, self.allocator);
 
         wechat_log.beginCall();
-        var parsed = mat.getMaterialCount() catch {
-            wechat_log.logApiError("material.syncCount");
+        var parsed = mat.getMaterialCount() catch |err| {
+            wechat_log.logFailure("material.syncCount", err);
             return error.WechatApiError;
         };
         defer parsed.deinit();
@@ -155,8 +155,8 @@ pub const MaterialService = struct {
             .content_source_url = content_source_url,
         }};
         wechat_log.beginCall();
-        const media_id = mat.addNews(&articles) catch {
-            wechat_log.logApiError("material.uploadNews");
+        const media_id = mat.addNews(&articles) catch |err| { // audit: ignore b11 — err 已传给 logFailure 做分类统计
+            wechat_log.logFailure("material.uploadNews", err);
             return error.WechatApiError;
         };
         // zwechat v0.4.4 起 `addNews` 返回 `![]u8`（此前是 `[]const u8`），不再需要 @constCast。

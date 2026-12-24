@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.11] - 2026-12-24
+
+### Added
+- **微信外呼失败分类 + Prometheus 指标**（`src/services_wechat_log.zig`）：`FailureClass` = `transport` / `http_status` / `decode` / `api` / `other`；每个 catch 用 `logFailure(label, err)` 按错误名分类（`ConnectTimeout`/`ReadTimeout`/`ConnectionRefused`/`CredentialError.HttpError` → transport；`HttpStatusNotOk` → http_status；`UnexpectedToken`/`MissingField` 等 → decode；errcode≠0 → api）。进程级原子计数导出 `zweq_wechat_errors_total{class="…"}`（`/metrics`）。
+- **外呼失败的 HTTP 语义**：微信不可达/超时 → **503 + `Retry-After: 1`**（可重试）；微信 errcode≠0 / 响应解码失败 → **502**（此前 20 处 catch 全部折叠成 400「微信接口调用失败」）。覆盖 message / menu / member / material 的 20 个 outbound catch 与 15 个 handler 分支（`wechat_log.statusForLastFailure()`）。
+- **`ZWEQ_WECHAT_API_BASE`**（默认官方地址）：启动时安装 zwechat URI 重写器，把 `api.weixin.qq.com` 指到本机 mock（测试/故障注入用）。
+- **`python3 scripts/chaos_test.py --mode wechat`**：本机 mock 微信 API，注入 断连 → 503 + Retry-After、errcode 45009 → 502、坏 JSON → 502、恢复 → 200；断言 `zweq_wechat_errors_total{class=transport|api|decode}` +2/+1/+1、`bug` 不涨、日志分类齐全。
+- 单测 +4（`wechat_outbound_test`）：classify → FailureClass / HTTP 状态映射、URI 重写、`ConnectTimeout` 传输失败 → 503、坏 JSON → decode 502。
+
+### Changed
+- `docs/OBSERVABILITY.md` 增 `zweq_wechat_errors_total` 行；`docs/CONFIGURATION.md` / `README.md` 增 `ZWEQ_WECHAT_API_BASE`；`docs/TESTING.md` 增 `--mode wechat` 混沌行（220 → 224 单测）；`docs/LOAD_BASELINE.md` 盲点更新。
+- 版本 0.8.10 → **0.8.11**。
+
 ## [0.8.10] - 2026-12-24
 
 ### Added

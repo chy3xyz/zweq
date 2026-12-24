@@ -16,6 +16,7 @@ All settings are environment variables with the `ZWEQ_` prefix
 | `ZWEQ_CORS_ORIGINS` | `*` | Comma-separated allow-list (`*` dev only) |
 | `ZWEQ_SMTP_*` | _(empty)_ | SMTP for verification / reset mail (console sink in dev) |
 | `ZWEQ_UPLOAD_DIR` | `uploads` | Local uploads directory |
+| `ZWEQ_WECHAT_API_BASE` | `https://api.weixin.qq.com` | WeChat API base URL; set to a local mock (e.g. `http://127.0.0.1:9000`) for `--mode wechat` chaos / fault-injection tests |
 | `ZWEQ_AI_KEY_SECRET` | _(empty)_ | Master key encrypting stored AI provider keys |
 | `ZWEQ_AI_DAILY_RUN_LIMIT` | `100` | Rolling 24h agent runs per user |
 | `ZWEQ_AUDIT_RETENTION_DAYS` | `90` | Audit-log retention window |

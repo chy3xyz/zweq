@@ -13,6 +13,7 @@ const member = @import("common.zig").member;
 const setting = @import("common.zig").setting;
 const message = @import("common.zig").message;
 const openMemory = @import("common.zig").openMemory;
+const wechat_log = @import("../services_wechat_log.zig");
 
 const APPID = "wx1";
 const SECRET = "s";
@@ -211,4 +212,83 @@ test "message: getDatacube 白名单/日期校验在前，成功时透传原始 
     defer allocator.free(body);
     try std.testing.expect(std.mem.indexOf(u8, body, "\"new_user\":3") != null);
     try std.testing.expectEqual(@as(usize, 1), countUri(&mt, DATACUBE_URL));
+}
+
+test "wechat_log: classify → FailureClass 与 HTTP 状态映射（transport→503，其余→502）" {
+    try std.testing.expectEqual(wechat_log.FailureClass.transport, wechat_log.classify(error.ConnectTimeout, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.transport, wechat_log.classify(error.ReadTimeout, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.transport, wechat_log.classify(error.ConnectionRefused, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.http_status, wechat_log.classify(error.HttpStatusNotOk, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.decode, wechat_log.classify(error.UnexpectedToken, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.decode, wechat_log.classify(error.MissingField, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.other, wechat_log.classify(error.OutOfMemory, false));
+    try std.testing.expectEqual(wechat_log.FailureClass.api, wechat_log.classify(error.HttpStatusNotOk, true));
+
+    try std.testing.expectEqual(@as(u16, 503), wechat_log.failureStatus(.transport));
+    try std.testing.expectEqual(@as(u16, 502), wechat_log.failureStatus(.api));
+    try std.testing.expectEqual(@as(u16, 502), wechat_log.failureStatus(.http_status));
+    try std.testing.expectEqual(@as(u16, 502), wechat_log.failureStatus(.decode));
+
+    // 计数器按 class 累加；lastFailureClass 反映本线程最近一次失败。
+    const before = wechat_log.failure_totals[wechat_log.classIndex(.transport)].load(.monotonic);
+    wechat_log.logFailure("test.transport", error.ConnectTimeout);
+    try std.testing.expectEqual(wechat_log.FailureClass.transport, wechat_log.lastFailureClass());
+    try std.testing.expectEqual(before + 1, wechat_log.failure_totals[wechat_log.classIndex(.transport)].load(.monotonic));
+    try std.testing.expectEqual(@as(u16, 503), wechat_log.statusForLastFailure());
+
+    const api_before = wechat_log.failure_totals[wechat_log.classIndex(.api)].load(.monotonic);
+    wechat_log.logErrcode("test.api", 45009, "api freq out of limit");
+    try std.testing.expectEqual(wechat_log.FailureClass.api, wechat_log.lastFailureClass());
+    try std.testing.expectEqual(api_before + 1, wechat_log.failure_totals[wechat_log.classIndex(.api)].load(.monotonic));
+    try std.testing.expectEqual(@as(u16, 502), wechat_log.statusForLastFailure());
+}
+
+test "wechat_log: installUriModifier 把 api.weixin.qq.com 重写到测试 base（其他域名不动）" {
+    defer wechat_log.installUriModifier("https://api.weixin.qq.com");
+    wechat_log.installUriModifier("http://127.0.0.1:9/");
+    const mod = zwechat.util.http.uri_modifier orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("http://127.0.0.1:9/cgi-bin/token?x=1", mod("https://api.weixin.qq.com/cgi-bin/token?x=1"));
+    try std.testing.expectEqualStrings("https://example.com/path", mod("https://example.com/path"));
+    wechat_log.installUriModifier("https://api.weixin.qq.com");
+    try std.testing.expect(zwechat.util.http.uri_modifier == null);
+}
+
+test "message: 传输层失败（ConnectTimeout）→ classify transport → statusForLastFailure 503" {
+    const allocator = std.testing.allocator;
+    var fx = try setup(allocator);
+    defer fx.deinit(allocator);
+
+    const FailTransport = struct {
+        fn dispatch(_: *anyopaque, _: std.mem.Allocator, _: []const u8, _: std.http.Method, _: []const u8, _: ?[]const u8) anyerror![]u8 {
+            return error.ConnectTimeout;
+        }
+    };
+    const client = zwechat.util.http.getDefaultClient(allocator);
+    var dummy: u8 = 0;
+    client.setTransport(FailTransport.dispatch, &dummy);
+    defer client.setTransport(null, null);
+
+    const data = [_]message.service.TemplateDataItem{.{ .key = "first", .value = "x", .color = "" }};
+    try std.testing.expectError(error.WechatApiError, fx.svc.sendTemplate(fx.account_id, "o_openid_1", "TPL_ID_1", &data));
+    try std.testing.expectEqual(wechat_log.FailureClass.transport, wechat_log.lastFailureClass());
+    try std.testing.expectEqual(@as(u16, 503), wechat_log.statusForLastFailure());
+}
+
+test "message: 响应解码失败（非 JSON）→ classify decode → 502" {
+    const allocator = std.testing.allocator;
+    var fx = try setup(allocator);
+    defer fx.deinit(allocator);
+
+    var mt = zwechat.util.http.MockTransport.init(allocator);
+    defer mt.deinit();
+    try mt.addRoute(TOKEN_URL, .{ .body = TOKEN_BODY });
+    try mt.addRoute(TEMPLATE_URL, .{ .body = "not-json-at-all" });
+    const client = zwechat.util.http.getDefaultClient(allocator);
+    client.setTransport(zwechat.util.http.MockTransport.dispatch, &mt);
+    defer client.setTransport(null, null);
+
+    const data = [_]message.service.TemplateDataItem{.{ .key = "first", .value = "x", .color = "" }};
+    try std.testing.expectError(error.WechatApiError, fx.svc.sendTemplate(fx.account_id, "o_openid_1", "TPL_ID_1", &data));
+    try std.testing.expectEqual(wechat_log.FailureClass.decode, wechat_log.lastFailureClass());
+    try std.testing.expectEqual(@as(u16, 502), wechat_log.statusForLastFailure());
 }

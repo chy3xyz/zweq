@@ -24,10 +24,15 @@
   --mode disk    上传磁盘不可写：跑基线 200 → chmod 0555 上传目录 → 上传应 503 + Retry-After、
                  不记入 DB bug 分类、zweq_storage_errors_total{op="upload"} 增长、日志有存储写入失败；
                  恢复 0755 后上传自愈 200；停机无泄漏。
+  --mode wechat  微信外呼故障：ZWEQ_WECHAT_API_BASE 把 api.weixin.qq.com 重写到本机 mock →
+                 停掉 mock（连接被拒）应 503 + Retry-After；errcode 45009 应 502；坏 JSON 应 502；
+                 zweq_wechat_errors_total{class=transport|api|decode} 增长；bug 不涨；恢复 ok 后 200。
 
 用法：
   python3 scripts/chaos_test.py --mode pool
   python3 scripts/chaos_test.py --mode redis
+  python3 scripts/chaos_test.py --mode disk
+  python3 scripts/chaos_test.py --mode wechat
   ZWEQ_CHAOS_PG_CONNINFO="host=127.0.0.1 port=5432 dbname=zweq_e2e" python3 scripts/chaos_test.py --mode pg
 """
 
@@ -36,6 +41,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import http.client
+import json
+import http.server
 import os
 import re
 import shutil
@@ -118,6 +125,90 @@ def get(port: int, path: str, token: str | None = None) -> tuple[int, dict[str, 
 def metric_total(base: str, name: str) -> float:
     return lt.scrape_metrics(base).get(name, 0.0)
 
+
+def post_json_full(port: int, path: str, token: str, body: str, method: str = "POST") -> tuple[int, dict[str, str], str]:
+    """JSON 请求 → (status, lowercase headers, body text)。"""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request(method, path, body=body, headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + token})
+    resp = c.getresponse()
+    st = resp.status
+    hd = {k.lower(): v for k, v in resp.getheaders()}
+    text = resp.read().decode(errors="replace")
+    c.close()
+    return st, hd, text
+
+
+class WechatMock:
+    """--mode wechat 用的本机假微信 API（ZWEQ_WECHAT_API_BASE 把 api.weixin.qq.com 重写到这里）。
+
+    mode: ok → errcode 0；api_error → errcode 45009；bad_json → 非 JSON。
+    stop() 关掉监听 → 下一次请求连接被拒（传输层故障）。
+    """
+
+    def __init__(self) -> None:
+        self.mode = "ok"
+        self.token_calls = 0
+        self.template_calls = 0
+        self.port = 0
+        self._server = None
+        self._thread = None
+
+    def start(self, port: int = 0) -> int:
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_a) -> None:
+                pass
+
+            def _send(self, body: bytes) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                if self.path.startswith("/cgi-bin/token"):
+                    outer.token_calls += 1
+                    self._send(b'{"access_token":"CHAOS_TOKEN","expires_in":7200}')
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0") or 0)
+                self.rfile.read(n)
+                if self.path.startswith("/cgi-bin/message/template/send"):
+                    outer.template_calls += 1
+                    if outer.mode == "api_error":
+                        self._send(b'{"errcode":45009,"errmsg":"api freq out of limit"}')
+                    elif outer.mode == "bad_json":
+                        self._send(b"not-json-at-all")
+                    else:
+                        self._send(b'{"errcode":0,"errmsg":"ok","msgid":1}')
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+        class Server(http.server.ThreadingHTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self._server = Server(("127.0.0.1", port), Handler)
+        self.port = self._server.server_address[1]
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        return self.port
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+            self._thread = None
+
+
 SHOP_PATH = "/api/v1/shop/categories"
 
 
@@ -188,7 +279,7 @@ def stop_proc(proc: subprocess.Popen | None) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="zweq 混沌门禁")
-    ap.add_argument("--mode", choices=["pool", "pg", "redis", "disk"], default="pool")
+    ap.add_argument("--mode", choices=["pool", "pg", "redis", "disk", "wechat"], default="pool")
     ap.add_argument("--port", type=int, default=8493)
     ap.add_argument("--conc", type=int, default=4, help="混沌期间的并发（Debug 构建别开太大）")
     ap.add_argument("--seconds", type=float, default=6.0)
@@ -233,6 +324,7 @@ def main() -> int:
     redis_proc: subprocess.Popen | None = None
     redis_port = 0
     upload_dir = ""
+    wx: WechatMock | None = None
 
     if args.mode == "pg":
         reset_pg(pg_conninfo)
@@ -263,6 +355,12 @@ def main() -> int:
         env["ZWEQ_SQLITE_PATH"] = db
         env["ZWEQ_UPLOAD_DIR"] = upload_dir
         log(f"== chaos mode: upload disk unwritable (sqlite {db}, uploads {upload_dir}) ==")
+    elif args.mode == "wechat":
+        wx = WechatMock()
+        wx_port = wx.start()
+        env["ZWEQ_SQLITE_PATH"] = db
+        env["ZWEQ_WECHAT_API_BASE"] = f"http://127.0.0.1:{wx_port}"
+        log(f"== chaos mode: wechat outbound failure (sqlite {db}, mock 127.0.0.1:{wx_port}) ==")
     else:
         env["ZWEQ_SQLITE_PATH"] = db
         # 池饥饿：1 条连接 + 1ms 等待上限（0 在 zent 里是「无上限」，别用）。
@@ -432,6 +530,90 @@ def main() -> int:
                 failures.append(f"恢复可写后上传仍失败：{dict(ok_up)}")
             else:
                 log("   3/3 恢复为 200")
+        elif args.mode == "wechat":
+            bug_before = metric_total(base, 'zweq_db_errors_total{class="bug"}')
+            st, _hd, payload = post_json_full(args.port, "/api/v1/accounts", token,
+                                               '{"name":"chaos-wechat","kind":"wechat"}')
+            try:
+                acct = (json.loads(payload).get("data") or {}).get("id")
+            except Exception:
+                acct = None
+            if st != 200 or not acct:
+                failures.append(f"创建 wechat 账号失败：{st} {payload[:200]}")
+            else:
+                st, _hd, payload = post_json_full(
+                    args.port, f"/api/v1/accounts/{acct}/wechat", token,
+                    '{"appid":"wx_chaos","token":"chaos_wx_token","secret":"chaos_secret",' +
+                    '"encoding_aes_key":"","verified":false}', method="PUT")
+                if st != 200:
+                    failures.append(f"保存 wechat 配置失败：{st} {payload[:200]}")
+
+            tpl_body = ('{"account_id":%s,"openid":"o_chaos","template_id":"TPL_CHAOS",'
+                        '"data":[{"key":"first","value":"x","color":""}]}') % acct
+            tpl_path = "/api/v1/messages/template"
+
+            def send_tpl() -> tuple[int, dict[str, str], str]:
+                return post_json_full(args.port, tpl_path, token, tpl_body)
+
+            classes = ("transport", "http_status", "decode", "api", "other")
+            before = {c: metric_total(base, f'zweq_wechat_errors_total{{class="{c}"}}') for c in classes}
+
+            log("== phase 1: 基线（mock 微信 API ok）==")
+            st1, _hd1, p1 = send_tpl()
+            if st1 != 200:
+                failures.append(f"基线 messages/template 不是 200（{st1} {p1[:200]}）")
+            log(f"   template={st1}")
+
+            log("== phase 2: 注入故障：停掉 mock 微信 API（连接被拒）==")
+            wx.stop()
+            st2, hd2, p2 = send_tpl()
+            st3, _hd3, _p3 = send_tpl()
+            log(f"   template(transport)={st2}/{st3}  Retry-After={hd2.get('retry-after')!r}")
+            if st2 != 503 or st3 != 503:
+                failures.append(f"微信不可达时发送模板应回 503（可重试），实际 {st2}/{st3} {p2[:200]}")
+            elif hd2.get("retry-after") != "1":
+                failures.append(f"503 缺 Retry-After: 1（实际 {hd2.get('retry-after')!r}）")
+
+            log("== phase 3: 注入故障：mock 返回微信 errcode 45009（业务错误）==")
+            wx.start(wx.port)
+            wx.mode = "api_error"
+            st4, _hd4, p4 = send_tpl()
+            log(f"   template(api_error)={st4}")
+            if st4 != 502:
+                failures.append(f"微信 errcode 业务错误应回 502，实际 {st4} {p4[:200]}")
+
+            log("== phase 4: 注入故障：mock 返回非 JSON（解码失败）==")
+            wx.mode = "bad_json"
+            st5, _hd5, p5 = send_tpl()
+            log(f"   template(bad_json)={st5}")
+            if st5 != 502:
+                failures.append(f"微信响应解码失败应回 502，实际 {st5} {p5[:200]}")
+
+            log("== phase 5: 恢复（mock 回到 ok）==")
+            wx.mode = "ok"
+            st6, _hd6, p6 = send_tpl()
+            if st6 != 200:
+                failures.append(f"mock 恢复 ok 后未自愈：{st6} {p6[:200]}")
+            else:
+                log("   恢复 200")
+
+            after = {c: metric_total(base, f'zweq_wechat_errors_total{{class="{c}"}}') for c in classes}
+            log("   wechat_errors: " + ", ".join(f"{c} +{after[c] - before[c]:.0f}" for c in classes))
+            if after["transport"] - before["transport"] < 2:
+                failures.append(f"transport 分类计数增长不足：+{after['transport'] - before['transport']:.0f}")
+            if after["api"] - before["api"] < 1:
+                failures.append(f"api 分类计数增长不足：+{after['api'] - before['api']:.0f}")
+            if after["decode"] - before["decode"] < 1:
+                failures.append(f"decode 分类计数增长不足：+{after['decode'] - before['decode']:.0f}")
+            bug_after = metric_total(base, 'zweq_db_errors_total{class="bug"}')
+            if bug_after > bug_before:
+                failures.append(f"微信外呼故障被记入 DB bug 分类（{bug_before} -> {bug_after}）")
+            time.sleep(0.2)
+            logf.flush()
+            text = open(log_file, "r", errors="replace").read()
+            for needle in ("class=transport", "class=api", "class=decode"):
+                if needle not in text:
+                    failures.append(f"日志缺少 wechat 失败分类 {needle}")
         else:
             bug_before = metric_total(base, 'zweq_db_errors_total{class="bug"}')
             log("== phase 1: 基线负载 ==")
@@ -517,6 +699,8 @@ def main() -> int:
         if re.search(r"panic", text, re.I):
             failures.append("停机日志出现 panic")
         stop_proc(redis_proc)
+        if wx is not None:
+            wx.stop()
         if upload_dir:
             try:
                 os.chmod(upload_dir, 0o755)
@@ -533,6 +717,8 @@ def main() -> int:
         log("CHAOS OK — Redis 故障期 fail-open 放行 200 / fail-closed 429，无 5xx，bug 不涨，日志有降级告警，重启后自愈，停机无泄漏；不可达启动 fail-fast")
     elif args.mode == "disk":
         log("CHAOS OK — 磁盘不可写时上传 503 + Retry-After（非 500、DB bug 不涨、storage_errors 增长），恢复可写后自愈 200，停机无泄漏")
+    elif args.mode == "wechat":
+        log("CHAOS OK — 微信不可达 503 + Retry-After、errcode/坏 JSON 502、分类计数增长、bug 不涨、恢复 ok 自愈 200、停机无泄漏")
     else:
         log("CHAOS OK — 故障期间无 5xx，503 带 Retry-After，bug 不涨，故障解除后自愈，停机无泄漏")
     return 0
