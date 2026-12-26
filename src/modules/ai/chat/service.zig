@@ -84,10 +84,18 @@ pub fn chatEx(
     const start_metrics = self.currentAgentMetrics();
     const agent_stats_before = start_metrics.toStats();
 
+    // zmodu 0.44.0：显式能力守卫（`zmodu ai audit` 的 ai-unbounded-agent 规则）。
+    // 只允许 allowlist 里的这 5 个内置工具；其余（含未来新增的）默认拒绝。工具的 action
+    // 已准确标注：4 个只读 = .read，zweq_notify_send 只建审批申请 = .propose，均非 execute。
+    var guard = ai.Guard.init(.{
+        .allow = &.{ "zweq_user_search", "zweq_task_stats", "zweq_audit_search", "zweq_tenant_list", "zweq_notify_send" },
+    });
+
     var agent = ai.Agent{
         .provider = &provider,
         .registry = &self.registry,
         .allowlist = &.{ "zweq_user_search", "zweq_task_stats", "zweq_audit_search", "zweq_tenant_list", "zweq_notify_send" },
+        .guard = &guard,
         .tool_timeout_ms = self.cfg.tool_timeout_ms,
         .budget = &budget,
         .metrics = start_metrics,

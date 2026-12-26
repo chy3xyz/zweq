@@ -62,7 +62,7 @@ jobs:
       - name: Module dependencies lint (declared vs real imports)
         run: zig build lint-deps
 
-      - name: zmodu audit + harden + deadcode + doctor + verify (modulith 体检：audit 0 baseline / harden 0 blocking 0 advisory / deadcode 0 / doctor 0 findings / verify pass)
+      - name: zmodu audit + harden + deadcode + doctor + verify + ai audit (modulith 体检：audit 0 baseline / harden 0 blocking 0 advisory / deadcode 0 / doctor 0 findings / verify pass / ai audit 0 blocking)
         # 从固定 tag 构建 zmodu CLI（与 build.zig.zon pin 同版本）；audit PASS 由 .zmodu/audit-baseline.json 保护（新违规 exit 1），
         # harden 只按 blocking 计（当前 blocking 0 / advisory 0：filter 已采纳 smp_allocator + productionProfile），
         # deadcode 0（2026-12-23 清理 811 条未使用声明后接入，新增即 exit 1）。
@@ -77,6 +77,8 @@ jobs:
           /tmp/zmodu-src/zig-out/bin/zmodu doctor . --max-deps 13 --json | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True and not d.get("findings") else 1)'
           /tmp/zmodu-src/zig-out/bin/zmodu deadcode .
           /tmp/zmodu-src/zig-out/bin/zmodu verify . --json | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("pass") is True else 1)'
+          # zmodu 0.44.0 新增：ai-unbounded-agent（Agent 必须接 Guard）等 7 项 FDE 静态扫描；blocking 即 exit 1。
+          /tmp/zmodu-src/zig-out/bin/zmodu ai audit .
 
       - name: Builtin App invariants (registry ↔ route catalog)
         run: python3 scripts/check_builtin_apps.py

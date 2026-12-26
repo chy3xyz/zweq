@@ -48,6 +48,7 @@
 | zmodu doctor | `zmodu doctor . --max-deps 13 --json`（同上，CI 跑） | 模块图 runtime 体检：**findings 0**（`ok=true`）；`--max-deps 13` 与 `.zmodu/rules.json` 对齐；`allowed_dependencies` 白名单校验（依赖不在 allowed → `dependency_not_allowed`，`ok=false`；32 个有依赖的 module 已加）；events 现在看到 `HostEvent: 1 acquisition / 1 subscribe / 1 publish`（bus 取得点在模块内） |
 | zmodu deadcode | `zmodu deadcode .`（同上，CI 跑） | 未使用声明：当前 **0**（2026-12-23 清理 811 条：tests 489 / apps 246 / modules+顶层 75 / cloud 1）；新增未使用声明 → exit 1 |
 | zmodu verify | `zmodu verify . --json`（同上，CI 跑） | 模块完整性 / import 解析 / 编译三项；v0.44.0 即使 `summary: FAIL` 退出码仍为 0，CI 以 `--json` 的 `pass is True` 判定（缺字段/解析失败也 exit 1） |
+| zmodu ai audit | `zmodu ai audit .`（同上，CI 跑；zmodu 0.44.0 新增） | FDE 静态扫描：`ai-unbounded-agent`（`ai.Agent` 必须带 `Guard`）、`ai-enforce-without-approval`、connector SSRF 白名单、`allow_private_ips` 等；当前 **0 blocking / 0 warning** —— `chatEx` 的 Agent 已接 `ai.Guard`（只允许 5 个内置工具；4 只读工具标 `.read`、`zweq_notify_send` 标 `.propose`） |
 | 权限码目录 | `python3 scripts/check_permission_catalog.py`（CI 跑） | `permission = "..."` 路由权限码 ↔ `permission/catalog/catalog.zig`：重复码 / 未知码 exit 1；未引用码仅 NOTE（当前 54 catalog / 53 referenced，`apps:use` 由 `permissionMatches` 使用） |
 | 文档旧路径 | `python3 scripts/check_docs_paths.py`（CI 跑） | 活跃文档/脚手架脚本中的扁平化前旧路径（如 `src/apps/shared/...`）；历史文档（`MODULITH.md` / `APP_PLATFORM.md` / `CHANGELOG.md`）有意保留旧路径，不扫描 |
 

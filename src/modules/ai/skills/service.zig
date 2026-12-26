@@ -17,6 +17,7 @@ pub fn registerSkills(self: *AiService) !void {
     const tools = [_]ai.Tool{
         .{
             .name = "zweq_user_search",
+            .action = .read,
             .description = "按关键词搜索平台用户,返回 ID/姓名/邮箱/角色/租户",
             .parameters = &.{
                 .{ .name = "keyword", .type = .string, .description = "姓名或邮箱关键词", .required = true },
@@ -26,6 +27,7 @@ pub fn registerSkills(self: *AiService) !void {
         },
         .{
             .name = "zweq_task_stats",
+            .action = .read,
             .description = "获取后台任务队列统计(pending/claimed/done/failed/canceled)",
             .parameters = &.{},
             .required_permission = PERM_ADMIN,
@@ -33,6 +35,7 @@ pub fn registerSkills(self: *AiService) !void {
         },
         .{
             .name = "zweq_audit_search",
+            .action = .read,
             .description = "按操作类型/关键词检索审计日志(最近 limit 条)",
             .parameters = &.{
                 .{ .name = "action", .type = .string, .description = "操作类型前缀,如 user.", .required = false },
@@ -44,6 +47,7 @@ pub fn registerSkills(self: *AiService) !void {
         },
         .{
             .name = "zweq_tenant_list",
+            .action = .read,
             .description = "列出全部租户(ID/名称/状态)",
             .parameters = &.{},
             .required_permission = PERM_ADMIN,
@@ -51,6 +55,7 @@ pub fn registerSkills(self: *AiService) !void {
         },
         .{
             .name = "zweq_notify_send",
+            .action = .propose,
             .description = "向指定用户发送站内通知(需管理员审批)",
             .parameters = &.{
                 .{ .name = "user_id", .type = .number, .description = "目标用户 ID", .required = true },
