@@ -16,7 +16,7 @@ pub const info = zigmodu.api.Module{
     .allowed_dependencies = &.{ "audit", "coupon", "distribution", "member", "member_card", "payment", "setting", "user" },
     // 事件契约（声明性）：支付成功后 trade/order/service 向注入的 TypedEventBus(OrderPaidEvent) 发布；
     // 该 bus 由 composition root（wiring_services.zig）创建/订阅，不是 app.eventBus 站点，
-    // zmodu 0.43.22 的 event-undeclared 扫描不覆盖；此处声明为契约文档（未来迁移到 app.eventBus 即受校验）。
+    // zmodu 0.44.0 的 event-undeclared 扫描仍只按 eventBus(...) 站点归属、不覆盖；此处声明为契约文档（未来迁移到 app.eventBus 即受校验）。
     .publishes = &.{"OrderPaidEvent"},
     .is_internal = false,
     // zmodu 0.43.21：trade/ 是聚合（组合）目录，只能组合各子域的公开面。

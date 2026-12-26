@@ -1,22 +1,22 @@
 .{
     .name = .zweq,
-    .version = "0.8.11",
+    .version = "0.8.12",
     .fingerprint = 0x4bf03f79cab14bd4,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zent = .{
-            .url = "git+https://github.com/chy3xyz/zent?ref=v0.99.5#a283c74dcf5bf8951cb67fa13f39511bcdeda8dd",
-            .hash = "zent-0.99.5-oiur-5quNQB5qzGy5RBCZjYi8RZA6REcT9KJOMq5M5mY",
+            .url = "git+https://github.com/chy3xyz/zent?ref=v1.0.0#7efb6c60e8fcca282fd85afe4984e2eca5e7285b",
+            .hash = "zent-1.0.0-oiur-7t4RQDdksAuxV-44P9imVyifXc5cXqjUmdrFQc1",
         },
         .zwechat = .{
-            .url = "git+https://github.com/chy3xyz/zwechat?ref=v0.9.4#f6b497d0f21c974d3e6ac54e8b2f4b9961ab75a2",
-            .hash = "zwechat-0.9.4-C1V2ZE_TOgChv5Cs3cbqJeeOpNoqvAUbScl4fKfIAApz",
+            .url = "git+https://github.com/chy3xyz/zwechat?ref=v0.10.1#824aa34b9aa4c38f454d2114fd59d5bca69f0bc7",
+            .hash = "zwechat-0.10.1-C1V2ZBBQPAD2QLOFp8Z6lrh9hZA_Mm3lnK6LeWKb5doi",
         },
-        // zmodu v0.43.20：modulith 子域边界（Module.domains / allowed_dependencies / modulith.verify）。
+        // zmodu v0.44.0：modulith 子域边界（Module.domains / allowed_dependencies / modulith.verify）。
         // tag + 提交 SHA 钉死（`python3 scripts/check_deps_pins.py` 核对）。
         .zmodu = .{
-            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.43.22#08443b5d3653ab6555e82cc397fec059e3141ad9",
-            .hash = "zmodu-0.43.22-gBUSK5KZvABYu1h5Zxamd0590-CBtQbkI81t5xEz8c_I",
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.44.0#27396c930a877f4713cde0906f5f84d14ca4fdf1",
+            .hash = "zmodu-0.44.0-gBUSKwuR1gCJRntAaGZW2OC0E3ifEf1XLD1eQFj1lBiB",
         },
     },
     .paths = .{

@@ -67,10 +67,10 @@ jobs:
         # harden 只按 blocking 计（当前 blocking 0 / advisory 0：filter 已采纳 smp_allocator + productionProfile），
         # deadcode 0（2026-12-23 清理 811 条未使用声明后接入，新增即 exit 1）。
         # doctor 用 --max-deps 13（与 .zmodu/rules.json 的 max_deps 一致）并以 --json 断言 ok==true 且 findings 为空（含 advisory）。
-        # verify 覆盖 module_integrity / import resolution / compile 三项；v0.43.22 的 verify 即使 FAIL 退出码也是 0，
+        # verify 覆盖 module_integrity / import resolution / compile 三项；v0.44.0 的 verify 即使 FAIL 退出码也是 0，
         # 因此用 --json 的 pass 布尔判定（json 解析失败/缺字段同样 exit 1），任一项失败即红。
         run: |
-          git clone --quiet --depth 1 --branch v0.43.22 https://github.com/chy3xyz/zmodu.git /tmp/zmodu-src
+          git clone --quiet --depth 1 --branch v0.44.0 https://github.com/chy3xyz/zmodu.git /tmp/zmodu-src
           (cd /tmp/zmodu-src && zig build zmodu)
           /tmp/zmodu-src/zig-out/bin/zmodu audit .
           /tmp/zmodu-src/zig-out/bin/zmodu harden .

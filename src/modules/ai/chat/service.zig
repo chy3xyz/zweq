@@ -68,10 +68,13 @@ pub fn chatEx(
     };
 
     var budget = ai.Budget.init(4000);
+    // zmodu 0.44.0：ai.Agent.run 对「非 null 且 <= 0」的 user_id/tenant_id 返回
+    // UserRequired/TenantRequired（此前 0 当「无身份」用）。微信自动回复没有登录用户
+    // （user_id=0）→ 必须显式传 null，保持旧的无身份语义。
     var skill_ctx = ai.SkillContext{
         .allocator = allocator,
-        .tenant_id = tenant_id,
-        .user_id = user_id,
+        .tenant_id = if (tenant_id > 0) tenant_id else null,
+        .user_id = if (user_id > 0) user_id else null,
         .run_id = try std.fmt.allocPrint(allocator, "{d}", .{session_id}),
         .userdata = &self.refs,
         .permissions = permissions,

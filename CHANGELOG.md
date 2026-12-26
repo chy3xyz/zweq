@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.12] - 2026-12-26
+
+### Changed
+- **依赖升级**（tag + SHA 钉死；`zweq-cloud/build.zig.zon` 同步）：`zmodu` v0.43.22 → **v0.44.0**；`zent` v0.99.5 → **v1.0.0**（round-4 57 个 bug 修复 + 0.99.6/0.99.7 的安全修复）；`zwechat` v0.9.4 → **v0.10.1**（签名恒时比较、回调防重放、支付证书时效、oauth UAF 等修复）。
+- **zmodu 0.44.0 适配 1**：`ai.Agent.run` 对「非 null 且 <= 0」的 `user_id`/`tenant_id` 返回 `UserRequired`/`TenantRequired` → `chatEx` 把 `<= 0` 的 id 归一为 `null`（微信自动回复 `user_id=0` 的无身份语义保持不变；此前会 `agent run failed ... UserRequired` 并跳过 4s 超时回退）。
+- **zmodu 0.44.0 适配 2**：用上 `domainFilePublic` 多接口修复——`app_platform/kernel` 的 5 个按消费者切片接口撤销，改回 4 个按文件粒度接口（`kernel.service` / `kernel.manifest` / `kernel.api_dto` / `kernel.market_dto`），5 个 API 域的 `allowed` 各列多个接口；`permission/rbac` 的 `rbac.service` 不变。
+- CI `build-test` 的 zmodu clone tag → **v0.44.0**；`docs/TESTING.md` / `docs/MODULITH.md` 同步（verify 仍以 `--json` 的 `pass is True` 判定，0.44.0 亦然）。
+- 版本 0.8.11 → **0.8.12**。
+
+### Verified
+- `zig build test` **224/224**；`zmodu v0.44.0` CLI：audit PASS（baseline 0）、doctor ok（findings 0）、verify pass、harden blocking 0、deadcode 0；e2e 全过；chaos `--mode pool` / `--mode wechat` 通过；`check_db_error_mapping.sh` 通过；`zweq-cloud` build+test 通过。
+
 ## [0.8.11] - 2026-12-24
 
 ### Added

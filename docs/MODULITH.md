@@ -1,6 +1,6 @@
 # Modulith 边界指南（模块 → 子域 → 公开面）
 
-> **zmodu 0.43.21+**（当前 pin v0.43.22）原生支持子域边界 + 聚合目录（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains` / `info.aggregate`。
+> **zmodu 0.43.21+**（当前 pin v0.44.0）原生支持子域边界 + 聚合目录（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains` / `info.aggregate`。
 > 本仓：34 个子域 / 8 个 module（shop 9、app_platform 6、app_runtime 4、app_bff 2、ai 5、payment 3、cloud 2、permission 3）；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删。候选已清空（§8）。
 > 相关：[ARCHITECTURE.md](ARCHITECTURE.md)、[APP_PLATFORM.md](APP_PLATFORM.md) `48、[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（原始提案）。
 
@@ -195,9 +195,9 @@ zmodu 0.43.21 两个变化：① 新 `Module.aggregate`（组合目录）；② 
 | 能力 | 采用情况 | 效果 / 证据 |
 | --- | --- | --- |
 | `allowed_dependencies` | **采用**：32/33 个有依赖的 module 全部加上（`audit` 无依赖 → 默认空 = 不收紧）；内容与 `.dependencies` 一致 | 依赖面白名单锁：`zmodu doctor` / 启动 `ModuleValidator` / comptime graph 对「依赖不在 allowed 里」报 `dependency_not_allowed`。负向验证：临时把 `account.allowed_dependencies` 去掉 `"user"` → doctor `ok=false`、findings `dependency_not_allowed account→user`（已还原）。新增依赖必须两处同时改（显式评审）；doctor 当前 findings 0 |
-| `interfaces`（`NamedInterface`） | **采用（子域级）**：`app_platform/kernel` 5 个按消费者最小面切片的接口——`kernel.apps_surface`={service,manifest,api_dto}、`kernel.market_surface`={manifest,market_dto}、`kernel.plans_surface`={service,api_dto}、`kernel.orders_surface`={service}、`kernel.modules_surface`={manifest}；5 个 API 域的 `allowed` 从 `"kernel"` 改为对应接口。`permission/rbac` 增 `rbac.service`={service.zig}，`seed` 的 `allowed` 从 `"rbac"` 改为 `"rbac.service"` | 跨域可 import 面从「整域 public」收窄到「列名文件」：orders 只能 import `kernel/service.zig`、modules 只能 `kernel/manifest.zig`、seed 只能 `rbac/service.zig`（`api.zig`/`model.zig` 不可见）。⚠ zmodu 0.43.22 的 `domainFilePublic` 命中首个 `allowed` 接口即返回（不再看后续接口）→ 每条 edge 只放 1 个接口（按消费者切片）；上游修复后可再拆细 |
+| `interfaces`（`NamedInterface`） | **采用（子域级，0.44.0 后按文件粒度）**：`app_platform/kernel` 4 个接口——`kernel.service`={service.zig}、`kernel.manifest`={manifest.zig}、`kernel.api_dto`={api_dto.zig}、`kernel.market_dto`={market_dto.zig}；5 个 API 域 `allowed` 各列多个接口（apps→service+manifest+api_dto；market→manifest+market_dto；plans→service+api_dto；orders→service；modules→manifest）。`permission/rbac` 增 `rbac.service`={service.zig}，`seed` 的 `allowed` 改为 `{"rbac.service","catalog"}` | `zmodu.modulith.verify` + doctor 的 domain 边界 0 findings（`zig build test` 的 modulith 测试硬断言 subdomain findings=0）。**zmodu 0.44.0 修复了 `domainFilePublic` 命中首个 allowed 接口即 return 的 bug** → 之前被迫的「每条 edge 只放 1 个按消费者切片接口」的 workaround 已撤销，多条接口 allowed 真正全部生效 |
 | `publishes` / `listens` | **采用**：`app_platform` 声明 `.publishes = &.{"HostEvent"}` / `.listens = &.{"HostEvent"}`；bus 取得点从 `main.zig` 移入 `app_platform/kernel/event_hub.zig::acquireBus(&app)`（main 调用它） | `zmodu.modulith.verify` 的 `event-undeclared` 检查真正生效（此前 `eventBus(` 在 composition root，声明无法被归属校验）。负向验证：临时删 `.listens` → `zig build test` 的 modulith 测试失败（exit 1，已还原）。doctor events：`HostEvent: 1 acquisition(s), 1 subscribe site(s), 1 publish site(s)` |
-| `publishes`（声明性） | `shop` 声明 `.publishes = &.{"OrderPaidEvent"}`：`OrderPaidEvent` 走 composition root 的 `TypedEventBus`（`wiring_services.zig` 创建/订阅，`trade/order/service.zig` 发布；非 `app.eventBus` 站点，zmodu 0.43.22 的 event 扫描不覆盖）；无模块级 `listens`（订阅者在 composition root） | 契约文档 + 未来迁移 `app.eventBus` 即自动受校验；当前不产生 finding |
+| `publishes`（声明性） | `shop` 声明 `.publishes = &.{"OrderPaidEvent"}`：`OrderPaidEvent` 走 composition root 的 `TypedEventBus`（`wiring_services.zig` 创建/订阅，`trade/order/service.zig` 发布；非 `app.eventBus` 站点，zmodu 0.44.0 的 event 扫描仍只按 `eventBus(...)` 站点归属、不覆盖）；无模块级 `listens`（订阅者在 composition root） | 契约文档 + 未来迁移 `app.eventBus` 即自动受校验；当前不产生 finding |
 
 ## 11. 参考
 
