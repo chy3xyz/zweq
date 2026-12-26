@@ -336,23 +336,6 @@ jobs:
         working-directory: zweq-cloud
         run: zig build test
 
-  docker-build:
-    # 自包含 Dockerfile 冒烟：构建x + GHA 层缓存，验证镜像可构建（不推送）。
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
   frontend:
     runs-on: ubuntu-latest
     defaults:

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **zmodu 0.44.0 适配 2**：用上 `domainFilePublic` 多接口修复——`app_platform/kernel` 的 5 个按消费者切片接口撤销，改回 4 个按文件粒度接口（`kernel.service` / `kernel.manifest` / `kernel.api_dto` / `kernel.market_dto`），5 个 API 域的 `allowed` 各列多个接口；`permission/rbac` 的 `rbac.service` 不变。
 - **zmodu 0.44.0 适配 3（新 `zmodu ai audit` 门禁）**：`ai.Agent` 接上显式能力守卫 `ai.Guard`（只允许 5 个内置工具；`zweq_user_search`/`zweq_task_stats`/`zweq_audit_search`/`zweq_tenant_list` 标 `.action = .read`，`zweq_notify_send` 标 `.action = .propose`——它只建审批申请）→ `zmodu ai audit .` **0 blocking / 0 warning**（此前 `ai-unbounded-agent` blocking），并接入 CI 的 zmodu 步骤。
 - CI `build-test` 的 zmodu clone tag → **v0.44.0**；`docs/TESTING.md` / `docs/MODULITH.md` 同步（verify 仍以 `--json` 的 `pass is True` 判定，0.44.0 亦然）。
+- **CI 移除 `docker-build` job**（不再做镜像构建门禁；Dockerfile 仍保留供部署）。
 - 版本 0.8.11 → **0.8.12**。
 
 ### Verified
