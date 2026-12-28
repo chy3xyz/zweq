@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added — 用户凭证版本缓存（每认证请求再省 1 次 SELECT）
 - **`src/middleware_user_cache.zig`**：per-user 5s TTL 进程内缓存 `{token_version, name}`。`tokenVersionGuard` 命中缓存直接校验 `ver` 并写入 `audit_actor` attr（免 `getUserById`）。
 - 失效：`UserStore.bumpTokenVersion`（改密/踢下线）、`updateProfile`（改名）、`deleteUser`（删号）同步 `invalidate(uid)`；新增 `tests/user_cache_test.zig`（缓存命中 + bump 后立即 401）。wiring 里 `enable(io)` 启用；单测默认 disable 行为不变。
+- **`ZWEQ_USER_CACHE=0`** 开关：关闭缓存（多实例严格吊销 / 压测）；`chaos --mode pool` 用它会令 `/api/v1/users` 命中缓存不触库 → 池饥饿不再产生 503，故该模式显式设 `ZWEQ_USER_CACHE=0`。
 - 版本 0.8.14 → **0.8.15**。
 
 ### Verified

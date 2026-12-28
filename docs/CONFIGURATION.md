@@ -19,6 +19,7 @@ All settings are environment variables with the `ZWEQ_` prefix
 | `ZWEQ_WECHAT_API_BASE` | `https://api.weixin.qq.com` | WeChat API base URL; set to a local mock (e.g. `http://127.0.0.1:9000`) for `--mode wechat` chaos / fault-injection tests |
 | `ZWEQ_REQUEST_LOG` | `false` | Emit per-request structured JSON access line at info level (hot path; off by default since v0.8.13). Without it, `request_id` / `X-Request-Id` still work but no JSON line is printed |
 | `ZWEQ_ACCESS_LOG` | `false` | Enable zigmodu's 4096-entry in-memory ring access logger (per-request mutex + 5 dupes; off by default — no reader in zweq) |
+| `ZWEQ_USER_CACHE` | `true` | 5s TTL per-user cache of `{token_version, name}` for tokenVersionGuard (hit avoids `getUserById`); invalidated synchronously on password change / profile update / delete. Set `0` for strict cross-instance revocation |
 | `ZWEQ_AI_KEY_SECRET` | _(empty)_ | Master key encrypting stored AI provider keys |
 | `ZWEQ_AI_DAILY_RUN_LIMIT` | `100` | Rolling 24h agent runs per user |
 | `ZWEQ_AUDIT_RETENTION_DAYS` | `90` | Audit-log retention window |

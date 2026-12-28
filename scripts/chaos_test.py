@@ -366,6 +366,9 @@ def main() -> int:
         # 池饥饿：1 条连接 + 1ms 等待上限（0 在 zent 里是「无上限」，别用）。
         env["ZENT_POOL_MAX"] = "1"
         env["ZENT_POOL_MAX_WAIT_MS"] = "1"
+        # user 凭证缓存命中时 tokenVersionGuard 不查库 → 池饥饿可能一个 503 都不出；
+        # 本模式要验证「DB 容量类错误 → 503」，故关掉缓存让每个请求都触库。
+        env["ZWEQ_USER_CACHE"] = "0"
         log(f"== chaos mode: pool starvation (sqlite {db}, pool=1, wait=1ms) ==")
 
     # 首次启动把所有表迁移出来（zweq-admin 只迁 5 组）。

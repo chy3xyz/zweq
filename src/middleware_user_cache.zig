@@ -33,6 +33,11 @@ var g_cache: ?*Cache = null;
 
 pub fn enable(io: std.Io) void {
     if (g_cache != null) return;
+    // `ZWEQ_USER_CACHE=0/false/off` 关闭（测试/压测/多实例严格吊销场景）。
+    if (std.c.getenv("ZWEQ_USER_CACHE")) |raw| {
+        const v = std.mem.span(raw);
+        if (std.mem.eql(u8, v, "0") or std.mem.eql(u8, v, "false") or std.mem.eql(u8, v, "off") or std.mem.eql(u8, v, "no")) return;
+    }
     const c = std.heap.c_allocator.create(Cache) catch return;
     c.* = .{ .io = io };
     g_cache = c;
