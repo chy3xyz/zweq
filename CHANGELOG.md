@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.15] - 2026-12-28
+
+### Added — 用户凭证版本缓存（每认证请求再省 1 次 SELECT）
+- **`src/middleware_user_cache.zig`**：per-user 5s TTL 进程内缓存 `{token_version, name}`。`tokenVersionGuard` 命中缓存直接校验 `ver` 并写入 `audit_actor` attr（免 `getUserById`）。
+- 失效：`UserStore.bumpTokenVersion`（改密/踢下线）、`updateProfile`（改名）、`deleteUser`（删号）同步 `invalidate(uid)`；新增 `tests/user_cache_test.zig`（缓存命中 + bump 后立即 401）。wiring 里 `enable(io)` 启用；单测默认 disable 行为不变。
+- 版本 0.8.14 → **0.8.15**。
+
+### Verified
+- `zig build test` **226/226**；e2e 全过；zmodu audit/harden/ai audit/verify/doctor/deadcode 全过；SQLite wrk 57.8k、PG 16.3k（load 20–33）。
+
 ## [0.8.14] - 2026-12-28
 
 ### Changed — PG/DB 瓶颈优化

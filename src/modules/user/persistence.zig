@@ -116,6 +116,7 @@ pub const UserStore = struct {
             .token_version = cur.token_version + 1,
             .updated_at = now,
         }, .{preds.idEQ(.{ .int = id })});
+        @import("../../middleware_user_cache.zig").invalidate(id);
     }
 
     pub fn incrementTokenVersion(self: *UserStore, id: i64, now: i64) !void {
@@ -196,6 +197,7 @@ pub const UserStore = struct {
         const preds = self.client.user.predicates;
         _ = try upd.Where(.{preds.idEQ(.{ .int = id })});
         _ = try upd.Save();
+        @import("../../middleware_user_cache.zig").invalidate(id);
     }
 
     pub fn setVerified(self: *UserStore, id: i64, verified: bool, now: i64) !void {
@@ -238,6 +240,7 @@ pub const UserStore = struct {
         defer d.deinit();
         _ = try d.Where(.{preds.idEQ(.{ .int = id })});
         _ = try d.Exec();
+        @import("../../middleware_user_cache.zig").invalidate(id);
     }
 
     // ── PasswordToken ──────────────────────────────────────────────

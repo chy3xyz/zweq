@@ -102,6 +102,19 @@ pub fn tokenVersionGuard(sec: *zigmodu.security.AppSecurity, user_store: *user_p
                     return;
                 };
                 defer S.stored_sec.module.freePayload(payload);
+                // 短期缓存（5s TTL）：命中免 1 次 getUserById；改密/踢下线/改名在同一进程
+                // 内同步 invalidate（见 user_cache），旧 JWT 仍立即失效。
+                const user_cache = @import("middleware_user_cache.zig");
+                if (user_cache.get(ctx.allocator, uid)) |cached| {
+                    defer ctx.allocator.free(cached.name);
+                    if (payload.ver != cached.token_version) {
+                        try ctx.sendErrorResponse(401, 401, "登录已失效,请重新登录");
+                        return;
+                    }
+                    if (cached.name.len > 0) ctx.setAttr("audit_actor", cached.name) catch {}; // audit: ignore b10 — 失败只是退回 handler 重新查
+                    try next(ctx);
+                    return;
+                }
                 // DB 故障不等于「未登录」：回 401 会让客户端丢 token、用户被迫重新
                 // 登录，而真正的问题是我们自己的库。让错误上抛，交给 dbErrorGate 按
                 // 分类回 503/409（chaos gate 抓到的：池饥饿时 17/1000 请求 401）。
@@ -115,6 +128,7 @@ pub fn tokenVersionGuard(sec: *zigmodu.security.AppSecurity, user_store: *user_p
                     try ctx.sendErrorResponse(401, 401, "登录已失效,请重新登录");
                     return;
                 }
+                user_cache.put(uid, row.token_version, row.name);
                 // 把刚查到的用户名放进 ctx attr：handler 的 setAuditActor 直接短路，
                 // 省掉每请求重复的 getUserById（原来同一行被 tokenVersionGuard 和
                 // setAuditActor 各查一次）。

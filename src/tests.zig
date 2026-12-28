@@ -12,6 +12,7 @@ test {
     _ = @import("tests/ai_test.zig");
     _ = @import("tests/wechat_test.zig");
     _ = @import("tests/permission_cache_test.zig");
+    _ = @import("tests/user_cache_test.zig");
     _ = @import("tests/marketing_points_test.zig");
     _ = @import("tests/marketing_campaign_test.zig");
     _ = @import("tests/marketing_growth_test.zig");

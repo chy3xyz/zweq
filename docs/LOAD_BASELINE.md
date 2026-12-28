@@ -294,3 +294,10 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 | SQLite（hc off） | 100.5k | **73.1k**（另轮 56.5k） |
 
 - 尚未做（更大改动）：DB 结果缓存（user row 短期 TTL 缓存可以免 tokenVersionGuard 的查询，但要处理改密/promote 立即失效）；`listUsers` 的 count+page 两查询合并/窗口函数 `COUNT(*) OVER()`；PG 侧 prepared statement / 连接级 statement_timeout 调优；`synchronous_commit=off`（写路径）。
+
+
+## 2026-12-28（续 2）：用户凭证版本缓存（user_cache）
+
+- `src/middleware_user_cache.zig`：per-user 5s TTL 进程内缓存 `{token_version, name}`；`tokenVersionGuard` 命中时免 `getUserById(uid)`（每已认证请求再省 1 次 SELECT）。
+- 正确性：`bumpTokenVersion`（改密/踢下线）、`updateProfile`（改名）、`deleteUser`（删号）在同进程内同步 `invalidate(uid)` → 旧 JWT 立即失效（新增 `user_cache_test` 覆盖：命中不查库、bump 后立即 401）；多实例下沿用 permission_cache 的 5s TTL 口径。
+- 实测（load average 20–33，噪声大）：SQLite `/api/v1/users` ~57.8k rps，PG ~16.3k；`zig build test` 226/226、e2e 全过。
