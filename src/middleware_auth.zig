@@ -115,6 +115,10 @@ pub fn tokenVersionGuard(sec: *zigmodu.security.AppSecurity, user_store: *user_p
                     try ctx.sendErrorResponse(401, 401, "登录已失效,请重新登录");
                     return;
                 }
+                // 把刚查到的用户名放进 ctx attr：handler 的 setAuditActor 直接短路，
+                // 省掉每请求重复的 getUserById（原来同一行被 tokenVersionGuard 和
+                // setAuditActor 各查一次）。
+                if (row.name.len > 0) ctx.setAttr("audit_actor", row.name) catch {}; // audit: ignore b10 — 失败只是退回 handler 重新查
                 try next(ctx);
             }
         }.mw,

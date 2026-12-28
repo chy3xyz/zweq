@@ -87,6 +87,9 @@ pub fn AccountApi(comptime Service: type, comptime UserService: type) type {
         }
 
         fn setAuditActor(ctx: *http.Context, self: *Self) !void {
+            if (ctx.getAttr("audit_actor")) |a| {
+                if (a.len > 0) return; // tokenVersionGuard 已查到同一行
+            }
             const uid = ctx.userIdInt(i64) orelse return;
             const row_opt = self.user_svc.getUserById(uid) catch return;
             const row = row_opt orelse return;

@@ -277,3 +277,20 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 - `scripts/load_test.py --procs 4`（SQLite，p50/p99）：8 并发 19k / 0.30ms / 0.5ms；32 并发 57k / 0.41 / 1.2ms；64 并发 62k / 0.47 / 7.2ms；128 并发 64k / 0.80 / 20.8ms。PG：8/32/64/128 = 10.4k / 14k / 13.7k / 13.1k rps。
 - 每请求 DB 借出仍 **0.99**（`zent_pool_borrow_total ÷ zweq_http_requests_total`）。现在瓶颈转到 PG/DB。
 - 语义：`X-Request-Id` 响应头仍返回、`request_id` attr 仍设置；要旧的 JSON 访问行请设 `ZWEQ_REQUEST_LOG=1`；环形访问日志设 `ZWEQ_ACCESS_LOG=1`。
+
+
+## 2026-12-28（续）：瓶颈转到 PG/DB 后的优化
+
+- 热路径优化后 SQLite `/api/v1/users` ~50–73k rps vs PG ~11–16k（PG 成为瓶颈）。逐项排查：
+  1. **同一用户行被查两次**：`tokenVersionGuard` 校验 `ver` 与 handler 的 `setAuditActor` 都调 `getUserById(uid)`（每请求 2 次同一条 SQL）。改：`tokenVersionGuard` 把已查到的 `row.name` 写入 `audit_actor` attr；全部 28 处 `setAuditActor`（16 个 handler 内联 + `apps_shared_auth` + `ai/api`）先看 attr 有值就短路 → **每请求省 1 次 SELECT**。
+  2. **`ZENT_POOL_HEALTH_CHECK_ON_BORROW`（默认 true）每 borrow 一次 `SELECT 1`**（REQUEST 级 lease 下 = 每请求 1 次 PG round-trip）。设 `ZENT_POOL_HEALTH_CHECK_ON_BORROW=0` 后：PG wrk `/api/v1/users` **11–16k → 19.1k**；SQLite 73k。chaos `--mode pool` / `--mode pg` 在 hc=0 下仍 CHAOS OK（失效连接由 zent 错误分类 + 重试兜底，503 带 Retry-After，20/20 自愈）。默认值保留 zent 的安全默认（`true`），要更高吞吐再显式关。
+  3. **PG 池大小**：`ZENT_POOL_MAX=32` → 64 时（wrk/pg python 口径）`/api/v1/users` 16.4–17.2k，p99 4–24ms。
+
+| 配置（PG，wrk c=64，5s） | /health/live | /api/v1/users |
+| --- | --- | --- |
+| 默认（pool 32，hc on） | ~100k | 11–16.4k |
+| `ZENT_POOL_MAX=64` | — | 16.7k |
+| `ZENT_POOL_HEALTH_CHECK_ON_BORROW=0` | 103.9k | **19.1k** |
+| SQLite（hc off） | 100.5k | **73.1k**（另轮 56.5k） |
+
+- 尚未做（更大改动）：DB 结果缓存（user row 短期 TTL 缓存可以免 tokenVersionGuard 的查询，但要处理改密/promote 立即失效）；`listUsers` 的 count+page 两查询合并/窗口函数 `COUNT(*) OVER()`；PG 侧 prepared statement / 连接级 statement_timeout 调优；`synchronous_commit=off`（写路径）。

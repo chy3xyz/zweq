@@ -69,6 +69,9 @@ pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
         }
 
         fn setAuditActor(ctx: *http.Context, self: *Self) !void {
+            if (ctx.getAttr("audit_actor")) |a| {
+                if (a.len > 0) return; // tokenVersionGuard 已查到同一行
+            }
             const uid = ctx.userIdInt(i64) orelse return;
             const row_opt = self.users_svc.getUserById(uid) catch return;
             const row = row_opt orelse return;
@@ -85,7 +88,7 @@ pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
             try ctx.okValue(.{
                 .app = "zweq",
                 // Keep in sync with .version in build.zig.zon.
-                .version = "0.8.13",
+                .version = "0.8.14",
                 .uptime_seconds = now - self.started_at,
                 .db = self.db_kind,
                 .mail = .{ .smtp = self.smtp_enabled, .console = self.mail_console },

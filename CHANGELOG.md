@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.14] - 2026-12-28
+
+### Changed — PG/DB 瓶颈优化
+- **`audit_actor` 去重**：`tokenVersionGuard` 验证 `ver` 时已查过 `getUserById(uid)`，把 `row.name` 写入 `audit_actor` attr；各 handler 的 `setAuditActor`（含 `apps_shared_auth` / `ai/api` 共 28 处）先读 attr 有值即短路 → **每请求省 1 次 SELECT**（`/api/v1/users` 4 → 3 条 SQL）。
+- **PG 调参结论**（文档 LOAD_BASELINE）：`ZENT_POOL_HEALTH_CHECK_ON_BORROW=0` 可省每请求 1 次 `SELECT 1` ping（PG users 11–16k → **19.1k**，SQLite 73k），chaos pool/pg 在 hc=0 下 CHAOS OK；默认仍保留 zent 安全默认 `true`。`ZENT_POOL_MAX=64` 时 PG users 16.7k。
+
+### Verified
+- `zig build test` 224/224；e2e 全过；zmodu audit/harden/ai audit 全过；`wrk` 复测 SQLite users 56.5k、PG 16.4k（默认配置）。
+- 版本 0.8.13 → **0.8.14**。
+
 ## [0.8.13] - 2026-12-28
 
 ### Changed — 热路径性能优化（实测 8–12 倍）
