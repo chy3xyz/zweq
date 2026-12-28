@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.13] - 2026-12-28
+
+### Changed — 热路径性能优化（实测 8–12 倍）
+- **`middleware_request_log.zig`**：每请求的 JSON 访问行（`std.log.info` 同步写 stdout + 格式化）不再默认输出——必须 `ZWEQ_REQUEST_LOG=1` 才开（info 级）。默认走**轻量 pass-through**：零分配 `bufPrint` 生成 `request_id`、写 `X-Request-Id` 响应头 + `request_id` attr（供日志/追踪关联），不再做 `getRealIp`/`getAttr` 采集/JSON 拼接/日志写入。
+- **`middleware_access_log.zig`**：zigmodu `AccessLogger` 的 4096 条环形日志（每请求 mutex + 5 次 dupe + 淘汰 free，且**全仓无任何读路径**）默认关闭，`ZWEQ_ACCESS_LOG=1` 才启用。
+- 实测（同机 18 核 / ReleaseSmall / wrk c=64 t=4 5s，交替采样）：`/health/live` **9.6k → 106k rps**（11×）；`/api/v1/users?page=1&page_size=10`（JWT+DB 读）**8.5k → 71–85k rps**（8–10×）；SQLite python 生成器 32–128 并发 57–64k rps，PG 10–14k rps（PG 现在是瓶颈）。
+- 语义保持：`X-Request-Id` 响应头仍返回、`request_id` attr 仍设置、trace/OTLP 开关不变；`e2e` 指令与 `zig build test` 全过。之前的 JSON 日志需显式 `ZWEQ_REQUEST_LOG=1` 才出现（部署文档已注明）。
+
+### Added
+- **`ZWEQ_REQUEST_LOG`**（默认 off）与 **`ZWEQ_ACCESS_LOG`**（默认 off）env 开关：分别恢复逐请求 JSON 行与 4096 条环形访问日志。文档：CONFIGURATION / OBSERVABILITY / LOAD_BASELINE。
+
+### Verified
+- `zig build test`；e2e；zmodu audit/harden/ai audit；`wrk` 与 `scripts/load_test.py` 双口径复测。
+
 ## [0.8.12] - 2026-12-26
 
 ### Changed

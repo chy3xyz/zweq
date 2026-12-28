@@ -127,6 +127,10 @@ increase(zweq_storage_errors_total{op="upload"}[5m]) > 0
 日志 `[file] POST /api/v1/files 存储写入失败: <err> → 503`。检查磁盘占用/挂载权限；恢复可写后
 下一次上传即成功（已由 `scripts/chaos_test.py --mode disk` 门禁覆盖）。
 
+## 访问日志开关（v0.8.13 起默认关闭）
+
+`ZWEQ_REQUEST_LOG=1` 恢复逐请求结构化 JSON 行（默认关——热路径成本，实测占吞吐 8–12×）；`X-Request-Id` 响应头与 `request_id` attr 不受影响（轻量模式仍 mint）。`ZWEQ_ACCESS_LOG=1` 恢复 zigmodu 4096 条环形内存访问日志（默认关，无读者）。见 LOAD_BASELINE「2026-12-28（热路径优化）」。
+
 ## 追踪（opt-in）
 
 配 `ZWEQ_OTLP_ENDPOINT`（如 `http://collector:4318/v1/traces`）后，每个请求建一个

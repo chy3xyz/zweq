@@ -259,3 +259,21 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 
   - 写路径结论：无 5xx、限流语义正确；PG 写吞吐 ~1/3 SQLite（写事务 + PG 行写入成本 + 公平队列），后续若写是主负载可单独调 `ZENT_POOL_MAX` / 连接数。
 - 未做：TLS/反向代理下的压测、持久化写混合（读+写 7:3）、Redis 开启时限流路径压测。
+
+
+## 2026-12-28（热路径优化）：请求日志/环形访问日志默认关闭 → 8–12×
+
+- 定位：`/health/live`（不触库）与 `/api/v1/users` 同量级 → 固定开销主导。热点 = 每个请求的 `middleware_request_log` JSON 行（`std.log.info` 同步 stdout + 格式化 + request_id mint）与 `middleware_access_log` 的 4096 条环形 logger（mutex + 5 dupe/请求，全仓无读路径）。
+- 改动：`ZWEQ_REQUEST_LOG`（默认 off；off 时 requestLog 走轻量模式只 mint `request_id` 写 `X-Request-Id` 头+attr）与 `ZWEQ_ACCESS_LOG`（默认 off）两个开关；开启后行为与之前一致。
+- 实测（同机 18 核 / ReleaseSmall / wrk `-t4 -c64 -d5s`，SQLite 与 PG 各 5s；交替采样）：
+
+| 端点 | 优化前 | 优化后 | 倍数 |
+| --- | --- | --- | --- |
+| `/health/live`（SQLite） | 9.6k | **106–108k rps** | 11× |
+| `/api/v1/users`（SQLite） | 8.5k | **49.5–73.5k rps** | 6–8× |
+| `/health/live`（PG） | 7.5k | **94–105k rps** | 13× |
+| `/api/v1/users`（PG） | 6.5k | **14.5–15k rps**（PG 侧成为瓶颈） | 2.2× |
+
+- `scripts/load_test.py --procs 4`（SQLite，p50/p99）：8 并发 19k / 0.30ms / 0.5ms；32 并发 57k / 0.41 / 1.2ms；64 并发 62k / 0.47 / 7.2ms；128 并发 64k / 0.80 / 20.8ms。PG：8/32/64/128 = 10.4k / 14k / 13.7k / 13.1k rps。
+- 每请求 DB 借出仍 **0.99**（`zent_pool_borrow_total ÷ zweq_http_requests_total`）。现在瓶颈转到 PG/DB。
+- 语义：`X-Request-Id` 响应头仍返回、`request_id` attr 仍设置；要旧的 JSON 访问行请设 `ZWEQ_REQUEST_LOG=1`；环形访问日志设 `ZWEQ_ACCESS_LOG=1`。
