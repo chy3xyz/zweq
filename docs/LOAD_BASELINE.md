@@ -301,3 +301,10 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 - `src/middleware_user_cache.zig`：per-user 5s TTL 进程内缓存 `{token_version, name}`；`tokenVersionGuard` 命中时免 `getUserById(uid)`（每已认证请求再省 1 次 SELECT）。
 - 正确性：`bumpTokenVersion`（改密/踢下线）、`updateProfile`（改名）、`deleteUser`（删号）在同进程内同步 `invalidate(uid)` → 旧 JWT 立即失效（新增 `user_cache_test` 覆盖：命中不查库、bump 后立即 401）；多实例下沿用 permission_cache 的 5s TTL 口径。
 - 实测（load average 20–33，噪声大）：SQLite `/api/v1/users` ~57.8k rps，PG ~16.3k；`zig build test` 226/226、e2e 全过。
+
+
+## 2026-12-28（续 3）：`/health/live` 链首快速通道
+
+- 新增 `src/middleware_health_fastpath.zig`（链首）：liveness 直接 200，跳过 17 层中间件（不占 DB 租约、不写 metrics/access_log/request_id）。body 与原 `okValue(.{ .status = "UP" })` 逐字节一致（49 字节）；`/api/v1/health/ready` 仍走完整链探库。
+- 实测 `wrk -t4 -c64`：97–108k rps（`wrk -t8 -c128` 时 107.7k）——基本已被本机环回/生成器上限限制，此改动主要是探针语义更干净（无租约/无指标/无 id 分配）。
+- e2e + chaos pool 通过。

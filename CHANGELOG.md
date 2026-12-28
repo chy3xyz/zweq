@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.16] - 2026-12-28
+
+### Added — `/health/live` 快速通道（链首中间件，跳过 17 层链）
+- **`src/middleware_health_fastpath.zig`** 作为链上第一个中间件：`GET /health/live` 与 `GET /api/v1/health/live` 直接 200 返回 `{"code":0,"msg":"success","data":{"status":"UP"}}`（与原 `okValue` 响应逐字节一致，49 字节），跳过 tracing/real_ip/request_log/metrics/envelope/db_error/lease/budget/access_log/cors/license/app_proxy/jwt/permission/tokenVersion/subscription/module/appProxy。`/api/v1/health/ready` 仍走完整链（探库）。
+- 实测（wrk c=64 / t=8 c=128，load 波动）：`/health/live` ~97–108k rps（此前 ~100–106k，接近本机环回/wrk 上限）；主要是探针语义更轻（不记录指标、不占租约、不分配 request_id）。e2e / chaos pool 全过。
+- 版本 0.8.15 → **0.8.16**。
+
+### Verified
+- `zig build test` **226/226**；e2e 全过；chaos pool CHAOS OK；zmodu audit/harden/ai audit/verify/doctor/deadcode 全过。
+
 ## [0.8.15] - 2026-12-28
 
 ### Added — 用户凭证版本缓存（每认证请求再省 1 次 SELECT）

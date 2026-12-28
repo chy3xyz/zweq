@@ -328,6 +328,8 @@ pub const State = struct {
         if (self.tracing.enabled()) {
             std.log.info("[trace] OTLP 导出已启用: {s} (service={s}, ratio={d:.2})", .{ cfg.otlp_endpoint, cfg.otlp_service_name, self.tracing.sample_ratio });
         }
+        // 链首快速通道：/health/live 直接 200（跳过其余中间件，见 middleware_health_fastpath.zig）。
+        try self.server.addMiddleware(@import("middleware_health_fastpath.zig").middleware());
         try self.server.addMiddleware(self.tracing.middleware());
         try self.server.addMiddleware(real_ip_mod.realIp());
         try self.server.addMiddleware(request_log_mod.requestLog());
