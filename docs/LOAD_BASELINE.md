@@ -201,3 +201,29 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 
 - 0 个 5xx；8/32 并发 rps 比 12-21 lease 复测低约 10–18%（单轮采样、机器负载/噪声，未做对照复测，不据此判回归）；形态一致：32 并发 p99 ~21 ms，64+ 由单连接池排队主导。
 - 混沌门禁（ReleaseSmall）：`--mode pool` CHAOS OK（故障期 30 562 ok / 3 194×503，无 5xx，Retry-After 齐，恢复 20/20）；`--mode pg` CHAOS OK（31 284 ok / 18×503，killed backends 59，无 5xx，恢复 20/20）。
+
+
+## 2026-12-28：zent v1.0.0 / zmodu v0.44.0 / zwechat v0.10.1 升级后性能复核（v0.8.12）
+
+- 背景：v0.8.12 把依赖升到 zent 1.0.0（← 0.99.5）、zmodu 0.44.0、zwechat 0.10.1。
+- 构建：`zig build -Doptimize=ReleaseSmall --prefix /tmp/zweq-rel`（8.49 MB，arm64 / 18 核）。
+- ⚠ **本轮机器同时被其它任务占用**（`load average` 17–38，非空闲）→ 绝对值比 12-23 低，**不能**与 12-23 的表直接比；改为**同机同时刻 A/B**：旧 = v0.8.11（zent 0.99.5），新 = v0.8.12（zent 1.0.0），同一脚本/同一库，交替跑 2 轮（`scripts/load_test.py --stages 8:5,32:5,64:5,128:5 --procs 4`，`/api/v1/users?page=1&page_size=10`，SQLite 文件库 / PostgreSQL 18）。
+
+| 存储 | 并发 | 旧 rps | 新 rps | Δ | 旧 p50 | 新 p50 | 旧 p99 | 新 p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SQLite | 8 | 9 099 | 9 115 | +0.2% | 0.57 ms | 0.62 ms | 2.90 ms | 2.50 ms |
+| SQLite | 32 | 8 529 | 8 371 | −1.9% | 0.93 ms | 1.15 ms | 21.5 ms | 13.6 ms |
+| SQLite | 64 | 8 306 | 7 981 | −3.9% | 0.96 ms | 12.0 ms | 76.8 ms | 16.8 ms |
+| SQLite | 128 | 8 463 | 7 356 | −13.1% | 0.93 ms | 21.5 ms | 227 ms | 36.4 ms |
+| PostgreSQL 18 | 8 | 8 376 | 7 904 | −5.6% | 0.74 ms | 0.85 ms | 2.10 ms | 1.69 ms |
+| PostgreSQL 18 | 32 | 8 072 | 8 078 | +0.1% | 1.02 ms | 1.14 ms | 20.7 ms | 13.4 ms |
+| PostgreSQL 18 | 64 | 8 280 | 7 541 | −8.9% | 0.99 ms | 12.6 ms | 75.1 ms | 19.2 ms |
+| PostgreSQL 18 | 128 | 8 069 | 6 609 | −18.1% | 1.01 ms | 23.2 ms | 237 ms | 38.3 ms |
+
+（每格为 2 轮均值；全部 200，0 个 5xx；两版 `conn_errs` 都是 ~1% 的 keep-alive 断连重试，口径一致。）
+
+- **结论：吞吐不是回归，是 zent 1.0.0 的 pool waiter 公平性变更**。`zent/src/sql/pool.zig` 新增 waiter ticket：年轻 waiter 最多让位 8 次给更早的（`max_fair_deferrals = 8`）。旧版是「少数请求立刻拿连接、少数极慢」的形态（64/128 并发 p50 <1ms、p99 75–237ms）；新版公平排队（p50 升到 12–23ms、p99 降到 17–38ms，**降 4–6 倍**）。8/32 并发吞吐在噪声内。
+- **调参缓解**：高并发下 `ZENT_POOL_MAX=32`（默认 sqlite 1/8、pg 2/8 → 8 条连接）→ SQLite 64/128 回到 **8 445 / 8 148 rps**，PG **8 394 / 7 482 rps**，p99 仍 24–36ms（公平排队不丢）。要吞吐就抬 pool 上限，不必回退 zent。
+- 每请求 DB 借出（`zent_pool_borrow_total` ÷ `zweq_http_requests_total`，4 阶段合计）：SQLite 295 304 / 298 155 = **0.99**；PG 241 214 / 243 502 = **0.99** → DB lease 仍是 1 借出/请求。
+- `/health/live`（同轮、4 进程）：SQLite 7 770 rps、PG 6 993 rps，与用户路由同量级 → 仍是 4 进程 Python 生成器 ~7–8k 封顶，不代表服务端上限。
+- RSS（单轮 4 阶段后 `ps -o rss`）：SQLite 旧 93 MB / 新 97 MB；PG 旧 111 MB / 新 132 MB（高负载下单次采样，噪声大；停机泄漏门禁照旧）。
