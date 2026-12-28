@@ -91,6 +91,8 @@ zweq_db_pool_waiters > 0
 **池尺寸只在启动期读一次**，改完要重启。慢查询（≥200ms）另有 `[db] 慢查询 …ms: <SQL>`
 的 warn 日志可直接对着查。
 
+补充（zent 1.0.0 公平队列后）：高并发下等待比例会显著上升——实测 SQLite 64/128 并发 `zent_pool_wait_total ÷ zent_pool_borrow_total` 从 12.5% 升到 34.5%（平均等待 45 → 16.6ms），换来 p99 降 4–6 倍。可加一条「池等待比例」看板：`sum(rate(zent_pool_wait_total[5m])) / sum(rate(zent_pool_borrow_total[5m]))`，> 0.3 持续 10 分钟 → 调大 `ZENT_POOL_MAX`（实测 128 并发 `ZENT_POOL_MAX=32` 可把吞吐从 −13~−18% 拉回基线）；不要据此判回归。
+
 ### 5. 后台任务失败
 
 ```promql

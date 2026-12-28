@@ -87,6 +87,13 @@ def scrape_metrics(base: str) -> dict[str, float]:
     return out
 
 
+def host_load() -> dict:
+    """本机 load average（1/5/15 分钟）——压测时同机别的任务会污染绝对值，记下来便于判读。"""
+    try:
+        return {"load1": round(os.getloadavg()[0], 2), "load5": round(os.getloadavg()[1], 2), "load15": round(os.getloadavg()[2], 2)}
+    except OSError:
+        return {}
+
 def summarize(latencies: list[float], statuses: Counter, errors: Counter,
               concurrency: int, duration: float) -> dict:
     lat = sorted(latencies)
@@ -110,6 +117,8 @@ def summarize(latencies: list[float], statuses: Counter, errors: Counter,
         "throttled": statuses.get(429, 0),
         "failed_5xx": sum(c for s, c in statuses.items() if s >= 500),
         "conn_errors": dict(errors),
+        "conn_error_rate": round(sum(errors.values()) / max(1, n + sum(errors.values())), 4),
+        "ok_rate": round(n / max(1, n + sum(errors.values())), 4),
     }
 
 
@@ -254,7 +263,7 @@ def fmt_stage(s: dict) -> str:
     return (
         f"  c={s['concurrency']:<3} {s['rps']:>8.1f} rps  "
         f"p50={s['p50_ms']:>7.2f}ms p90={s['p90_ms']:>7.2f}ms p99={s['p99_ms']:>7.2f}ms "
-        f"max={s['max_ms']:>7.2f}ms  [{statuses}]{errs}"
+        f"max={s['max_ms']:>7.2f}ms  [{statuses}]{errs} conn_err_rate={s.get('conn_error_rate', 0.0):.2%}"
     )
 
 
@@ -267,6 +276,7 @@ def main() -> int:
     ap.add_argument("--no-token", action="store_true", help="不带 Authorization（只压无鉴权路由）")
     ap.add_argument("--procs", type=int, default=1, help="生成器进程数（单进程约 8k rps 封顶）")
     ap.add_argument("--json", default="")
+    ap.add_argument("--strict-conn-errors", action="store_true", help="conn_errors>0 也按失败返回 1（默认只看 5xx）")
     args = ap.parse_args()
 
     paths = [p.strip() for p in args.paths.split(",") if p.strip()]
@@ -277,7 +287,8 @@ def main() -> int:
     host, port = split_base(args.base)
     stages = parse_stages(args.stages)
     before = scrape_metrics(args.base)
-    print(f"load: base={args.base} paths={paths} stages={stages} procs={args.procs}")
+    load_before = host_load()
+    print(f"load: base={args.base} paths={paths} stages={stages} procs={args.procs} host_load={load_before}")
 
     results = []
     for conc, secs in stages:
@@ -286,6 +297,8 @@ def main() -> int:
         print(fmt_stage(snap))
 
     after = scrape_metrics(args.base)
+    load_after = host_load()
+    print(f"host_load after: {load_after}")
     deltas = {}
     for key, val in sorted(after.items()):
         d = val - before.get(key, 0.0)
@@ -303,6 +316,8 @@ def main() -> int:
         "procs": args.procs,
         "stages": results,
         "metrics_delta": deltas,
+        "host_load_before": load_before,
+        "host_load_after": load_after,
         "peak_rps": max((s["rps"] for s in results), default=0.0),
         "worst_p99_ms": worst["p99_ms"] if worst else 0.0,
     }
@@ -311,7 +326,11 @@ def main() -> int:
             json.dump(summary, fh, ensure_ascii=False, indent=2)
         print(f"json: {args.json}")
 
-    return 1 if sum(s["failed_5xx"] for s in results) else 0
+    if sum(s["failed_5xx"] for s in results):
+        return 1
+    if args.strict_conn_errors and sum(sum(s["conn_errors"].values()) for s in results):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

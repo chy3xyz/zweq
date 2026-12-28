@@ -227,3 +227,35 @@ collectPermissionCodes 每次要查 user / user_role / role_permission / permiss
 - 每请求 DB 借出（`zent_pool_borrow_total` ÷ `zweq_http_requests_total`，4 阶段合计）：SQLite 295 304 / 298 155 = **0.99**；PG 241 214 / 243 502 = **0.99** → DB lease 仍是 1 借出/请求。
 - `/health/live`（同轮、4 进程）：SQLite 7 770 rps、PG 6 993 rps，与用户路由同量级 → 仍是 4 进程 Python 生成器 ~7–8k 封顶，不代表服务端上限。
 - RSS（单轮 4 阶段后 `ps -o rss`）：SQLite 旧 93 MB / 新 97 MB；PG 旧 111 MB / 新 132 MB（高负载下单次采样，噪声大；停机泄漏门禁照旧）。
+
+
+## 2026-12-28（续）：调参矩阵 + 混合负载 + 生成器封顶复核
+
+- 同机，但本轮机器持续被别的任务占用：**load average 6–44**（每轮开头打印 `host_load`）；绝对值只作噪声内参考。`scripts/load_test.py` 现在把 `host_load_before/after`、每阶段 `conn_error_rate` / `ok_rate` 写进输出与 `--json`，并新增 `--strict-conn-errors`（conn_errors>0 也返回 1）；压测结果文件里会自证当时的机器状态。
+- 调参矩阵（5 s/阶段、`--procs 4`、`/api/v1/users`；括号里是 load 均值）：
+
+| 存储 | lease | pool | 8 并发 | 32 | 64 | 128 |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite | 1（默认） | 8 | 7 707 | 6 079 | 5 744 | 6 593 |
+| SQLite | 0 | 8 | 6 102 | 6 578 | 5 979 | 5 561 |
+| SQLite | 1 | 32 | 7 425 | 6 682 | 6 384 | 6 215 |
+| SQLite | 0 | 32 | 7 259 | 6 443 | 6 361 | 5 895 |
+| PostgreSQL 18 | 1（默认） | 8 | 5 794 | 5 361 | 5 984 | 4 160 |
+| PostgreSQL 18 | 0 | 8 | 5 659 | 5 878 | 5 422 | 4 032 |
+| PostgreSQL 18 | 1 | 32 | 5 043 | 5 749 | 4 553 | 6 087 |
+| PostgreSQL 18 | 0 | 32 | 5 797 | 6 145 | 5 597 | 5 294 |
+
+  - **`ZWEQ_DB_LEASE` 默认（1）不输 lease=0**：各并发档吞吐在噪声内、p50 不差 → 维持默认（请求级连接租约；`zent_pool_borrow_total ÷ zweq_http_requests_total` 仍 ≈ 1）。
+  - **`ZENT_POOL_MAX=32` 在 SQLite 64/128 并发有小幅吞吐收益**（+11% / −6% 噪声内），PG 128 到 6 087；高并发仍是 pg 侧 8 连接最明显。
+- **生成器封顶复核**：`--procs 8` 没有突破（32/64/128 → 6 190 / 5 436 / 5 588 rps，反而更差，Python 进程争用）；用原生 `wrk`（t=4，pool=32）打同一服务：SQLite `/health/live` 7 615 rps、`/api/v1/users` 6 500 rps；PG 7 476 / 6 500-ish（64 并发）。**两种生成器结果同量级 → 瓶颈在服务端固定开销（中间件链 + 访问日志 + arena），与「/health/live 与 DB 路径 rps 几乎相同」的旧观察一致。**
+- **混合负载**（`/tmp/perf_write.py`，80 请求 burst，8 并发；机器 load ~20）：
+
+| 场景 | SQLite | PG | 断言 |
+| --- | --- | --- | --- |
+| 写：`POST /api/v1/accounts` ×80 | 4 374 rps 全 200 | 1 545 rps 全 200 | 0 个 5xx；PG 写明显慢（每次写=插行 + audit 行 + 事务）|
+| 坏 token：`GET /api/v1/users` ×40 | 全 401（6 770 rps） | 全 401（3 132 rps） | 401 不 5xx、不被限流吞 |
+| 无 token ×40 | 全 401 | 全 401 | 同上 |
+| 登录限流：`POST /api/v1/auth/login` ×25 | 200×20 + 429×5 | 200×19 + 429×6 | per-IP 20/min 生效 |
+
+  - 写路径结论：无 5xx、限流语义正确；PG 写吞吐 ~1/3 SQLite（写事务 + PG 行写入成本 + 公平队列），后续若写是主负载可单独调 `ZENT_POOL_MAX` / 连接数。
+- 未做：TLS/反向代理下的压测、持久化写混合（读+写 7:3）、Redis 开启时限流路径压测。

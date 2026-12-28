@@ -93,14 +93,26 @@ fn mainBody(init: std.process.Init) !void {
     const io = init.io;
 
     const cfg = config_mod.Config.fromEnv(init.environ_map);
-    // 仅在 ZWEQ_WECHAT_API_BASE 显式设为非官方地址时启用（测试/故障注入 mock）。
-    wechat_log_mod.installUriModifier(cfg.wechat_api_base);
     // 生产（PostgreSQL 或 ZWEQ_ENV=production）fail-closed：JWT 密钥与
     // CORS 白名单都必须显式配置，且密钥不能仍是默认占位值或过短(<16)——
     // 可猜测的签名密钥等于认证旁路。任一不满足即拒绝启动；逐项诊断走
     // zigmodu Preflight（报告见日志）。
     const prod_like = std.mem.eql(u8, cfg.db_driver, "postgres") or
         std.mem.eql(u8, cfg.zweq_env, "production");
+    // 仅在 ZWEQ_WECHAT_API_BASE 显式设为非官方地址时启用（测试/故障注入 mock）。
+    // 生产形态下拒绝覆盖：把微信外呼指到内网地址（SSRF 面）不应只是一个环境变量的事。
+    if (!std.mem.eql(u8, cfg.wechat_api_base, "https://api.weixin.qq.com") and cfg.wechat_api_base.len > 0) {
+        if (prod_like) {
+            std.log.err("生产形态（postgres/ZWEQ_ENV=production）禁止设置 ZWEQ_WECHAT_API_BASE（收到 {s}）：仅本机 mock/测试可用", .{cfg.wechat_api_base});
+            return error.WechatApiBaseForbiddenInProduction;
+        }
+        // 非生产也要是合法 http(s) URL（防止空的/畸形 base 拼出意外地址）。
+        if (!@import("http/url_guard.zig").isHttpUrl(cfg.wechat_api_base)) {
+            std.log.err("ZWEQ_WECHAT_API_BASE 不是合法 http(s) URL: {s}", .{cfg.wechat_api_base});
+            return error.InvalidWechatApiBase;
+        }
+    }
+    wechat_log_mod.installUriModifier(cfg.wechat_api_base);
     if (prod_like) {
         var env_ctx = zigmodu.Preflight.EnvCheck.fromMap(init.environ_map, &.{ "ZWEQ_JWT_SECRET", "ZWEQ_CORS_ORIGINS" });
         var secret_ctx = zigmodu.Preflight.SecretCheck{ .secret = cfg.jwt_secret, .min_len = 16 };
