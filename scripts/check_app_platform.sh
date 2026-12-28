@@ -86,7 +86,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 
 echo "== start server on $PORT =="
-ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=1 ZWEQ_APPS_HEALTH_INTERVAL_MS=1000 ZWEQ_APPS_INSTALL_DIR="$TMP/apps-install" ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
+ZWEQ_SQLITE_PATH="$DB" ZWEQ_HTTP_PORT="$PORT" ZWEQ_APPS_ALLOW_PRIVATE_BASE_URL=1 ZWEQ_APPS_HEALTH_INTERVAL_MS=1000 ZWEQ_APPS_INSTALL_DIR="$TMP/apps-install" ZWEQ_REQUEST_LOG=1 ./zig-out/bin/zweq >"$SRV_LOG" 2>&1 &
 SRV_PID=$!
 for _ in $(seq 1 60); do
   curl -sf -o /dev/null "$BASE/health/live" && break
