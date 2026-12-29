@@ -64,9 +64,7 @@ jobs:
       - uses: ./.github/actions/setup-zig
 
       - name: Build
-        run: |
-          touch /tmp/zig-build-start
-          zig build
+        run: zig build
 
       - name: File size lint (≤1800 lines)
         run: zig build lint-size
@@ -126,7 +124,7 @@ jobs:
       - name: Prune stale Zig cache entries (keep the cache bounded)
         # .zig-cache 里每次提交新生成的 exe/test 大产物（*_zcu.o / 可执行文件）旧提交不再命中；
         # 剪掉旧大产物、保留 translate-c 等小产物，避免 actions/cache 随提交数无界增长。
-        run: bash .github/scripts/prune-zig-cache.sh .zig-cache /tmp/zig-build-start
+        run: bash .github/scripts/prune-zig-cache.sh .zig-cache
 
   pg-wire:
     # PostgreSQL-wire 兼容（HeliosDB Nano，in-memory、每次全新实例）：对不带
@@ -387,9 +385,7 @@ jobs:
 
       - name: Build zweq-cloud
         working-directory: zweq-cloud
-        run: |
-          touch /tmp/zig-build-start
-          zig build
+        run: zig build
 
       - name: Unit tests (zweq-cloud)
         working-directory: zweq-cloud
@@ -398,7 +394,7 @@ jobs:
       - name: Prune stale Zig cache entries (keep the cache bounded)
         # .zig-cache 里每次提交新生成的 exe/test 大产物（*_zcu.o / 可执行文件）旧提交不再命中；
         # 剪掉旧大产物、保留 translate-c 等小产物，避免 actions/cache 随提交数无界增长。
-        run: bash .github/scripts/prune-zig-cache.sh zweq-cloud/.zig-cache /tmp/zig-build-start
+        run: bash .github/scripts/prune-zig-cache.sh zweq-cloud/.zig-cache
 
   frontend:
     runs-on: ubuntu-latest

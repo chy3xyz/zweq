@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **CI（`.github/workflows/ci.yml`）**
 - 新增复合 action `.github/actions/setup-zig`：Zig 0.17.1 工具链用 `actions/cache` 缓存（`~/.cache/zig-toolchain`，无需 sudo），下载源仍是 ziglang.org 官方 tarball。此前 6 个 job 各自现场 curl（实测单次 6–91s，多数 55–90s）。
 - **Zig 依赖与构建缓存跨提交复用**：`build-test` 用 `actions/cache` 保存 `zig-pkg` / `~/.cache/zig` / `.zig-cache`（key = `${{ runner.os }}` + `hashFiles(build.zig.zon, build.zig, db_link.zig)` + `github.sha`，`restore-keys` 前缀回退到上一提交）；`pg-wire` / `e2e` / `e2e-PG` / `e2e-browser` 用 `actions/cache/restore` 只还原（不重复上传），`zweq-cloud` 独立 key 家族（自有 `build.zig.zon`）。收益来自每次构建的固定开销：依赖包拉取（`zig-pkg`，实测约 1min）与 translate-c 头文件翻译（~43s，产物在 `.zig-cache/o`），二者与提交内容无关；随源码失效的只是 exe 的 zcu 对象。
-- 新增 `.github/scripts/prune-zig-cache.sh`：`build-test` / `zweq-cloud` 构建完删掉「旧提交的大产物目录」（含 >5MB `*_zcu.o` 或可执行文件的 `.zig-cache/o/<hash>`，debug 下每个数百 MB），保留 translate-c 等小产物，避免缓存随提交数无界增长（mtime 被重置时兜底最多保留 8 个大产物目录）。
+- 新增 `.github/scripts/prune-zig-cache.sh`：按产物签名（目录内第一个 >5MB 的 `*_zcu.o` / 可执行文件的基名：`zweq` / `zweq-admin` / `test` / `configurer`）分组，同一签名只留 mtime 最新的一份（本次构建的产物，或缓存命中时唯一的一份），删掉旧提交留下的大产物目录；translate-c 输出等小产物目录不动。缓存大小与提交数无关，也不会误删缓存命中的产物（实测 162MB→104MB，二次执行幂等）。
 - `concurrency`（`${{ github.workflow }}-${{ github.ref }}`）`cancel-in-progress: true`：新 push 取消旧 run/排队中的 run，把 runner 让给最新提交（0.8.17 的 CI run 52486991330 里 e2e 排队 12.5min 才开跑，是那次 wall 17.6min 的主因）。
 - `e2e-PG` 的 `psql client` 步骤：镜像自带 `psql` 时跳过 `apt-get update`（仅缺命令才装）。
 
@@ -22,11 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linux-binary`：改用缓存版 `setup-zig`；`System libraries` 只在缺 `sqlite3.h` / `libpq-fe.h` 时才 apt（ubuntu-latest 已自带，此前 `apt-get update` 空跑 ~40s 且输出 `0 newly installed`）；用与 CI 同一 key 家族 restore `zig-pkg` / `~/.cache/zig` / `.zig-cache`（tag 提交与 main 上跑 CI 的提交同 SHA；若 tag run 因缓存作用域读不到 main 的缓存，则自动回退为冷构建）。
 
 ### Verified
-- CI 冷缓存 run `52503625590`（合并后首次，缓存未建立）：wall **4m59s**（10:44:02→10:49:01）；build-test 4m16s（此前 5m21s）、pg-wire 3m04s（此前 4m15s）、e2e-PG 3m40s（此前 5m08s）、zweq-cloud 3m13s（此前 3m39s）；e2e 4m58s、e2e-browser 4m57s（这两个 job 的编译在本次 runner 上偏慢，冷缓存无复用）。
-- e2e-PG 首跑 chaos 断言偶发失败（恢复后 1 个请求仍 503）→ `gh run rerun --failed` 通过；rerun 命中 build-test 保存的同一 key 缓存（`.zig-cache` 151MB）：E2E 步 174s→130s（translate-c 头文件翻译与依赖拉取被复用），但 exe 的 zcu 仍重编（Zig 的编译产物按内容哈希，跨提交本来就失效；同 SHA 命中为何没省掉整次编译尚未定位，属增量收益）。
-- CI 暖缓存（docs-only 提交，源码未变）run 待回填：wall 待回填。
-- Release run 待回填（v0.8.18）：linux-binary 待回填 / docker-image 待回填 / 总 待回填（对照 v0.8.17：6m38s / 12m24s / 12m24s）。
-- `check_version_sync.py` 0.8.18、`check_docs_paths.py`、三个 YAML 解析通过；`zig build test` 226/226（未改源码，仅 version 常量）。
+- **CI 工具链缓存**：6 个 job 的 Setup Zig 从 55–91s 降到 **7–8s**（首次 cold 下载后缓存 `~/.cache/zig-toolchain/0.17.1` 82.8MB）。
+- **CI 冷缓存 run `52503625590`**（合并后首次，跨提交缓存尚未建立）：wall **4m59s**（10:44:02→10:49:01）；build-test 4m16s（此前 5m21s）、pg-wire 3m04s（此前 4m15s）、e2e-PG 3m40s（此前 5m08s）、zweq-cloud 3m13s（此前 3m39s）、e2e 4m58s、e2e-browser 4m57s。e2e-PG 首跑 chaos 断言偶发失败（恢复后 1 个请求仍 503）→ `gh run rerun --failed` 通过；rerun 命中 build-test 同 key 缓存，E2E 步 174s→130s。
+- **CI 暖缓存 run `52506521737`**（docs-only 提交，源码未变）：wall **5m03s**；build-test **1m41s**（Build 步 134s→**0s**，完全命中）、zweq-cloud 2m23s。但 e2e / e2e-PG / pg-wire / e2e-browser 的 `zig build` 仍全量重编（同一份缓存、同一提交，仅 build-test 命中；跨 job 命中失效的原因未定位），因此 wall 仍由 e2e 内的 ~190s 编译主导。结论：CI 实际提速主要来自工具链缓存（每个 job 55–91s→7–8s）与 apt 跳过，wall 变化不大；要让 e2e 也从 0s 起跑还需另查 Zig 缓存 key 的跨 job 差异。
+- Release（v0.8.18）实测：linux-binary 待回填 / docker-image 待回填 / 总 待回填（对照 v0.8.17：6m38s / 12m24s / 12m24s）。
+- `check_version_sync.py` 0.8.18、`check_docs_paths.py`、三个 YAML 解析、prune 脚本 `bash -n` 通过；`zig build test` 226/226（未改运行时代码，仅 version 常量）。
 ## [0.8.17] - 2026-12-29
 
 ### Changed — 依赖升级 zmodu v0.45.0 / zent v1.1.1
