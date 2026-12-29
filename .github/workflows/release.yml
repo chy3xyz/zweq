@@ -19,9 +19,10 @@ jobs:
       - uses: ./.github/actions/setup-zig
 
       - name: Restore Zig deps cache (reuse the CI cache for this commit)
-        # 与 CI build-test 同一个 key 家族：tag 指向的提交与 main 上跑 CI 的提交 SHA 相同，
-        # 命中可直接跳过依赖包拉取（zig-pkg）与 translate-c 头文件翻译（~43s）。
-        # tag run 若读不到 main 作用域的缓存（GitHub 缓存按 ref 隔离）则自然 fallback 冷构建。
+        # 与 CI build-test 同一个 key 家族：tag 指向的提交与 main 上跑 CI 的提交 SHA 相同。
+        # 实测 tag run 能读到 main 作用域的缓存（v0.8.18 精确命中 CI 的 zig-build key）：
+        # zig-pkg 依赖包与 translate-c 输出被复用；但 ReleaseSmall 的 exe 编译产物与 CI 的
+        # Debug 缓存不通用，编译本身照常跑。tag 提交在 main 上没跑过 CI 时自然冷构建。
         uses: actions/cache/restore@v4
         with:
           path: |

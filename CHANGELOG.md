@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CI 工具链缓存**：6 个 job 的 Setup Zig 从 55–91s 降到 **7–8s**（首次 cold 下载后缓存 `~/.cache/zig-toolchain/0.17.1` 82.8MB）。
 - **CI 冷缓存 run `52503625590`**（合并后首次，跨提交缓存尚未建立）：wall **4m59s**（10:44:02→10:49:01）；build-test 4m16s（此前 5m21s）、pg-wire 3m04s（此前 4m15s）、e2e-PG 3m40s（此前 5m08s）、zweq-cloud 3m13s（此前 3m39s）、e2e 4m58s、e2e-browser 4m57s。e2e-PG 首跑 chaos 断言偶发失败（恢复后 1 个请求仍 503）→ `gh run rerun --failed` 通过；rerun 命中 build-test 同 key 缓存，E2E 步 174s→130s。
 - **CI 暖缓存 run `52506521737`**（docs-only 提交，源码未变）：wall **5m03s**；build-test **1m41s**（Build 步 134s→**0s**，完全命中）、zweq-cloud 2m23s。但 e2e / e2e-PG / pg-wire / e2e-browser 的 `zig build` 仍全量重编（同一份缓存、同一提交，仅 build-test 命中；跨 job 命中失效的原因未定位），因此 wall 仍由 e2e 内的 ~190s 编译主导。结论：CI 实际提速主要来自工具链缓存（每个 job 55–91s→7–8s）与 apt 跳过，wall 变化不大；要让 e2e 也从 0s 起跑还需另查 Zig 缓存 key 的跨 job 差异。
-- Release（v0.8.18）实测：linux-binary 待回填 / docker-image 待回填 / 总 待回填（对照 v0.8.17：6m38s / 12m24s / 12m24s）。
+- **Release run `52509532392`（v0.8.18）**：wall **6m42s**（11:20:09→11:26:51；v0.8.17 为 **12m24s**，**快 46%**）。
+  - `docker-image`：**5m31s**（v0.8.17 12m24s）；build-push 331s，其中 #16 `zig build -Doptimize=ReleaseSmall` 290s（`compile exe zweq` 2m / `zweq-admin` 17s；v0.8.17 的 ReleaseSafe 为 689s、8m / 58s）；GHA 层缓存生效（`importing cache manifest from gha`，#11/#12/#18–#21 `CACHED`）。
+  - `linux-binary`：**6m20s**（v0.8.17 6m38s）；setup-zig 4s（缓存）、`System libraries` 因头文件已在而跳过 apt；`Restore Zig deps cache` 精确命中 CI 的 `zig-build-...-<sha>` 缓存（**实测 tag run 能读 main 作用域缓存**），但 ReleaseSmall 的 exe 编译产物与 CI 的 Debug 不通用，`Build (ReleaseSmall)` 仍 380s（编译本身 3m 级，无法跨 tag 命中）。
 - `check_version_sync.py` 0.8.18、`check_docs_paths.py`、三个 YAML 解析、prune 脚本 `bash -n` 通过；`zig build test` 226/226（未改运行时代码，仅 version 常量）。
 ## [0.8.17] - 2026-12-29
 
