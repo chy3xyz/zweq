@@ -22,10 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linux-binary`：改用缓存版 `setup-zig`；`System libraries` 只在缺 `sqlite3.h` / `libpq-fe.h` 时才 apt（ubuntu-latest 已自带，此前 `apt-get update` 空跑 ~40s 且输出 `0 newly installed`）；用与 CI 同一 key 家族 restore `zig-pkg` / `~/.cache/zig` / `.zig-cache`（tag 提交与 main 上跑 CI 的提交同 SHA；若 tag run 因缓存作用域读不到 main 的缓存，则自动回退为冷构建）。
 
 ### Verified
-- CI 冷缓存 run `<CI1>`：wall `<T>`；暖缓存 run `<CI2>`：wall `<T2>`（对照：0.8.16 CI 5m21s；0.8.17 CI 17.6min 含 e2e 排队 12.5min）。
-- Release run `<REL>`（v0.8.18）：linux-binary `<L>` / docker-image `<D>` / 总 `<R>`（对照 v0.8.17：6m38s / 12m24s / 12m24s）。
-- `zig build test` 226/226；`check_version_sync.py` 0.8.18、`check_docs_paths.py`、三个 YAML 解析通过（本版仅改 CI/Release/Dockerfile 与 version 常量）。
-
+- CI 冷缓存 run `52503625590`（合并后首次，缓存未建立）：wall **4m59s**（10:44:02→10:49:01）；build-test 4m16s（此前 5m21s）、pg-wire 3m04s（此前 4m15s）、e2e-PG 3m40s（此前 5m08s）、zweq-cloud 3m13s（此前 3m39s）；e2e 4m58s、e2e-browser 4m57s（这两个 job 的编译在本次 runner 上偏慢，冷缓存无复用）。
+- e2e-PG 首跑 chaos 断言偶发失败（恢复后 1 个请求仍 503）→ `gh run rerun --failed` 通过；rerun 命中 build-test 保存的同一 key 缓存（`.zig-cache` 151MB）：E2E 步 174s→130s（translate-c 头文件翻译与依赖拉取被复用），但 exe 的 zcu 仍重编（Zig 的编译产物按内容哈希，跨提交本来就失效；同 SHA 命中为何没省掉整次编译尚未定位，属增量收益）。
+- CI 暖缓存（docs-only 提交，源码未变）run 待回填：wall 待回填。
+- Release run 待回填（v0.8.18）：linux-binary 待回填 / docker-image 待回填 / 总 待回填（对照 v0.8.17：6m38s / 12m24s / 12m24s）。
+- `check_version_sync.py` 0.8.18、`check_docs_paths.py`、三个 YAML 解析通过；`zig build test` 226/226（未改源码，仅 version 常量）。
 ## [0.8.17] - 2026-12-29
 
 ### Changed — 依赖升级 zmodu v0.45.0 / zent v1.1.1
