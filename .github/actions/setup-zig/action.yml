@@ -1,0 +1,37 @@
+# 缓存版 Zig 0.17.1 安装（CI 的 6 个 job 与 Release 共用）。
+# 之前每个 job 现场 curl 官方 tarball（实测单次 6~91s，多数 55-90s，是并行 job 里普遍的固定开销）；
+# 这里用 actions/cache 缓存解压后的工具链（~250MB，放 ~/.cache 下不需要 sudo），命中后几秒完成。
+# 下载源仍是 ziglang.org 官方 URL：mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼出的官方
+# URL 报 Invalid URL（连续三轮 CI 实证），所以不用该 action。
+name: Setup Zig
+description: Install Zig 0.17.1 from ziglang.org with an actions/cache-backed toolchain cache
+
+inputs:
+  version:
+    description: Zig version to install
+    required: false
+    default: "0.17.1"
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Zig toolchain
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/zig-toolchain/${{ inputs.version }}
+        key: zig-toolchain-${{ runner.os }}-x86_64-${{ inputs.version }}
+
+    - name: Download Zig (cache miss only)
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dest="$HOME/.cache/zig-toolchain/${{ inputs.version }}"
+        mkdir -p "$dest"
+        curl -fsSLo /tmp/zig.tar.xz "https://ziglang.org/download/${{ inputs.version }}/zig-x86_64-linux-${{ inputs.version }}.tar.xz"
+        tar -xJf /tmp/zig.tar.xz -C "$dest" --strip-components=1
+
+    - name: Add Zig to PATH
+      shell: bash
+      run: echo "$HOME/.cache/zig-toolchain/${{ inputs.version }}" >> "$GITHUB_PATH"

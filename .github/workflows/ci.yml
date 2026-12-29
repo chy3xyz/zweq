@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+# 同一 ref 只保留最新一次 run：新 push 取消旧 run（含排队中的），把 runner 让给最新提交。
+# 2026-12-29 的 run 52486991330 里 e2e 因 runner 排队 12.5min 才开跑（10 个 job 同时申请 runner），
+# 这是 CI wall 的最大偶发来源。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   secrets-scan:
     # 全历史 secret 扫描（gitleaks）。误报收编进 .gitleaksignore（指纹制，逐条带处置说明）：
@@ -39,16 +46,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.1
-        # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
-        # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
-        run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
+      - name: Cache Zig deps + build cache
+        # 跨提交复用：依赖包拉取（zig-pkg，实测 ~1min）与未变化的编译步骤输出
+        # （translate-c 头文件翻译 ~43s、compiler_rt 等，存于 .zig-cache）。key 以提交 SHA
+        # 结尾，restore-keys 前缀回退到上一个提交的缓存；只有 build-test 保存缓存，
+        # 其它 Zig job 用 actions/cache/restore 只还原，避免同一份缓存被多 job 重复上传。
+        uses: actions/cache@v4
+        with:
+          path: |
+            zig-pkg
+            ~/.cache/zig
+            .zig-cache
+          key: zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-
+
+      - uses: ./.github/actions/setup-zig
 
       - name: Build
-        run: zig build
+        run: |
+          touch /tmp/zig-build-start
+          zig build
 
       - name: File size lint (≤1800 lines)
         run: zig build lint-size
@@ -105,6 +123,11 @@ jobs:
           ZWEQ_TEST_PG_CONNINFO: host=localhost port=5432 dbname=zweq_test user=zweq password=testpass
         run: zig build test --summary all
 
+      - name: Prune stale Zig cache entries (keep the cache bounded)
+        # .zig-cache 里每次提交新生成的 exe/test 大产物（*_zcu.o / 可执行文件）旧提交不再命中；
+        # 剪掉旧大产物、保留 translate-c 等小产物，避免 actions/cache 随提交数无界增长。
+        run: bash .github/scripts/prune-zig-cache.sh .zig-cache /tmp/zig-build-start
+
   pg-wire:
     # PostgreSQL-wire 兼容（HeliosDB Nano，in-memory、每次全新实例）：对不带
     # 完整 PG 目录的 wire 兼容服务器跑全量单测（含 40+ 表迁移 + CRUD 冒烟 +
@@ -116,13 +139,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.1
-        # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
-        # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
-        run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
+      - name: Restore Zig deps + build cache
+        # 只还原不保存：缓存由 build-test（同一 key 家族）写入；本 job 复用上一提交的
+        # 依赖包与 translate-c 等稳定产物，同 SHA 的 job 重跑还能直接命中 build-test 的产物。
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zig-pkg
+            ~/.cache/zig
+            .zig-cache
+          key: zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-
+
+      - uses: ./.github/actions/setup-zig
 
       - name: Start HeliosDB Nano
         run: |
@@ -164,13 +194,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.1
-        # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
-        # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
-        run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
+      - name: Restore Zig deps + build cache
+        # 只还原不保存：缓存由 build-test（同一 key 家族）写入；本 job 复用上一提交的
+        # 依赖包与 translate-c 等稳定产物，同 SHA 的 job 重跑还能直接命中 build-test 的产物。
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zig-pkg
+            ~/.cache/zig
+            .zig-cache
+          key: zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-
+
+      - uses: ./.github/actions/setup-zig
 
       - name: E2E (fresh SQLite + admin/fan suites + shutdown leak gate)
         run: ./scripts/run_e2e.sh
@@ -228,14 +265,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.1
-        run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
+      - name: Restore Zig deps + build cache
+        # 只还原不保存：缓存由 build-test（同一 key 家族）写入；本 job 复用上一提交的
+        # 依赖包与 translate-c 等稳定产物，同 SHA 的 job 重跑还能直接命中 build-test 的产物。
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zig-pkg
+            ~/.cache/zig
+            .zig-cache
+          key: zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-
 
-      - name: psql client
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - uses: ./.github/actions/setup-zig
+
+      - name: psql client (skip apt when already present)
+        # ubuntu-latest 镜像通常自带 PostgreSQL 客户端（psql）；只有缺命令时才 apt。
+        run: |
+          if command -v psql >/dev/null 2>&1; then
+            echo "psql already present: $(psql --version)"
+          else
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
 
       - name: E2E against PostgreSQL (both suites + shutdown leak gate)
         env:
@@ -319,21 +371,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.1
-        # mlugg/setup-zig 的 mirror 服务 404、mirror:false 拼官方 URL 报 Invalid URL（连续三轮 CI 实证），
-        # 弃用该 action，改为与 Dockerfile 完全同构的官方源直下。
-        run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
+      - name: Cache Zig deps + build cache (zweq-cloud)
+        # zweq-cloud 有独立的 build.zig.zon，缓存路径与 key 家族单列。
+        uses: actions/cache@v4
+        with:
+          path: |
+            zweq-cloud/zig-pkg
+            zweq-cloud/.zig-cache
+            ~/.cache/zig
+          key: zig-build-cloud-${{ runner.os }}-${{ hashFiles('zweq-cloud/build.zig.zon', 'zweq-cloud/build.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-cloud-${{ runner.os }}-${{ hashFiles('zweq-cloud/build.zig.zon', 'zweq-cloud/build.zig') }}-
+
+      - uses: ./.github/actions/setup-zig
 
       - name: Build zweq-cloud
         working-directory: zweq-cloud
-        run: zig build
+        run: |
+          touch /tmp/zig-build-start
+          zig build
 
       - name: Unit tests (zweq-cloud)
         working-directory: zweq-cloud
         run: zig build test
+
+      - name: Prune stale Zig cache entries (keep the cache bounded)
+        # .zig-cache 里每次提交新生成的 exe/test 大产物（*_zcu.o / 可执行文件）旧提交不再命中；
+        # 剪掉旧大产物、保留 translate-c 等小产物，避免 actions/cache 随提交数无界增长。
+        run: bash .github/scripts/prune-zig-cache.sh zweq-cloud/.zig-cache /tmp/zig-build-start
 
   frontend:
     runs-on: ubuntu-latest
@@ -375,12 +440,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig 0.17.1
-        working-directory: .
-        run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
+      - name: Restore Zig deps + build cache
+        # 只还原不保存：缓存由 build-test（同一 key 家族）写入；本 job 复用上一提交的
+        # 依赖包与 translate-c 等稳定产物，同 SHA 的 job 重跑还能直接命中 build-test 的产物。
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zig-pkg
+            ~/.cache/zig
+            .zig-cache
+          key: zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-
+
+      - uses: ./.github/actions/setup-zig
 
       - name: Setup Node
         uses: actions/setup-node@v4

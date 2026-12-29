@@ -35,10 +35,14 @@ WORKDIR /src
 COPY build.zig build.zig.zon db_link.zig ./
 COPY src ./src
 COPY scripts ./scripts
+# 编译级别用 ReleaseSmall（与 linux-binary 发布产物一致）：容器内缓存无法跨 run 复用，
+# 每次 release 都要从零编译；实测 ReleaseSafe 的 LLVM 优化要 ~8min（MaxRSS 7GB），
+# ReleaseSmall 只要 ~3min（MaxRSS 2GB），是 Release workflow（12m24s）的最大瓶颈。
+# 代价：镜像内二进制不再带 runtime safety 检查（越界/溢出为 UB），与现有发布二进制一致。
 # BuildKit cache mount 复用依赖 fetch 与编译缓存（.zig-cache 本地 / ~/.cache/zig 全局）
 RUN --mount=type=cache,target=/src/.zig-cache \
     --mount=type=cache,target=/root/.cache/zig \
-    zig build -Doptimize=ReleaseSafe --summary all
+    zig build -Doptimize=ReleaseSmall --summary all
 # 运行镜像不需要调试符号：strip 掉 DWARF/符号表，二进制约 100MB → 30MB 级
 RUN apk add --no-cache binutils \
  && strip /src/zig-out/bin/zweq /src/zig-out/bin/zweq-admin

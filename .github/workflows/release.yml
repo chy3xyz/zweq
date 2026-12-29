@@ -16,13 +16,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Setup Zig 0.17.1
+      - uses: ./.github/actions/setup-zig
+
+      - name: Restore Zig deps cache (reuse the CI cache for this commit)
+        # 与 CI build-test 同一个 key 家族：tag 指向的提交与 main 上跑 CI 的提交 SHA 相同，
+        # 命中可直接跳过依赖包拉取（zig-pkg）与 translate-c 头文件翻译（~43s）。
+        # tag run 若读不到 main 作用域的缓存（GitHub 缓存按 ref 隔离）则自然 fallback 冷构建。
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zig-pkg
+            ~/.cache/zig
+            .zig-cache
+          key: zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-${{ github.sha }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'build.zig', 'db_link.zig') }}-
+      - name: System libraries (skip apt when headers already present)
+        # ubuntu-latest 已自带 libsqlite3-dev / libpq-dev（此前 apt 输出「0 newly installed」实证）；
+        # 而 apt-get update 在 runner 上实测 ~40s（6.9MB @ 184kB/s），只在缺头文件时才装。
         run: |
-          curl -fsSLo /tmp/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          echo /opt/zig >> "$GITHUB_PATH"
-      - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev
+          need=0
+          [ -f /usr/include/sqlite3.h ] || need=1
+          [ -f /usr/include/libpq-fe.h ] || [ -f /usr/include/postgresql/libpq-fe.h ] || need=1
+          if [ "$need" = 1 ]; then
+            sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev
+          else
+            echo "libsqlite3-dev / libpq-dev already present; skip apt"
+          fi
       - name: Build (ReleaseSmall)
         run: zig build -Doptimize=ReleaseSmall --summary all
       - name: Package
@@ -64,3 +84,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # BuildKit 层缓存（GitHub Actions cache）：重试/同源重建时跳过 apk、npm ci 与未变的层。
+          # 注意：Dockerfile 里 Zig 编译用的是 cache mount（不随 cache-to 导出），源码一变就会
+          # 重新编译；镜像内的编译级别已在 Dockerfile 调成 ReleaseSmall（见该文件说明）。
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

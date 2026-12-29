@@ -88,7 +88,7 @@ pub fn SystemApi(comptime CacheT: type, comptime TaskSvcT: type) type {
             try ctx.okValue(.{
                 .app = "zweq",
                 // Keep in sync with .version in build.zig.zon.
-                .version = "0.8.17",
+                .version = "0.8.18",
                 .uptime_seconds = now - self.started_at,
                 .db = self.db_kind,
                 .mail = .{ .smtp = self.smtp_enabled, .console = self.mail_console },

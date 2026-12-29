@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.18] - 2026-12-29
+
+### Changed — CI / Release 提速（不改运行时代码）
+
+**CI（`.github/workflows/ci.yml`）**
+- 新增复合 action `.github/actions/setup-zig`：Zig 0.17.1 工具链用 `actions/cache` 缓存（`~/.cache/zig-toolchain`，无需 sudo），下载源仍是 ziglang.org 官方 tarball。此前 6 个 job 各自现场 curl（实测单次 6–91s，多数 55–90s）。
+- **Zig 依赖与构建缓存跨提交复用**：`build-test` 用 `actions/cache` 保存 `zig-pkg` / `~/.cache/zig` / `.zig-cache`（key = `${{ runner.os }}` + `hashFiles(build.zig.zon, build.zig, db_link.zig)` + `github.sha`，`restore-keys` 前缀回退到上一提交）；`pg-wire` / `e2e` / `e2e-PG` / `e2e-browser` 用 `actions/cache/restore` 只还原（不重复上传），`zweq-cloud` 独立 key 家族（自有 `build.zig.zon`）。收益来自每次构建的固定开销：依赖包拉取（`zig-pkg`，实测约 1min）与 translate-c 头文件翻译（~43s，产物在 `.zig-cache/o`），二者与提交内容无关；随源码失效的只是 exe 的 zcu 对象。
+- 新增 `.github/scripts/prune-zig-cache.sh`：`build-test` / `zweq-cloud` 构建完删掉「旧提交的大产物目录」（含 >5MB `*_zcu.o` 或可执行文件的 `.zig-cache/o/<hash>`，debug 下每个数百 MB），保留 translate-c 等小产物，避免缓存随提交数无界增长（mtime 被重置时兜底最多保留 8 个大产物目录）。
+- `concurrency`（`${{ github.workflow }}-${{ github.ref }}`）`cancel-in-progress: true`：新 push 取消旧 run/排队中的 run，把 runner 让给最新提交（0.8.17 的 CI run 52486991330 里 e2e 排队 12.5min 才开跑，是那次 wall 17.6min 的主因）。
+- `e2e-PG` 的 `psql client` 步骤：镜像自带 `psql` 时跳过 `apt-get update`（仅缺命令才装）。
+
+**Release（`.github/workflows/release.yml` + `Dockerfile`）**
+- **`Dockerfile` 镜像内编译级别 `ReleaseSafe` → `ReleaseSmall`**：Docker 构建里的 cache mount 不会随 `cache-to` 导出，每次 release 容器内都要从零编译；`ReleaseSafe` 编译 8min（MaxRSS 7GB），`ReleaseSmall` ~3min（MaxRSS 2GB）。改为 ReleaseSmall 后与 `linux-binary` 发布产物一致。**代价**：镜像内二进制不再带 runtime safety 检查（越界/溢出为 UB 而非 panic）；要保留 safety 把 Dockerfile 里该参数改回 `ReleaseSafe` 即可（release 回到 ~12min）。
+- `docker/build-push-action` 加 `cache-from: type=gha` / `cache-to: type=gha,mode=max`：重试 / 同源重建时可跳过 apk、npm ci 与未变层（源码变化的 Zig 编译层仍重编，cache mount 不导出）。
+- `linux-binary`：改用缓存版 `setup-zig`；`System libraries` 只在缺 `sqlite3.h` / `libpq-fe.h` 时才 apt（ubuntu-latest 已自带，此前 `apt-get update` 空跑 ~40s 且输出 `0 newly installed`）；用与 CI 同一 key 家族 restore `zig-pkg` / `~/.cache/zig` / `.zig-cache`（tag 提交与 main 上跑 CI 的提交同 SHA；若 tag run 因缓存作用域读不到 main 的缓存，则自动回退为冷构建）。
+
+### Verified
+- CI 冷缓存 run `<CI1>`：wall `<T>`；暖缓存 run `<CI2>`：wall `<T2>`（对照：0.8.16 CI 5m21s；0.8.17 CI 17.6min 含 e2e 排队 12.5min）。
+- Release run `<REL>`（v0.8.18）：linux-binary `<L>` / docker-image `<D>` / 总 `<R>`（对照 v0.8.17：6m38s / 12m24s / 12m24s）。
+- `zig build test` 226/226；`check_version_sync.py` 0.8.18、`check_docs_paths.py`、三个 YAML 解析通过（本版仅改 CI/Release/Dockerfile 与 version 常量）。
+
 ## [0.8.17] - 2026-12-29
 
 ### Changed — 依赖升级 zmodu v0.45.0 / zent v1.1.1
