@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.17] - 2026-12-29
+
+### Changed — 依赖升级 zmodu v0.45.0 / zent v1.1.1
+- `zmodu` v0.44.0 → **v0.45.0**（含我们已合并的 3 个 PR：`Route.bypass_middleware`、`ProfileConfig.access_log` 默认关闭、`productionProfile` liveness bypass；以及 zent 1.1 适配、hot-path harden 规则、`verify` 失败退出码 1、b11 修复等）；`zent` v1.0.0 → **v1.1.1**（`QueryStats`、`paged()` 单语句 `COUNT(*) OVER()`、`health_check_interval_ms` 等）。`zweq-cloud/build.zig.zon` 同步。
+- **zmodu 0.45 适配**：`Application.init` 新 comptime `ModuleGraph.validateOrFail` 对 33 模块图超过 Zig 1000 分支求值配额 → `main.zig` 改用文档化逃生舱 `ApplicationBuilder.buildUnchecked(...)`（运行时 `validateModules` 仍执行，实测启动日志 `All module dependencies validated successfully (33 modules)`）。
+- **zen 1.1 能力采用**：`db.zig` `PoolEnv`/`PoolTuning` 接入 `health_check_interval_ms`（`ZENT_POOL_HEALTH_CHECK_INTERVAL_MS`，`production` 预设默认 5000ms）→ 不再需要应用侧 `ZENT_POOL_HEALTH_CHECK_ON_BORROW=0` 调参来省 ping。
+- **zmodu 0.45 harden 新 advisory 清零**：`borrow-health-check` 通过接入 interval 消除；7 条 `hot-path-log` 为失败路径 warn（DB 错误/预算耗尽/租户回落）与 opt-in `ZWEQ_REQUEST_LOG=1` 访问行，逐行 `// harden: ignore hot-path-log` 注明理由 → `harden: blocking=0 findings=0`。
+- **b11 误报清理**：zmodu 0.45 修复 b11 启发式后，删除全仓 50 处 `// audit: ignore b11` 过时注释（audit 仍 PASS）。
+- CI zmodu clone tag → **v0.45.0**；docs（TESTING/MODULITH/CONFIGURATION）同步。版本 0.8.16 → **0.8.17**。
+
+### Verified
+- `zig build test` 226/226；e2e 全过；chaos pool CHAOS OK；zweq-cloud build OK；zmodu 0.45 CLI：audit PASS / doctor ok / verify pass / harden blocking 0 findings 0 / deadcode 0 / ai audit 0。
+
 ## [0.8.16] - 2026-12-28
 
 ### Added — `/health/live` 快速通道（链首中间件，跳过 17 层链）

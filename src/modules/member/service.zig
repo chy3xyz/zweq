@@ -135,7 +135,7 @@ pub const MemberService = struct {
             errcode: i64 = 0,
             errmsg: []const u8 = "",
             tag: struct { id: i64 = 0, name: []const u8 = "" } = .{},
-        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| { // audit: ignore b11 — err 已传给 logFailure 做分类统计
+        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| {
             wechat_log.logFailure("member.createWxTag", err);
             return error.WechatApiError;
         };
@@ -174,7 +174,7 @@ pub const MemberService = struct {
             // 微信 tag 对象带 `count`（该标签下的用户数），宽容模式不会因它失败，
             // 但显式声明更贴合契约。
             tags: []struct { id: i64 = 0, name: []const u8 = "", count: i64 = 0 } = &.{},
-        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| { // audit: ignore b11 — err 已传给 logFailure 做分类统计
+        }, self.allocator, resp, .{ .ignore_unknown_fields = true }) catch |err| {
             wechat_log.logFailure("member.listWxTags", err);
             return error.WechatApiError;
         };

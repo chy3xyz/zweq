@@ -70,7 +70,7 @@ pub fn authTenantId(ctx: *http.Context) ?i64 {
 /// 有意保持静默,不要用本函数。
 pub fn authTenantIdOrDefault(ctx: *http.Context, default_tenant_id: i64) i64 {
     return authTenantId(ctx) orelse {
-        std.log.warn("[tenant] {s}: attr 缺失,回落默认租户 {d}", .{ ctx.route_template orelse ctx.path, default_tenant_id });
+        std.log.warn("[tenant] {s}: attr 缺失,回落默认租户 {d}", .{ ctx.route_template orelse ctx.path, default_tenant_id }); // harden: ignore hot-path-log — 回落默认租户是配置缺失的异常分支（正常路径 authTenantId 有值，不打印）
         return default_tenant_id;
     };
 }

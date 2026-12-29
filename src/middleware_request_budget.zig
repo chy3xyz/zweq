@@ -41,6 +41,6 @@ fn spent(ctx: *http.Context) bool {
 }
 
 fn reject(ctx: *http.Context) !void {
-    std.log.warn("[request_budget] 请求预算耗尽，提前终止 {s} {s}", .{ ctx.method.toString(), ctx.raw_path });
+    std.log.warn("[request_budget] 请求预算耗尽，提前终止 {s} {s}", .{ ctx.method.toString(), ctx.raw_path }); // harden: ignore hot-path-log — 请求预算耗尽的 408 降级告警（失败路径）
     try ctx.sendErrorResponse(408, 408, "请求超时，请稍后重试");
 }

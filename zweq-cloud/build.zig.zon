@@ -6,16 +6,16 @@
     .dependencies = .{
         // zent/zwechat/zmodu 均按 tag + 提交 SHA pin（zmodu 0.44.0：modulith 子域边界）。
         .zent = .{
-            .url = "git+https://github.com/chy3xyz/zent?ref=v1.0.0#7efb6c60e8fcca282fd85afe4984e2eca5e7285b",
-            .hash = "zent-1.0.0-oiur-7t4RQDdksAuxV-44P9imVyifXc5cXqjUmdrFQc1",
+            .url = "git+https://github.com/chy3xyz/zent?ref=v1.1.1#54a4ca4339de1d746527912393e8c989fd0008ac",
+            .hash = "zent-1.1.1-oiur-9O4RgA_EFqNJ2-vJ9CSSp4FBXKJ8l-SKHkvvRwE",
         },
         .zwechat = .{
             .url = "git+https://github.com/chy3xyz/zwechat?ref=v0.10.1#824aa34b9aa4c38f454d2114fd59d5bca69f0bc7",
             .hash = "zwechat-0.10.1-C1V2ZBBQPAD2QLOFp8Z6lrh9hZA_Mm3lnK6LeWKb5doi",
         },
         .zmodu = .{
-            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.44.0#27396c930a877f4713cde0906f5f84d14ca4fdf1",
-            .hash = "zmodu-0.44.0-gBUSKwuR1gCJRntAaGZW2OC0E3ifEf1XLD1eQFj1lBiB",
+            .url = "git+https://github.com/chy3xyz/zmodu?ref=v0.45.0#86547baad6b35af967eacaed7194ff2bc2492a0f",
+            .hash = "zmodu-0.45.0-gBUSK8cW2QC2nCu5QBfNpP-5DvivsY1wQxxfNaDFQlWT",
         },
     },
     .paths = .{

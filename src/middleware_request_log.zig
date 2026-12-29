@@ -60,7 +60,7 @@ pub fn requestLog() http.Middleware {
                 // （release 默认日志级别下零输出，仅留 request_id 响应头）。
                 if (requestLogEnabled()) {
                     const ts = if (ctx.io) |io| zigmodu.time.wallClockSeconds(io) else zigmodu.time.monotonicNowSeconds();
-                    std.log.info("{{\"ts\":{d},\"request_id\":\"{s}\",\"method\":\"{s}\",\"path\":\"{s}\",\"status\":{d},\"elapsed_us\":{d},\"ip\":\"{s}\",\"tenant_id\":\"{s}\",\"user_id\":\"{s}\",\"app\":\"{s}\"}}", .{ ts, rid, method, path, ctx.status_code, elapsed_us, ip, tenant_id, user_id, app });
+                    std.log.info("{{\"ts\":{d},\"request_id\":\"{s}\",\"method\":\"{s}\",\"path\":\"{s}\",\"status\":{d},\"elapsed_us\":{d},\"ip\":\"{s}\",\"tenant_id\":\"{s}\",\"user_id\":\"{s}\",\"app\":\"{s}\"}}", .{ ts, rid, method, path, ctx.status_code, elapsed_us, ip, tenant_id, user_id, app }); // harden: ignore hot-path-log — 仅 ZWEQ_REQUEST_LOG=1 显式开启的访问行（默认关）
                 }
             }
         }.handle,

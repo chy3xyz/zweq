@@ -92,7 +92,7 @@ pub const CouponService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0) return error.InvalidInput;
         if (amount < 0 or min_amount < 0 or total < 0) return error.InvalidInput;
         if (per_user < 1) return error.InvalidInput;
-        const row_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.update` 的同名捕获触发启发式
+        const row_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const row = row_opt orelse return error.NotFound;
         defer row.free(self.allocator);
         _ = self.store.update(id, title, amount, min_amount, total, @max(1, per_user), start_at, end_at, status, self.now()) catch |db_err| return db_mod.toServiceError(db_err);

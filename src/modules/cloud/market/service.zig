@@ -108,12 +108,12 @@ pub fn installPackage(self: *CloudService, tenant_id: i64, name: []const u8, acc
     if (mf_owned) |*m| {
         if (self.dyn_table_store) |dts| {
             for (m.tables) |*t| {
-                _ = dts.register(tenant_id, m.name, t.name, t.title, t.columns_json, self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下方 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+                _ = dts.register(tenant_id, m.name, t.name, t.title, t.columns_json, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
             }
         }
     }
 
-    const module_id = self.module_svc.register(tenant_id, mod_name, mod_title, mod_version) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下方 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+    const module_id = self.module_svc.register(tenant_id, mod_name, mod_title, mod_version) catch |db_err| return db_mod.toServiceError(db_err);
     if (account_id > 0) {
         _ = self.module_svc.bind(tenant_id, account_id, mod_name, "active") catch |db_err| return db_mod.toServiceError(db_err);
     }

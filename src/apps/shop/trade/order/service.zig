@@ -297,7 +297,7 @@ pub fn markPaid(self: *ShopService, tenant_id: i64, account_id: i64, order_id: i
         const dist_mod = @import("../../../distribution/service.zig");
         const dsvc: *dist_mod.DistributionService = @ptrCast(@alignCast(ds)); // audit: ignore b21 — ds 来自 self.dist_svc，装配期一次性指向 State 内 DistributionService 单例（地址稳定），非共享 map
         // 买家已支付成功，分佣失败只影响上级佣金，不阻断订单；留痕供对账。
-        _ = dsvc.distribute(tenant_id, account_id, o.openid, pay_amount) catch |err| std.log.err("[shop] 支付成功同步分佣失败 openid={s} amount={d} err={s}", .{ o.openid, pay_amount, @errorName(err) }); // audit: ignore b11 — 误报：err 已在同行 @errorName(err) 使用，下方丢弃返回值行 `msvc.adjust` 的同名捕获触发启发式
+        _ = dsvc.distribute(tenant_id, account_id, o.openid, pay_amount) catch |err| std.log.err("[shop] 支付成功同步分佣失败 openid={s} amount={d} err={s}", .{ o.openid, pay_amount, @errorName(err) });
     }
     // 会员积分累计：1 元 = 1 积分。
     if (self.member_svc) |ms| {
@@ -334,7 +334,7 @@ pub fn cancelOrder(self: *ShopService, tenant_id: i64, openid: []const u8, order
 
 /// 确认收货（已发货 → 已完成）。
 pub fn confirmOrder(self: *ShopService, order_id: i64) ShopError!void {
-    const o_opt = self.store.trade.getOrder(order_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.trade.updateOrderStatus` 的同名捕获触发启发式
+    const o_opt = self.store.trade.getOrder(order_id) catch |db_err| return db_mod.toServiceError(db_err);
     const o = o_opt orelse return error.NotFound;
     defer o.free(self.allocator);
     if (o.status != 2) return error.OrderStateConflict;
@@ -343,11 +343,11 @@ pub fn confirmOrder(self: *ShopService, order_id: i64) ShopError!void {
 
 /// 管理端发货。
 pub fn shipOrder(self: *ShopService, order_id: i64, company: []const u8, no: []const u8) ShopError!void {
-    const o_opt = self.store.trade.getOrder(order_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.trade.updateOrderExpress` 的同名捕获触发启发式
+    const o_opt = self.store.trade.getOrder(order_id) catch |db_err| return db_mod.toServiceError(db_err);
     const o = o_opt orelse return error.NotFound;
     defer o.free(self.allocator);
     if (o.status != 1) return error.OrderStateConflict;
-    _ = self.store.trade.updateOrderExpress(order_id, company, no, self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.trade.updateOrderStatus` 的同名捕获触发启发式
+    _ = self.store.trade.updateOrderExpress(order_id, company, no, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     _ = self.store.trade.updateOrderStatus(order_id, 2, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
 }
 

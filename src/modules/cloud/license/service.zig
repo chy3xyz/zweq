@@ -79,7 +79,7 @@ fn genLicenseKey(self: *CloudService, allocator: std.mem.Allocator) ![]const u8 
 /// Issue a new license valid for `days`. Returns the row (caller frees).
 pub fn generateLicense(self: *CloudService, allocator: std.mem.Allocator, tenant_id: i64, days: i64) CloudError!LicenseRow {
     if (days <= 0) return error.InvalidDays;
-    const key = genLicenseKey(self, allocator) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下方 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+    const key = genLicenseKey(self, allocator) catch |db_err| return db_mod.toServiceError(db_err);
     defer allocator.free(key);
     const expires_at = self.now() + days * 86400;
     _ = self.store.createLicense(tenant_id, key, expires_at, self.now()) catch |db_err| return db_mod.toServiceError(db_err);

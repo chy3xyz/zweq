@@ -183,7 +183,14 @@ fn mainBody(init: std.process.Init) !void {
     defer svc_state.deinit(allocator);
 
     // ── ZigModu module lifecycle (Application API: scan + validate + start/stop) ──
-    var app = try zigmodu.Application.init(io, allocator, "zweq", .{
+    // zmodu 0.45.0：Application.init 现在在 comptime 跑 ModuleGraph.validateOrFail；33 模块的图
+    // 超过 Zig 默认 1000 分支求值配额（analyze 未 @setEvalBranchQuota）。用文档化的逃生舱
+    // buildUnchecked：运行时 validateModules 仍会跑（validate_on_start 默认 true），CI 另有
+    // zmodu verify/doctor 覆盖模块图。
+    var app_builder = zigmodu.ApplicationBuilder.init(allocator, io);
+    defer app_builder.deinit();
+    _ = app_builder.withName("zweq");
+    var app = try app_builder.buildUnchecked(.{
         tenant.module,
         user.module,
         auth.module,
@@ -217,7 +224,7 @@ fn mainBody(init: std.process.Init) !void {
         points.module,
         app_platform.module,
         app_runtime.module,
-    }, .{});
+    });
     defer app.deinit();
     try app.start();
     defer app.stop();

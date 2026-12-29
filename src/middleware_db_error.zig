@@ -95,9 +95,9 @@ pub fn sendDbError(ctx: *http.Context, err: anyerror) !void {
     bump(class);
     const h = httpForClass(class, err);
     if (h.status >= 500) {
-        std.log.err("[db] {s} {s}: {s} → {d}", .{ ctx.method.toString(), ctx.raw_path, @errorName(err), h.status });
+        std.log.err("[db] {s} {s}: {s} → {d}", .{ ctx.method.toString(), ctx.raw_path, @errorName(err), h.status }); // harden: ignore hot-path-log — DB 错误路径（非正常链路）；容量类只按失败计数
     } else {
-        std.log.debug("[db] {s} {s}: {s} → {d}", .{ ctx.method.toString(), ctx.raw_path, @errorName(err), h.status });
+        std.log.debug("[db] {s} {s}: {s} → {d}", .{ ctx.method.toString(), ctx.raw_path, @errorName(err), h.status }); // harden: ignore hot-path-log — DB 错误路径（非正常链路）；debug 级且 release 默认不输出
     }
     // 503 带上 Retry-After，客户端 / 负载均衡据此退避，别立刻重试打回来。
     if (h.status == 503) try ctx.setHeader("Retry-After", "1");
@@ -115,7 +115,7 @@ fn dbErrorGateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyer
         const class = classOf(err);
         if (class != .capacity) return err;
         bump(class);
-        std.log.warn("[db] 容量类错误 {s} {s}: {s} → 503", .{ ctx.method.toString(), ctx.raw_path, @errorName(err) });
+        std.log.warn("[db] 容量类错误 {s} {s}: {s} → 503", .{ ctx.method.toString(), ctx.raw_path, @errorName(err) }); // harden: ignore hot-path-log — 容量类 503 的降级告警（失败路径）
         try ctx.setHeader("Retry-After", "1");
         try ctx.sendErrorResponse(503, 503, "服务繁忙，请稍后重试");
         return;
@@ -129,7 +129,7 @@ fn dbErrorGateFn(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyer
     {
         ctx.response_body.clearRetainingCapacity();
         bump(.capacity);
-        std.log.warn("[db] 权限加载遇容量故障 {s} {s} → 503（上游固定回 500，此处纠正）", .{ ctx.method.toString(), ctx.raw_path });
+        std.log.warn("[db] 权限加载遇容量故障 {s} {s} → 503（上游固定回 500，此处纠正）", .{ ctx.method.toString(), ctx.raw_path }); // harden: ignore hot-path-log — 权限加载容量故障的纠正告警（失败路径）
         try ctx.setHeader("Retry-After", "1");
         try ctx.sendErrorResponse(503, 503, "服务繁忙，请稍后重试");
     }

@@ -114,6 +114,9 @@ pub const PoolEnv = struct {
     max_idle_secs: ?u32 = null,
     max_lifetime_secs: ?u32 = null,
     health_check_on_borrow: ?bool = null,
+    /// `ZENT_POOL_HEALTH_CHECK_INTERVAL_MS`（zent 1.1 `Options.health_check_interval_ms`；
+    /// 0 = 每次 borrow 都 ping）。`ZENT_POOL_PRESET=production` 时 zmodu 推荐 5000ms。
+    health_check_interval_ms: ?u64 = null,
     query_timeout_ms: ?u32 = null,
     /// `ZENT_POOL_STATEMENT_CACHE`（默认 true，zent 0.99.5 新默认）。
     /// HeliosDB Nano 等 PG-wire 兼容服务器不支持 DEALLOCATE → 跑这类测试时设 false。
@@ -140,6 +143,7 @@ pub const PoolEnv = struct {
             else
                 null,
             .query_timeout_ms = if (env.get("ZENT_POOL_QUERY_TIMEOUT_MS") != null) loaded.query_timeout_ms else null,
+            .health_check_interval_ms = if (env.get("ZENT_POOL_HEALTH_CHECK_INTERVAL_MS") != null) loaded.health_check_interval_ms else null,
             .statement_cache = if (env.get("ZENT_POOL_STATEMENT_CACHE")) |v|
                 !(std.mem.eql(u8, v, "0") or std.mem.eql(u8, v, "false") or std.mem.eql(u8, v, "off") or std.mem.eql(u8, v, "no"))
             else
@@ -167,6 +171,8 @@ pub const PoolTuning = struct {
     max_lifetime_secs: u32,
     health_check_on_borrow: bool,
     query_timeout_ms: ?u32,
+    /// zent 1.1: 同一连接在 N ms 内重复 borrow 时跳过 ping（0 = 每次 ping）。
+    health_check_interval_ms: u64,
     slow_query_threshold_ms: u32,
     statement_cache: bool,
     production: bool,
@@ -203,6 +209,7 @@ pub fn resolveTuning(comptime Pool: type, kind: DriverKind, dsn: []const u8, env
         .max_lifetime_secs = env.max_lifetime_secs orelse base.max_lifetime_secs,
         .health_check_on_borrow = env.health_check_on_borrow orelse base.health_check_on_borrow,
         .query_timeout_ms = env.query_timeout_ms,
+        .health_check_interval_ms = env.health_check_interval_ms orelse (if (env.production()) 5_000 else 0),
         .slow_query_threshold_ms = slow_query_threshold_ms,
         .statement_cache = env.statement_cache orelse base.statement_cache,
         .production = env.production(),
@@ -226,6 +233,7 @@ fn poolOptions(
         .max_idle_secs = tuning.max_idle_secs,
         .max_lifetime_secs = tuning.max_lifetime_secs,
         .health_check_on_borrow = tuning.health_check_on_borrow,
+        .health_check_interval_ms = tuning.health_check_interval_ms,
         .query_timeout_ms = tuning.query_timeout_ms,
         .slow_query_threshold_ms = tuning.slow_query_threshold_ms,
         .connect_ctx = ctx,

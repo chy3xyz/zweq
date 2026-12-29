@@ -70,7 +70,7 @@ pub const VoteService = struct {
         const v_opt = self.getVoteById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const v = v_opt orelse return error.NotFound;
         defer v.free(self.allocator);
-        const options_json = std.json.Stringify.valueAlloc(self.allocator, options, .{}) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.update` 的同名捕获触发启发式
+        const options_json = std.json.Stringify.valueAlloc(self.allocator, options, .{}) catch |db_err| return db_mod.toServiceError(db_err);
         defer self.allocator.free(options_json);
         _ = self.store.update(tenant_id, id, title, options_json, end_at, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }

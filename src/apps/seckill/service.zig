@@ -90,7 +90,7 @@ pub const SeckillService = struct {
         if (std.mem.trim(u8, title, " \t").len == 0 or stock <= 0) return error.InvalidInput;
         if (per_user <= 0) return error.InvalidInput;
         if (start_at > 0 and end_at > 0 and start_at >= end_at) return error.InvalidInput;
-        const a_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.update` 的同名捕获触发启发式
+        const a_opt = self.store.getById(tenant_id, id) catch |db_err| return db_mod.toServiceError(db_err);
         const a = a_opt orelse return error.NotFound;
         defer a.free(self.allocator);
         if (stock < a.sold) return error.InvalidInput;

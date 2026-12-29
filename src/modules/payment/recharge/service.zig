@@ -26,7 +26,7 @@ const REFUND_PATH = "/v3/refund/domestic/refunds";
 /// Create a recharge order (status pending). `fan_id` 0 = anonymous order.
 pub fn createRechargeOrder(self: *PaymentService, allocator: std.mem.Allocator, tenant_id: i64, account_id: i64, fan_id: i64, amount: i64) PaymentError!RechargeOrderRow {
     if (amount <= 0) return error.InvalidAmount;
-    const order_no = self.genOrderNo(allocator) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下一行 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+    const order_no = self.genOrderNo(allocator) catch |db_err| return db_mod.toServiceError(db_err);
     errdefer allocator.free(order_no);
     _ = self.store.createOrder(tenant_id, account_id, order_no, fan_id, amount, "mock", self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     // Return the fresh order (re-read so the row has all fields).
@@ -50,19 +50,19 @@ pub fn completeRecharge(self: *PaymentService, tenant_id: i64, order_no: []const
 pub fn completeRechargeBudget(self: *PaymentService, tenant_id: i64, order_no: []const u8, budget_ms: ?i64) PaymentError!bool {
     if (db_mod.budgetSpent(budget_ms)) return error.RequestTimeout;
     var exec_ctx = db_mod.execContext(budget_ms);
-    var tx = zent.codegen.beginTxFromDriverCtx(persist.infos, self.store.client.driver, self.allocator, if (exec_ctx.deadline_ns != null) &exec_ctx else null) catch |err| switch (err) { // audit: ignore b11 — 误报：下方 `_ = … db_err …` 含子串 err 被 b11 当成了捕获名 err 的使用
+    var tx = zent.codegen.beginTxFromDriverCtx(persist.infos, self.store.client.driver, self.allocator, if (exec_ctx.deadline_ns != null) &exec_ctx else null) catch |err| switch (err) {
         error.PoolWaitTimeout, error.QueryTimeout => return error.RequestTimeout,
         else => return error.Unexpected,
     };
     defer tx.deinit();
 
-    const paid = self.store.markOrderPaidOn(tx.client, tenant_id, order_no, self.now()) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下方 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+    const paid = self.store.markOrderPaidOn(tx.client, tenant_id, order_no, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     // affected == 0：订单不存在或已是 paid/closed，视为重复回调，幂等成功。
     if (!paid) return false;
-    const row_opt = self.store.getOrderByNoOn(tx.client, tenant_id, order_no) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下方 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+    const row_opt = self.store.getOrderByNoOn(tx.client, tenant_id, order_no) catch |db_err| return db_mod.toServiceError(db_err);
     const row = row_opt orelse return error.OrderNotFound;
     defer row.free(self.allocator);
-    const amount_cents = std.fmt.parseInt(i64, row.amount, 10) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：下一行 `_ = … db_err …` 的 `_ =` 是丢弃返回值，err 已用
+    const amount_cents = std.fmt.parseInt(i64, row.amount, 10) catch |db_err| return db_mod.toServiceError(db_err);
     if (amount_cents > 0) {
         _ = self.store.creditWalletOn(tx.client, tenant_id, row.account_id, row.fan_id, amount_cents, self.now()) catch |db_err| return db_mod.toServiceError(db_err);
     }

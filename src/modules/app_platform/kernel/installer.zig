@@ -154,7 +154,7 @@ pub fn install(
     _ = try store.setInstallState(tenant_id, slug, "installing", "", now);
 
     // 6) 迁移：migrations/*.sql 按文件名排序执行（已执行过的跳过）
-    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, data_dir, now) catch |err| { // audit: ignore b11 — 误报：err 已用于 @errorName(err) 日志与 setInstallState
+    const applied = runMigrations(allocator, io, store, tenant_id, slug, final_path, data_dir, now) catch |err| {
         _ = store.setInstallState(tenant_id, slug, "failed", @errorName(err), now) catch {}; // audit: ignore b10 — 迁移失败后标记状态失败是 best-effort，仍返回 InstallFailed
         std.log.err("[apps] 安装迁移失败 slug={s} err={s}", .{ slug, @errorName(err) });
         return error.InstallFailed;
@@ -236,7 +236,7 @@ pub fn upgrade(
     if (mp.value.server) |srv| restoreServerCmdExecBit(io, final_path, srv.cmd);
     _ = try store.setInstallState(tenant_id, slug_expected, "installing", "", now);
 
-    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, data_dir, now) catch |err| { // audit: ignore b11 — 误报：err 已用于 @errorName(err) 日志与 setInstallState
+    const applied = runMigrations(allocator, io, store, tenant_id, slug_expected, final_path, data_dir, now) catch |err| {
         // 回滚：删新目录、旧目录换回、状态恢复 installed（install_error 记下错误名）。
         cwd.deleteTree(io, final_path) catch {}; // audit: ignore b10 — 升级失败回滚时删除新目录是 best-effort（旧目录换回）
         if (had_old) cwd.rename(backup_path, cwd, final_path, io) catch {}; // audit: ignore b10 — 升级失败回滚旧目录是 best-effort，原始迁移错误已返回

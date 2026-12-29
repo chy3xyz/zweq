@@ -101,7 +101,7 @@ pub fn createWebhook(self: *ShopService, tenant_id: i64, account_id: i64, url: [
 }
 
 pub fn listWebhooks(self: *ShopService, tenant_id: i64, account_id: i64) ShopError![]ShopWebhookRow {
-    return self.store.content.listWebhooks(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.content.deleteWebhook` 的同名捕获触发启发式
+    return self.store.content.listWebhooks(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
 }
 
 pub fn deleteWebhook(self: *ShopService, id: i64) ShopError!void {
@@ -149,7 +149,7 @@ pub fn listArticles(self: *ShopService, page: usize, page_size: usize, tenant_id
 }
 
 pub fn getArticle(self: *ShopService, id: i64) ShopError!?ShopArticleRow {
-    return self.store.content.getArticle(id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.content.deleteArticle` 的同名捕获触发启发式
+    return self.store.content.getArticle(id) catch |db_err| return db_mod.toServiceError(db_err);
 }
 
 pub fn deleteArticle(self: *ShopService, id: i64) ShopError!void {
@@ -164,7 +164,7 @@ pub fn createOutlet(self: *ShopService, tenant_id: i64, account_id: i64, name: [
 }
 
 pub fn listOutlets(self: *ShopService, tenant_id: i64, account_id: i64) ShopError![]persist.ShopOutletRow {
-    return self.store.content.listOutlets(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err); // audit: ignore b11 — 误报：db_err 已在同行 toServiceError(db_err) 使用，下方丢弃返回值行 `self.store.content.deleteOutlet` 的同名捕获触发启发式
+    return self.store.content.listOutlets(tenant_id, account_id) catch |db_err| return db_mod.toServiceError(db_err);
 }
 
 pub fn deleteOutlet(self: *ShopService, id: i64) ShopError!void {
