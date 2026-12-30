@@ -1,6 +1,6 @@
 # Modulith 边界指南（模块 → 子域 → 公开面）
 
-> **zmodu 0.43.21+**（当前 pin v0.45.0）原生支持子域边界 + 聚合目录（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains` / `info.aggregate`。
+> **zmodu 0.43.21+**（当前 pin v0.46.0）原生支持子域边界 + 聚合目录（issue chy3xyz/zmodu#30 的提案）：声明在 `module.zig` 的 `info.domains` / `info.aggregate`。
 > 本仓：34 个子域 / 8 个 module（shop 9、app_platform 6、app_runtime 4、app_bff 2、ai 5、payment 3、cloud 2、permission 3）；旧的 `domains.json` + `scripts/check_domain_deps.py` 已删。候选已清空（§8）。
 > 相关：[ARCHITECTURE.md](ARCHITECTURE.md)、[APP_PLATFORM.md](APP_PLATFORM.md) `48、[proposals/zmodu-modulith-subdomains.md](proposals/zmodu-modulith-subdomains.md)（原始提案）。
 

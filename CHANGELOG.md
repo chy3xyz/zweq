@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.19] - 2026-12-30
+
+### Changed — 依赖升级 zmodu v0.46.0 / zent v1.2.0
+- `zmodu` v0.45.0 → **v0.46.0**（#44 comptime 模块图求值配额修复；#45 `audit: ignore b8` 同线豁免；#46 多行 SQL `-- audit: ignore b3` 识别；`AppSettings.ZentPool` 新增 `preserve_prepared_on_reset` 映射；文档补充 zent 1.2 的 `apply`/`setFields`/`paged` 用法）；`zent` v1.1.1 → **v1.2.0**（`QueryBuilder.apply(opts)`；`CreateBuilder`/`UpdateBuilder`/`BulkInsertBuilder`/`BulkUpdateBuilder.setFields(fields)`；`ConnPool.Options.preserve_prepared_on_reset`（PG-only，默认 false）；修复 PG release reset 逐条 `DEALLOCATE`（#14）→ 单次 `DEALLOCATE ALL` 并入既有清理回合）。`zweq-cloud/build.zig.zon` 同步。
+- **回退 `buildUnchecked` 逃生舱**：zmodu 0.46 在 `ModuleGraph.analyze` 的 O(n²) `inline for` 前设置求值配额（#44，46+ 模块可编译），`src/main.zig` 重新直接使用 `zigmodu.Application.init(io, allocator, "zweq", .{…33 modules…}, .{})`（comptime 模块图校验 `validateModuleGraph` 恢复生效；0.45 时因超 1000 分支配额走的 `ApplicationBuilder.buildUnchecked` 已删）。
+- **zent 1.2 说明（本仓无需改接线）**：`src/db.zig` 的 `poolOptions` 仍显式 `.reset_session_on_release = false`（省掉每语句借还时的会话复位往返，见 `docs/LOAD_BASELINE.md`），因此 zent 1.2 的 `DEALLOCATE ALL` 单回合复位与 `preserve_prepared_on_reset`（PG-only、`ZENT_POOL_PRESERVE_PREPARED_ON_RESET`）不作用于本仓路径；`QueryBuilder.apply` / `setFields` 为新增便利 API，已可用，本次未改业务查询。
+- CI zmodu clone tag → **v0.46.0**；docs（TESTING / MODULITH）同步。版本 0.8.18 → **0.8.19**。
+
+### Verified
+- `zig build test` **226/226**；e2e 全过；chaos pool CHAOS OK；zweq-cloud build + test OK；`Application.init`（comptime 33 模块图校验）编译通过。
+- zmodu 0.46.0 CLI：`audit` PASS / `doctor --max-deps 13` ok（0 findings）/ `verify` pass / `harden` blocking 0 findings 0 / `deadcode` 0 / `ai audit` 0 blocking 0 warning；`check_deps_pins.py` OK（root + zweq-cloud）、`check_version_sync.py` 0.8.19。
+
 ## [0.8.18] - 2026-12-29
 
 ### Changed — CI / Release 提速（不改运行时代码）

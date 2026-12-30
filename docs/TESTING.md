@@ -43,7 +43,7 @@
 | 小程序 | `cd unimp && pnpm …`（见 CI `unimp` job） | type-check / lint / 单测 / H5 生产构建 |
 | 云服务 | `cd zweq-cloud && zig build && zig build test` | 独立服务的构建与 5 个用例 |
 | 依赖 pin | `python3 scripts/check_deps_pins.py` | tag 是否仍指向声明的 SHA（可复现构建）；分支 pin 的提交一旦有了 tag 就打印 TODO |
-| zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.45.0 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；**advisory 0**（`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加；`allocator` 已采纳 `std.heap.smp_allocator`——DB 饱和 gate 改为慢哈希登录 burst，不再依赖时序） |
+| zmodu harden | `zmodu harden .`（CI `build-test` job 从 v0.46.0 tag 构建 zmodu CLI 并跑；本机需 zmodu CLI） | 生产接线 + 安全最佳实践：**blocking 0**（弱熵→`std.Io.randomSecure`；admin 跨租户筛选/token 流程的 tenant-from-* 逐行 `harden: ignore` 注释）；**advisory 0**（`production-profile` 已采纳 `http.productionProfile`：只取连接/超时，securityHeaders 由 profile 统一加；`allocator` 已采纳 `std.heap.smp_allocator`——DB 饱和 gate 改为慢哈希登录 burst，不再依赖时序） |
 | zmodu audit | `zmodu audit .`（同上，CI 跑） | baseline `.zmodu/audit-baseline.json`（`--update`）；**当前 baseline 0 条（空）**，PASS；依赖数上限由 `.zmodu/rules.json` 的 `max_deps: 13` 显式约束（默认 5 过严；超 13 的新违规 fail）；b4/b8/b10/b11/b19/b21/b22/b25 已清零 |
 | zmodu doctor | `zmodu doctor . --max-deps 13 --json`（同上，CI 跑） | 模块图 runtime 体检：**findings 0**（`ok=true`）；`--max-deps 13` 与 `.zmodu/rules.json` 对齐；`allowed_dependencies` 白名单校验（依赖不在 allowed → `dependency_not_allowed`，`ok=false`；32 个有依赖的 module 已加）；events 现在看到 `HostEvent: 1 acquisition / 1 subscribe / 1 publish`（bus 取得点在模块内） |
 | zmodu deadcode | `zmodu deadcode .`（同上，CI 跑） | 未使用声明：当前 **0**（2026-12-23 清理 811 条：tests 489 / apps 246 / modules+顶层 75 / cloud 1）；新增未使用声明 → exit 1 |
